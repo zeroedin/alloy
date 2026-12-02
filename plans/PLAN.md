@@ -1875,7 +1875,9 @@ The `sort` filter is numeric-aware. `{{ collection | sort: "order" }}` sorts `or
 2. **Everything else**, as text: strings, `true` and `false`, and any other value, by its printed form, in byte order (`"B"` before `"a"`).
 3. **Missing or nil values**, last.
 
-Two whole numbers, ints or digit-only strings, compare exactly, however large (issue #1443). A `float64` holds whole numbers exactly only up to 2^53 (9007199254740992), so `9007199254740993` and `9007199254740992` used to compare as equal and keep their input order. Any other pair of numbers, such as a fraction and a whole number, compares as `float64`.
+Every number compares by its exact value, however large (issue #1443): ints, floats and digit-only strings, in any mix. Every finite `float64` is an exact value too, so `9007199254740992.0` equals `9007199254740992`, and `9007199254740993` is larger than both. A `float64` holds whole numbers exactly only up to 2^53 (9007199254740992). So before, `9007199254740993` and `9007199254740992` compared as equal, and later a whole number and a float still compared as `float64`. That wasn't an order: `9007199254740993` equal to `9007199254740992.0`, `9007199254740992.0` equal to `9007199254740992`, but `9007199254740992` less than `9007199254740993`. Sorting those three in that order changed nothing.
+
+Infinities and NaN are numbers too. `-Inf` (YAML's `-.inf`) comes before every other number, and `+Inf` (`.inf`) after every finite one, a 400-digit string included. NaN (`.nan`) has no value to compare: it comes after every other number, before text. Equal values, such as `7`, `"0007"` and `7.0`, keep their input order in `sort`, and go by path in a collection.
 
 In the `sort` filter and in a collection with `order: "asc"`, a number always comes before text. So `2`, `"10"` and `"1a"` sort as `2, 10, 1a`, whatever order the pages or items come in. A collection with `order: "desc"` reverses that: text first, then numbers. Equal values keep their input order in `sort`, and go by path in a collection.
 

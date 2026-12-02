@@ -2,6 +2,7 @@ package template_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -164,6 +165,121 @@ var _ = Describe("sort puts numbers before text (issue #1418)", func() {
 			}
 			out := tmpl.Sort(in, "v").([]interface{})
 			Expect(out[0].(map[string]interface{})["t"]).To(Equal("first"))
+		})
+	})
+
+	// Issue #1443: every number compares by its exact value, floats
+	// included. Every finite float64 is an exact value too: F below is
+	// exactly 2^53. Before, a whole number and a float compared as float64,
+	// so 2^53 + 1 came out equal to F, F equal to 2^53, and 2^53 less than
+	// 2^53 + 1. That isn't an order, and [H, F, L] came out unchanged.
+	Describe("with whole numbers and floats near 2^53", func() {
+		const (
+			H = int64(9007199254740993) // 2^53 + 1
+			L = int64(9007199254740992) // 2^53
+		)
+		F := float64(9007199254740992) // 2^53, exactly
+
+		// labelled wraps each value as {"v": value, "t": label}.
+		type lv struct {
+			label string
+			v     interface{}
+		}
+		labelled := func(vals []lv) []interface{} {
+			out := make([]interface{}, len(vals))
+			for i, x := range vals {
+				out[i] = map[string]interface{}{"v": x.v, "t": x.label}
+			}
+			return out
+		}
+		labels := func(result interface{}) string {
+			var b strings.Builder
+			for _, item := range result.([]interface{}) {
+				fmt.Fprintf(&b, "%v;", item.(map[string]interface{})["t"])
+			}
+			return b.String()
+		}
+		// order lists the labels: the ones in first, in their input order,
+		// then last.
+		order := func(in []lv, first map[string]bool, last string) string {
+			var b strings.Builder
+			for _, x := range in {
+				if first[x.label] {
+					b.WriteString(x.label + ";")
+				}
+			}
+			return b.String() + last + ";"
+		}
+
+		var hfl [][]lv
+		for _, p := range perms([]interface{}{"H", "F", "L"}) {
+			row := make([]lv, len(p))
+			for i, name := range p {
+				row[i] = lv{name.(string), map[string]interface{}{"H": H, "F": F, "L": L}[name.(string)]}
+			}
+			hfl = append(hfl, row)
+		}
+		for _, in := range hfl {
+			in := in
+			names := make([]string, len(in))
+			for i, x := range in {
+				names[i] = x.label
+			}
+			It(fmt.Sprintf("sorts %v as 2^53 and 2^53.0 in their input order, then 2^53 + 1", names), func() {
+				want := order(in, map[string]bool{"F": true, "L": true}, "H")
+				Expect(labels(tmpl.Sort(labelled(in), "v"))).To(Equal(want), "by key")
+
+				// With no key, the values themselves: H must come last.
+				vals := make([]interface{}, len(in))
+				for i, x := range in {
+					vals[i] = x.v
+				}
+				out := tmpl.Sort(vals).([]interface{})
+				Expect(out[2]).To(Equal(H), "with no key: %v", out)
+			})
+		}
+
+		for _, c := range []struct {
+			name string
+			in   []lv
+			want string
+		}{
+			// 9007199254740994 is a float64 exactly; 2^53 + 1 is not.
+			{"a float above 2^53 and a whole number just below it (guard)",
+				[]lv{{"F2", float64(9007199254740994)}, {"H", H}}, "H;F2;"},
+			{"a digit-only string and a float just below it",
+				[]lv{{"S", "9007199254740993"}, {"F", F}}, "F;S;"},
+			{"a negative whole number and a negative float",
+				[]lv{{"NF", float64(-9007199254740992)}, {"NH", int64(-9007199254740993)}}, "NH;NF;"},
+			// math.MaxFloat64 has 309 digits; the 400-digit string is
+			// larger, and still smaller than +Inf.
+			{"infinities, a 400-digit string and the largest float",
+				[]lv{{"INF", math.Inf(1)}, {"VAST", strings.Repeat("9", 400)}, {"MAX", math.MaxFloat64}, {"MINF", math.Inf(-1)}, {"NEG", -5}},
+				"MINF;NEG;MAX;VAST;INF;"},
+			// NaN has no value to compare. It comes after every other
+			// number, and before text.
+			{"NaN",
+				[]lv{{"NAN", math.NaN()}, {"BANG", "!"}, {"INF", math.Inf(1)}, {"ONE", 1}},
+				"ONE;INF;NAN;BANG;"},
+		} {
+			c := c
+			It("sorts "+c.name+" by exact value", func() {
+				Expect(labels(tmpl.Sort(labelled(c.in), "v"))).To(Equal(c.want))
+			})
+		}
+
+		It("keeps 7, \"0007\" and 7.0 in their input order, as equal values (guard)", func() {
+			for _, p := range perms([]interface{}{"I", "S", "F"}) {
+				in := make([]lv, len(p))
+				for i, name := range p {
+					in[i] = lv{name.(string), map[string]interface{}{"I": 7, "S": "0007", "F": 7.0}[name.(string)]}
+				}
+				want := ""
+				for _, x := range in {
+					want += x.label + ";"
+				}
+				Expect(labels(tmpl.Sort(labelled(in), "v"))).To(Equal(want), "%v", p)
+			}
 		})
 	})
 

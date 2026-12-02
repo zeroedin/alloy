@@ -2,7 +2,7 @@
 type: patch
 ---
 
-The `sort` filter and a collection's `sortBy` now compare two whole numbers exactly, however large. A whole number is an integer or a string of digits only. Before, they compared as floating-point numbers, so whole numbers above 2^53 (9007199254740992) could compare as equal and keep their input order. Any other pair of numbers, such as a fraction and a whole number, compares as before.
+The `sort` filter and a collection's `sortBy` now compare every number by its exact value, however large: integers, floats and strings of digits only, in any mix. Before, they compared as floating-point numbers, so whole numbers above 2^53 (9007199254740992) could compare as equal and keep their input order, and an integer and a float near 2^53 could come out in the wrong order. `-.inf` now sorts before every other number and `.inf` after them, and `.nan` after every other number, before text.
 
 With two pages in a `g` collection, in this path order, `collections.g | sort: "weight"` gives:
 

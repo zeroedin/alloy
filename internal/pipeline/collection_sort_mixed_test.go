@@ -77,7 +77,39 @@ var _ = Describe("A collection's sortBy puts numbers before text (issue #1418)",
 			"content/vast/v2.md": page("VAST", `"`+strings.Repeat("9", 400)+`"`),
 			"content/vast/v3.md": page("FIVE", "5"),
 
+			// Every number compares by its exact value, floats included
+			// (issue #1443). 9007199254740992.0 is a float, exactly 2^53:
+			// equal to 2^53, less than 2^53 + 1. Equal values go by path.
+			// Three path orders.
+			"content/neara/a1.md": page("PLUSONE", "9007199254740993"),
+			"content/neara/a2.md": page("FLOAT", "9007199254740992.0"),
+			"content/neara/a3.md": page("TWO53", "9007199254740992"),
+			"content/nearb/b1.md": page("TWO53", "9007199254740992"),
+			"content/nearb/b2.md": page("PLUSONE", "9007199254740993"),
+			"content/nearb/b3.md": page("FLOAT", "9007199254740992.0"),
+			"content/nearc/c1.md": page("FLOAT", "9007199254740992.0"),
+			"content/nearc/c2.md": page("TWO53", "9007199254740992"),
+			"content/nearc/c3.md": page("PLUSONE", "9007199254740993"),
+
+			// YAML's .inf and -.inf are floats. A 400-digit string is
+			// finite: larger than the largest float, smaller than .inf.
+			"content/inf/i1.md": page("INF", ".inf"),
+			"content/inf/i2.md": page("VAST", `"`+strings.Repeat("9", 400)+`"`),
+			"content/inf/i3.md": page("MINF", "-.inf"),
+			"content/inf/i4.md": page("NEG", "-5"),
+
+			// YAML's .nan comes after every other number, before text.
+			"content/nan/n1.md": page("NAN", ".nan"),
+			"content/nan/n2.md": page("BANG", `"!"`),
+			"content/nan/n3.md": page("INF", ".inf"),
+			"content/nan/n4.md": page("ONE", "1"),
+
 			"layouts/home.liquid": "VAST[" + titles("collections.vast") + "] " +
+				"NEARA[" + titles("collections.neara") + "] " +
+				"NEARB[" + titles("collections.nearb") + "] " +
+				"NEARC[" + titles("collections.nearc") + "] " +
+				"INF[" + titles("collections.inf") + "] " +
+				"NAN[" + titles("collections.nan") + "] " +
 				"EXACT[" + titles("collections.exact") + "] " +
 				"BIG[" + titles("collections.big") + "] " +
 				"MIXA[" + titles("collections.mixa") + "] " +
@@ -105,6 +137,11 @@ var _ = Describe("A collection's sortBy puts numbers before text (issue #1418)",
 				"big":       asc,
 				"exact":     asc,
 				"vast":      asc,
+				"neara":     asc,
+				"nearb":     asc,
+				"nearc":     asc,
+				"inf":       asc,
+				"nan":       asc,
 				"mixa":      asc,
 				"mixb":      asc,
 				"mixc":      asc,
@@ -130,6 +167,17 @@ var _ = Describe("A collection's sortBy puts numbers before text (issue #1418)",
 	})
 	It("sorts whole numbers above 2^53 exactly", func() {
 		Expect(out["index.md"]).To(ContainSubstring("EXACT[TWO53;PLUSONE;LONG;LONGPLUS;]"))
+	})
+	It("sorts 2^53, 2^53 as a float and 2^53 + 1 by exact value, whatever the pages' paths", func() {
+		Expect(out["index.md"]).To(ContainSubstring("NEARA[FLOAT;TWO53;PLUSONE;]"))
+		Expect(out["index.md"]).To(ContainSubstring("NEARB[TWO53;FLOAT;PLUSONE;]"))
+		Expect(out["index.md"]).To(ContainSubstring("NEARC[FLOAT;TWO53;PLUSONE;]"))
+	})
+	It("sorts -.inf first and .inf after a 400-digit weight", func() {
+		Expect(out["index.md"]).To(ContainSubstring("INF[MINF;NEG;VAST;INF;]"))
+	})
+	It("sorts .nan after every other number, before text", func() {
+		Expect(out["index.md"]).To(ContainSubstring("NAN[ONE;INF;NAN;BANG;]"))
 	})
 	It("sorts numbers first, then text, then pages without the key", func() {
 		Expect(out["index.md"]).To(ContainSubstring("KINDS[MINUSTHREE;HALF;TWO;TEN;MINUSONE;ONEA;B;NONE;]"))
