@@ -122,6 +122,7 @@ The `sort` filter is numeric-aware. Values like `order: 1, 2, 10, 20` sort corre
 - Numbers come first, smallest first: integers and floats, including negatives and fractions (`-3`, `1.5`, `10`), and strings of digits only, however long (`"10"`)
 - A string with a sign, a dot or any other character (`"-1"`, `"1.5"`, `"1a"`) isn't a number. It sorts as text, after every number
 - Numbers compare by their exact value, however large, integers and floats alike: `9007199254740992` and `9007199254740992.0` are equal, and `9007199254740993` comes after both
+- Front matter integers past 18446744073709551615 (2^64 − 1) are read as floats, so they keep only about 16 digits before any sorting: `18446744073709551616` and `18446744073709551617` both become `18446744073709552000` and compare as equal. Quote them (`"18446744073709551617"`) to sort by every digit
 - `-.inf` comes before every other number and `.inf` after them. `.nan` comes after every other number, before text
 - Everything else sorts as text, in byte order (`"B"` before `"a"`)
 - Nil or missing values sort to the end

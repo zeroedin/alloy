@@ -207,16 +207,20 @@ const (
 	rankNaN
 )
 
-// numberValue reads an int, an int64, a float32, a float64 or a string of
-// digits only as a number: its rank and, for a finite number, its exact
-// value. Comparing exact values, not float64s, gives one order for every
-// mix of integers, floats and digit strings, however large (issue #1443).
+// numberValue reads an int, an int64, a uint64, a float32, a float64 or a
+// string of digits only as a number: its rank and, for a finite number, its
+// exact value. Comparing exact values, not float64s, gives one order for
+// every mix of integers, floats and digit strings, however large (issue
+// #1443).
 func numberValue(v interface{}) (int, *big.Rat, bool) {
 	switch n := v.(type) {
 	case int:
 		return rankFinite, new(big.Rat).SetInt64(int64(n)), true
 	case int64:
 		return rankFinite, new(big.Rat).SetInt64(n), true
+	case uint64:
+		// YAML reads an integer from 2^63 to 2^64 - 1 as a uint64.
+		return rankFinite, new(big.Rat).SetUint64(n), true
 	case float32:
 		return floatValue(float64(n))
 	case float64:
