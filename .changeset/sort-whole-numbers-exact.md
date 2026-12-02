@@ -12,4 +12,4 @@ With two pages in a `g` collection, in this path order, `collections.g | sort: "
 | `"100000000000000000000"`, `"99999999999999999999"` | `100000000000000000000 99999999999999999999` | `99999999999999999999 100000000000000000000` |
 | `9007199254740993`, `"9007199254740992"` | `9007199254740993 9007199254740992` | `9007199254740992 9007199254740993` |
 
-A collection with `sortBy: "weight"` gives the same order.
+A collection with `sortBy: "weight"` and `order: "asc"` gives the same order. The default, `order: "desc"`, gives the reverse.
