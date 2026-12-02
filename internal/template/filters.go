@@ -5,7 +5,6 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"html"
 	"math"
@@ -986,15 +985,10 @@ func compareValues(a, b interface{}) bool {
 	if b == nil {
 		return true
 	}
-	if aw, ok := wholeNumber(a); ok {
-		if bw, ok := wholeNumber(b); ok {
-			return aw.Cmp(bw) < 0
-		}
-	}
-	aNum, aOk := toFloat64(a)
-	bNum, bOk := toFloat64(b)
+	aRank, aVal, aOk := numberValue(a)
+	bRank, bVal, bOk := numberValue(b)
 	if aOk && bOk {
-		return aNum < bNum
+		return compareNumbers(aRank, aVal, bRank, bVal) < 0
 	}
 	// Numbers come before text, so the order is the same whatever the
 	// input order (issue #1418).
@@ -1004,57 +998,75 @@ func compareValues(a, b interface{}) bool {
 	return toString(a) < toString(b)
 }
 
-// wholeNumber reads an int, an int64 or a string of digits only as an exact
-// whole number, so two whole numbers compare exactly however large they are
-// (issue #1443).
-func wholeNumber(v interface{}) (*big.Int, bool) {
+// Ranks of a number for sorting: every finite value sits between -Inf and
+// +Inf, and NaN, which has no value to compare, comes after every other
+// number (issue #1443).
+const (
+	rankNegInf = iota
+	rankFinite
+	rankPosInf
+	rankNaN
+)
+
+// numberValue reads an int, an int64, a float32, a float64 or a string of
+// digits only as a number: its rank and, for a finite number, its exact
+// value. Comparing exact values, not float64s, gives one order for every
+// mix of integers, floats and digit strings, however large (issue #1443).
+func numberValue(v interface{}) (int, *big.Rat, bool) {
 	switch n := v.(type) {
 	case int:
-		return big.NewInt(int64(n)), true
+		return rankFinite, new(big.Rat).SetInt64(int64(n)), true
 	case int64:
-		return big.NewInt(n), true
+		return rankFinite, new(big.Rat).SetInt64(n), true
+	case float32:
+		return floatValue(float64(n))
+	case float64:
+		return floatValue(n)
 	case string:
 		if n == "" {
-			return nil, false
+			return 0, nil, false
 		}
 		for _, c := range n {
 			if c < '0' || c > '9' {
-				return nil, false
+				return 0, nil, false
 			}
 		}
-		return new(big.Int).SetString(n, 10)
+		i, ok := new(big.Int).SetString(n, 10)
+		if !ok {
+			return 0, nil, false
+		}
+		return rankFinite, new(big.Rat).SetInt(i), true
 	}
-	return nil, false
+	return 0, nil, false
 }
 
-func toFloat64(v interface{}) (float64, bool) {
-	switch n := v.(type) {
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case string:
-		if len(n) == 0 {
-			return 0, false
-		}
-		for _, c := range n {
-			if c < '0' || c > '9' {
-				return 0, false
-			}
-		}
-		// ParseFloat, not Atoi, so a string of digits too long for an int
-		// is still a number, as in a collection's sortBy (issue #1436).
-		// One too long even for a float64 gives +Inf and ErrRange: it is
-		// still a number, larger than any float (issue #1443).
-		f, err := strconv.ParseFloat(n, 64)
-		return f, err == nil || errors.Is(err, strconv.ErrRange)
-	default:
-		return 0, false
+// floatValue ranks a float. big.Rat.SetFloat64 is exact for every finite
+// float, and returns nil for an infinity or NaN, so those are ranked first.
+func floatValue(f float64) (int, *big.Rat, bool) {
+	switch {
+	case math.IsNaN(f):
+		return rankNaN, nil, true
+	case math.IsInf(f, 1):
+		return rankPosInf, nil, true
+	case math.IsInf(f, -1):
+		return rankNegInf, nil, true
 	}
+	return rankFinite, new(big.Rat).SetFloat64(f), true
+}
+
+// compareNumbers compares two numbers from numberValue: by rank, then by
+// exact value when both are finite.
+func compareNumbers(aRank int, aVal *big.Rat, bRank int, bVal *big.Rat) int {
+	if aRank != bRank {
+		if aRank < bRank {
+			return -1
+		}
+		return 1
+	}
+	if aRank != rankFinite {
+		return 0
+	}
+	return aVal.Cmp(bVal)
 }
 
 func toString(v interface{}) string {
