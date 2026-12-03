@@ -4,7 +4,7 @@ type: patch
 
 The `sort` filter and a collection's `sortBy` now compare every number by its exact value, however large: integers, floats and strings of digits only, in any mix. Before, they compared as floating-point numbers, so whole numbers above 2^53 (9007199254740992) could compare as equal and keep their input order, and an integer and a float near 2^53 could come out in the wrong order. `-.inf` now sorts before every other number and `.inf` after them, and `.nan` after every other number, before text.
 
-An unquoted front matter integer past 18446744073709551615 (2^64 − 1), up to about 309 digits, is read as a float and keeps only about 16 significant digits, so `18446744073709551616` and `18446744073709551617` sort as equal. Quote such a number (`"18446744073709551617"`) to sort by every digit.
+An unquoted front matter integer past 18446744073709551615 (2^64 − 1) and below the largest float (about 1.8 × 10^308) is read as a float and keeps only about 16 significant digits, so `18446744073709551616` and `18446744073709551617` sort as equal. Quote such a number (`"18446744073709551617"`) to sort by every digit.
 
 With two pages in a `g` collection, in this path order, `collections.g | sort: "weight"` gives:
 

@@ -155,7 +155,7 @@ With front matter `order: 1`, `order: 2`, `order: 10`, `order: 20`, the sort pro
 - Numbers come first, smallest first: integers and floats, including negatives and fractions (`-3`, `1.5`, `10`), and strings of digits only, however long (`"10"`)
 - A string with a sign, a dot or any other character (`"-1"`, `"1.5"`, `"1a"`) isn't a number. It sorts as text, after every number
 - Numbers compare by their exact value, however large, integers and floats alike: `9007199254740992` and `9007199254740992.0` are equal, and `9007199254740993` comes after both
-- An unquoted front matter integer past 18446744073709551615 (2^64 − 1), up to about 309 digits, is read as a float, which keeps only about 16 significant digits before any sorting: `18446744073709551616` and `18446744073709551617` become the same float and compare as equal. A longer one doesn't fit a float, so it stays a string of digits and sorts by every digit. Quote such numbers (`"18446744073709551617"`) to sort by every digit
+- An unquoted front matter integer past 18446744073709551615 (2^64 − 1) and below the largest float (about 1.8 × 10^308) is read as a float, which keeps only about 16 significant digits before any sorting: `18446744073709551616` and `18446744073709551617` become the same float and compare as equal. A larger one doesn't fit a float, so it stays a string of digits and sorts by every digit. Quote such numbers (`"18446744073709551617"`) to sort by every digit
 - `-.inf` comes before every other number and `.inf` after them. `.nan` comes after every other number, before text
 - Everything else sorts as text, in byte order (`"B"` before `"a"`)
 - Nil or missing values sort to the end
