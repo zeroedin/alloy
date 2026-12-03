@@ -149,6 +149,15 @@ var _ = Describe("Inline tables in a TOML array keep their own key order (issue 
 		It("keeps each table's order when an inline array comes between two [[table]] elements", func() {
 			Expect(shape(mixed.Get("between"))).To(Equal("[{x:[{z a}]} {x:[{b a} {a b}]} {x:[{y c}]}]"))
 		})
+		// A key inside the inline array can be an array of tables too, when
+		// a later element writes [[x.child]]. Its order must not replace the
+		// outer array's, and the outer array must keep all its keys.
+		It("keeps an inline table's order when one of its keys is also written as [[table]]s later", func() {
+			Expect(shape(mixed.Get("revchild"))).To(Equal("[{x:[{child z a}]} {x:[{child:[{k}]}]}]"))
+		})
+		It("keeps each table's order in an inline array nested in one, when both paths are written as [[table]]s later", func() {
+			Expect(shape(mixed.Get("revnested"))).To(Equal("[{x:[{b child:[{q p} {p q}] a} {a b}]} {x:[{child:[{k}]}]}]"))
+		})
 		It("keeps a [[table]]'s order after an empty inline array at the same path (guard)", func() {
 			Expect(shape(mixed.Get("revempty"))).To(Equal("[{x:[]} {x:[{z a}]}]"))
 		})

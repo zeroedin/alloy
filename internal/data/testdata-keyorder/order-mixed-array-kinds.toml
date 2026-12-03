@@ -71,3 +71,24 @@ x = []
 [[revempty.x]]
 z = 1
 a = 2
+
+# revchild: like rev, but a key inside the inline table is also written as
+# [[revchild.x.child]] by a later element, so it is typed an array of
+# tables too (issue #1434).
+[[revchild]]
+x = [{child = 0, z = 1, a = 2}]
+
+[[revchild]]
+[[revchild.x]]
+[[revchild.x.child]]
+k = 3
+
+# revnested: an inline array inside the inline array, at a path a later
+# element writes as [[revnested.x.child]] (issue #1434).
+[[revnested]]
+x = [{b = 1, child = [{q = 1, p = 2}, {p = 3, q = 4}], a = 2}, {a = 1, b = 2}]
+
+[[revnested]]
+[[revnested.x]]
+[[revnested.x.child]]
+k = 3
