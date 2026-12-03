@@ -2,9 +2,10 @@ package collection
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -180,16 +181,10 @@ func SortByKey(pages []*content.Page, key, order string) []*content.Page {
 
 // compareKeyValues compares two non-nil front matter values for SortByKey.
 func compareKeyValues(a, b interface{}) int {
-	aNum, aOk := keyNumber(a)
-	bNum, bOk := keyNumber(b)
+	aRank, aVal, aOk := numberValue(a)
+	bRank, bVal, bOk := numberValue(b)
 	if aOk && bOk {
-		switch {
-		case aNum < bNum:
-			return -1
-		case aNum > bNum:
-			return 1
-		}
-		return 0
+		return compareNumbers(aRank, aVal, bRank, bVal)
 	}
 	// Numbers come before text, so the order is the same whatever the
 	// pages' order (issue #1418).
@@ -202,22 +197,79 @@ func compareKeyValues(a, b interface{}) int {
 	return strings.Compare(fmt.Sprintf("%v", a), fmt.Sprintf("%v", b))
 }
 
-// keyNumber reads a number, or a string of digits only, as a number.
-func keyNumber(v interface{}) (float64, bool) {
-	if n, ok := toFloat64(v); ok {
-		return n, true
-	}
-	s, ok := v.(string)
-	if !ok || s == "" {
-		return 0, false
-	}
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return 0, false
+// Ranks of a number for sorting: every finite value sits between -Inf and
+// +Inf, and NaN, which has no value to compare, comes after every other
+// number (issue #1443).
+const (
+	rankNegInf = iota
+	rankFinite
+	rankPosInf
+	rankNaN
+)
+
+// numberValue reads an int, an int64, a uint64, a float32, a float64 or a
+// string of digits only as a number: its rank and, for a finite number, its
+// exact value. Comparing exact values, not float64s, gives one order for
+// every mix of integers, floats and digit strings, however large (issue
+// #1443).
+func numberValue(v interface{}) (int, *big.Rat, bool) {
+	switch n := v.(type) {
+	case int:
+		return rankFinite, new(big.Rat).SetInt64(int64(n)), true
+	case int64:
+		return rankFinite, new(big.Rat).SetInt64(n), true
+	case uint64:
+		// YAML reads an integer from 2^63 to 2^64 - 1 as a uint64.
+		return rankFinite, new(big.Rat).SetUint64(n), true
+	case float32:
+		return floatValue(float64(n))
+	case float64:
+		return floatValue(n)
+	case string:
+		if n == "" {
+			return 0, nil, false
 		}
+		for _, c := range n {
+			if c < '0' || c > '9' {
+				return 0, nil, false
+			}
+		}
+		i, ok := new(big.Int).SetString(n, 10)
+		if !ok {
+			return 0, nil, false
+		}
+		return rankFinite, new(big.Rat).SetInt(i), true
 	}
-	n, err := strconv.ParseFloat(s, 64)
-	return n, err == nil
+	return 0, nil, false
+}
+
+// floatValue ranks a float. big.Rat.SetFloat64 is exact for every finite
+// float, and returns nil for an infinity or NaN, so those are ranked first.
+func floatValue(f float64) (int, *big.Rat, bool) {
+	switch {
+	case math.IsNaN(f):
+		return rankNaN, nil, true
+	case math.IsInf(f, 1):
+		return rankPosInf, nil, true
+	case math.IsInf(f, -1):
+		return rankNegInf, nil, true
+	}
+	return rankFinite, new(big.Rat).SetFloat64(f), true
+}
+
+// compareNumbers compares two numbers from numberValue: by rank, then by
+// exact value when both are finite.
+func compareNumbers(aRank int, aVal *big.Rat, bRank int, bVal *big.Rat) int {
+	if aRank != bRank {
+		if aRank < bRank {
+			return -1
+		}
+		return 1
+	}
+	if aRank != rankFinite {
+		return 0
+	}
+	return aVal.Cmp(bVal)
 }
 
 // SortByFrontMatter sorts pages by a front matter field value.

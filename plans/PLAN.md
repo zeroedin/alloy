@@ -1869,11 +1869,18 @@ The `sort` filter is numeric-aware. `{{ collection | sort: "order" }}` sorts `or
 **How the `sort` filter compares values (issues #348, #1418).** The `sort` filter, with or without a key, and a collection's `sortBy` put values in one order:
 1. **Numbers**, smallest first:
    - ints and floats, negatives and fractions included (`-3`, `1.5`, `10`, `10.0`);
-   - strings of digits only (`"10"`), however long (issue #1443): `"9223372036854775808"`, past the largest `int`, is a number too.
+   - unquoted front matter integers from 2^63 to 2^64 − 1, which YAML reads as `uint64` (`9223372036854775808`);
+   - strings of digits only (`"10"`), however long (issue #1443): `"9223372036854775808"`, past the largest `int`, is a number too, and so is a 400-digit string, past the largest `float64`.
 
    A string with a sign, a dot or any other character (`"-1"`, `"1.5"`, `"1a"`) isn't a number.
 2. **Everything else**, as text: strings, `true` and `false`, and any other value, by its printed form, in byte order (`"B"` before `"a"`).
 3. **Missing or nil values**, last.
+
+Every number compares by its exact value, however large (issue #1443): ints, floats and digit-only strings, in any mix. Every finite `float64` is an exact value too, so `9007199254740992.0` equals `9007199254740992`, and `9007199254740993` is larger than both. A `float64` holds whole numbers exactly only up to 2^53 (9007199254740992). So before, `9007199254740993` and `9007199254740992` compared as equal, and later a whole number and a float still compared as `float64`. That wasn't an order: `9007199254740993` equal to `9007199254740992.0`, `9007199254740992.0` equal to `9007199254740992`, but `9007199254740992` less than `9007199254740993`. Sorting those three in that order changed nothing.
+
+"However large" holds for the value the sort is given. YAML reads an unquoted integer past 2^64 − 1 as a `float64` whenever `strconv.ParseFloat` accepts it (up to roughly 1.8 × 10^308, however many digits it is written with), which keeps about 16 significant digits, before any sort sees it. So unquoted, `18446744073709551616` and `18446744073709551617` both arrive as the same `float64`, exactly 2^64, and sort as equal. When float parsing overflows, YAML keeps it as a string of digits, and it sorts by every digit. Quoted (`"18446744073709551617"`), each is a digit-only string and sorts by every digit. The docs and the changeset say to quote such numbers.
+
+Infinities and NaN are numbers too. `-Inf` (YAML's `-.inf`) comes before every other number, and `+Inf` (`.inf`) after every finite one, a 400-digit string included. NaN (`.nan`) has no value to compare: it comes after every other number, before text. Equal values, such as `7`, `"0007"` and `7.0`, keep their input order in `sort`, and go by path in a collection.
 
 In the `sort` filter and in a collection with `order: "asc"`, a number always comes before text. So `2`, `"10"` and `"1a"` sort as `2, 10, 1a`, whatever order the pages or items come in. A collection with `order: "desc"` reverses that: text first, then numbers. Equal values keep their input order in `sort`, and go by path in a collection.
 
