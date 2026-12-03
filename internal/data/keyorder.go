@@ -348,20 +348,25 @@ func buildTOMLOrder(md toml.MetaData) *tomlOrder {
 	root := newTOMLOrder()
 	var inlineAt []string
 	var inline *tomlOrder
-	var elemAt []string
-	var elem *tomlOrder
+	// elems are the array-of-tables elements whose keys are being
+	// recorded, outermost first. A nested one doesn't end the outer one:
+	// each ends when the key stream leaves its own path (issue #1434).
+	var elems []tomlElemCapture
 	for _, key := range md.Keys() {
 		path := []string(key)
 		if len(path) == 0 {
 			continue
 		}
-		if elem != nil {
-			if len(path) > len(elemAt) && hasPathPrefix(path, elemAt) {
-				rel := append([]string(nil), path[len(elemAt):]...)
-				elem.inlineKeys = append(elem.inlineKeys, rel)
-			} else {
-				elem, elemAt = nil, nil
+		for len(elems) > 0 {
+			at := elems[len(elems)-1].at
+			if len(path) > len(at) && hasPathPrefix(path, at) {
+				break
 			}
+			elems = elems[:len(elems)-1]
+		}
+		for _, e := range elems {
+			rel := append([]string(nil), path[len(e.at):]...)
+			e.ord.inlineKeys = append(e.ord.inlineKeys, rel)
 		}
 		if inline != nil {
 			if len(path) > len(inlineAt) && hasPathPrefix(path, inlineAt) {
@@ -408,7 +413,7 @@ func buildTOMLOrder(md toml.MetaData) *tomlOrder {
 			// later element writes [[x]]. Record the keys under it as an
 			// inline array's are; applyTOMLChild uses them only when the
 			// decoded value is an inline array (issue #1434).
-			elem, elemAt = el, path
+			elems = append(elems, tomlElemCapture{ord: el, at: path})
 		case "Array":
 			// An inline array: the keys that follow under this path are
 			// its tables' keys. A [[table]] element that repeats the
@@ -434,6 +439,13 @@ func buildTOMLOrder(md toml.MetaData) *tomlOrder {
 		}
 	}
 	return root
+}
+
+// tomlElemCapture is an array-of-tables element whose keys buildTOMLOrder
+// records, in case its decoded value turns out to be an inline array.
+type tomlElemCapture struct {
+	ord *tomlOrder
+	at  []string
 }
 
 // applyTOMLOrder rebuilds the decoded tree with ordered maps, and
