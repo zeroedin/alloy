@@ -168,6 +168,26 @@ var _ = Describe("sort puts numbers before text (issue #1418)", func() {
 		})
 	})
 
+	// labelled wraps each value as {"v": value, "t": label}.
+	type lv struct {
+		label string
+		v     interface{}
+	}
+	labelled := func(vals []lv) []interface{} {
+		out := make([]interface{}, len(vals))
+		for i, x := range vals {
+			out[i] = map[string]interface{}{"v": x.v, "t": x.label}
+		}
+		return out
+	}
+	labels := func(result interface{}) string {
+		var b strings.Builder
+		for _, item := range result.([]interface{}) {
+			fmt.Fprintf(&b, "%v;", item.(map[string]interface{})["t"])
+		}
+		return b.String()
+	}
+
 	// Issue #1443: every number compares by its exact value, floats
 	// included. Every finite float64 is an exact value too: F below is
 	// exactly 2^53. Before, a whole number and a float compared as float64,
@@ -180,25 +200,6 @@ var _ = Describe("sort puts numbers before text (issue #1418)", func() {
 		)
 		F := float64(9007199254740992) // 2^53, exactly
 
-		// labelled wraps each value as {"v": value, "t": label}.
-		type lv struct {
-			label string
-			v     interface{}
-		}
-		labelled := func(vals []lv) []interface{} {
-			out := make([]interface{}, len(vals))
-			for i, x := range vals {
-				out[i] = map[string]interface{}{"v": x.v, "t": x.label}
-			}
-			return out
-		}
-		labels := func(result interface{}) string {
-			var b strings.Builder
-			for _, item := range result.([]interface{}) {
-				fmt.Fprintf(&b, "%v;", item.(map[string]interface{})["t"])
-			}
-			return b.String()
-		}
 		// order lists the labels: the ones in first, in their input order,
 		// then last.
 		order := func(in []lv, first map[string]bool, last string) string {
@@ -279,6 +280,58 @@ var _ = Describe("sort puts numbers before text (issue #1418)", func() {
 					want += x.label + ";"
 				}
 				Expect(labels(tmpl.Sort(labelled(in), "v"))).To(Equal(want), "%v", p)
+			}
+		})
+	})
+
+	// Issue #1443: YAML reads an unquoted integer from 2^63 to 2^64 - 1 as a
+	// uint64. It is a number like any other, compared by its exact value.
+	// Before #1452, it sorted as text: after "1" and .inf, and in byte order
+	// against another uint64.
+	Describe("with uint64 values", func() {
+		const big63 = uint64(9223372036854775808) // 2^63
+
+		for _, c := range []struct {
+			name string
+			in   []lv
+			want string
+		}{
+			{"a uint64 between a small number and +Inf",
+				[]lv{{"BIG", big63}, {"INF", math.Inf(1)}, {"ONE", 1}}, "ONE;BIG;INF;"},
+			// As text, "1000…" comes before "9999…".
+			{"two uint64 values of different lengths",
+				[]lv{{"TEN19", uint64(10000000000000000000)}, {"NINES", uint64(9999999999999999999)}}, "NINES;TEN19;"},
+			{"a uint64 before text",
+				[]lv{{"BANG", "!"}, {"BIG", big63}}, "BIG;BANG;"},
+			{"a uint64 and the largest int64 (guard)",
+				[]lv{{"BIG", big63}, {"MAX", int64(9223372036854775807)}}, "MAX;BIG;"},
+			{"a uint64 and a float just above it",
+				[]lv{{"F", float64(9223372036854777856)}, {"BIG", big63}}, "BIG;F;"},
+		} {
+			c := c
+			It("sorts "+c.name+" by exact value", func() {
+				Expect(labels(tmpl.Sort(labelled(c.in), "v"))).To(Equal(c.want), "by key")
+				// With no key, the values themselves, in the same order.
+				vals := make([]interface{}, len(c.in))
+				byLabel := map[string]interface{}{}
+				for i, x := range c.in {
+					vals[i] = x.v
+					byLabel[x.label] = x.v
+				}
+				var want []interface{}
+				for _, label := range strings.Split(strings.TrimSuffix(c.want, ";"), ";") {
+					want = append(want, byLabel[label])
+				}
+				Expect(tmpl.Sort(vals)).To(Equal(want), "with no key")
+			})
+		}
+
+		It("keeps a uint64 and the same digits as a string in their input order, as equal values", func() {
+			for _, in := range [][]lv{
+				{{"U", big63}, {"S", "9223372036854775808"}},
+				{{"S", "9223372036854775808"}, {"U", big63}},
+			} {
+				Expect(labels(tmpl.Sort(labelled(in), "v"))).To(Equal(in[0].label + ";" + in[1].label + ";"))
 			}
 		})
 	})

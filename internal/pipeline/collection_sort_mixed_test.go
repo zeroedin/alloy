@@ -98,6 +98,16 @@ var _ = Describe("A collection's sortBy puts numbers before text (issue #1418)",
 			"content/inf/i3.md": page("MINF", "-.inf"),
 			"content/inf/i4.md": page("NEG", "-5"),
 
+			// YAML reads an unquoted integer from 2^63 to 2^64 - 1 as a
+			// uint64 (issue #1443). It is a number: after 1, before .inf
+			// and text, and "1000…" after "9999…".
+			"content/uint/u1.md": page("BANG", `"!"`),
+			"content/uint/u2.md": page("TEN19", "10000000000000000000"),
+			"content/uint/u3.md": page("INF", ".inf"),
+			"content/uint/u4.md": page("NINES", "9999999999999999999"),
+			"content/uint/u5.md": page("BIG", "9223372036854775808"),
+			"content/uint/u6.md": page("ONE", "1"),
+
 			// YAML's .nan comes after every other number, before text.
 			"content/nan/n1.md": page("NAN", ".nan"),
 			"content/nan/n2.md": page("BANG", `"!"`),
@@ -110,6 +120,7 @@ var _ = Describe("A collection's sortBy puts numbers before text (issue #1418)",
 				"NEARC[" + titles("collections.nearc") + "] " +
 				"INF[" + titles("collections.inf") + "] " +
 				"NAN[" + titles("collections.nan") + "] " +
+				"UINT[" + titles("collections.uint") + "] " +
 				"EXACT[" + titles("collections.exact") + "] " +
 				"BIG[" + titles("collections.big") + "] " +
 				"MIXA[" + titles("collections.mixa") + "] " +
@@ -142,6 +153,7 @@ var _ = Describe("A collection's sortBy puts numbers before text (issue #1418)",
 				"nearc":     asc,
 				"inf":       asc,
 				"nan":       asc,
+				"uint":      asc,
 				"mixa":      asc,
 				"mixb":      asc,
 				"mixc":      asc,
@@ -178,6 +190,9 @@ var _ = Describe("A collection's sortBy puts numbers before text (issue #1418)",
 	})
 	It("sorts .nan after every other number, before text", func() {
 		Expect(out["index.md"]).To(ContainSubstring("NAN[ONE;INF;NAN;BANG;]"))
+	})
+	It("sorts unquoted weights from 2^63 to 2^64 - 1 as numbers", func() {
+		Expect(out["index.md"]).To(ContainSubstring("UINT[ONE;BIG;NINES;TEN19;INF;BANG;]"))
 	})
 	It("sorts numbers first, then text, then pages without the key", func() {
 		Expect(out["index.md"]).To(ContainSubstring("KINDS[MINUSTHREE;HALF;TWO;TEN;MINUSONE;ONEA;B;NONE;]"))
