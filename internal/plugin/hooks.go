@@ -370,6 +370,13 @@ func (r *HookRegistry) Run(event HookName, payload interface{}) (interface{}, er
 	return current, nil
 }
 
+// beforeHookResult, when set, runs just before each wait for a hook's
+// result, with the hook's context and its result channel. It is nil in
+// production. Tests set it to make the result and the time limit both
+// ready before the wait, which a real build can't do on demand (issue
+// #1447).
+var beforeHookResult func(ctx context.Context, ch interface{})
+
 // RunWithTimeout executes all hooks for an event with timeout enforcement.
 // If a hook exceeds the timeout, its modifications are discarded (the pre-hook
 // payload is kept), a warning is logged, and the build continues.
@@ -403,6 +410,9 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 			ch <- hookResult{result, err}
 		}()
 
+		if beforeHookResult != nil {
+			beforeHookResult(ctx, ch)
+		}
 		select {
 		case res := <-ch:
 			cancel()
@@ -452,6 +462,9 @@ func (r *HookRegistry) RunEachWithTimeout(event HookName,
 			ch <- hookResult{result, err}
 		}()
 
+		if beforeHookResult != nil {
+			beforeHookResult(ctx, ch)
+		}
 		select {
 		case res := <-ch:
 			cancel()
@@ -527,6 +540,9 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 				ch <- batchResult{result, err}
 			}(current)
 
+			if beforeHookResult != nil {
+				beforeHookResult(ctx, ch)
+			}
 			select {
 			case res := <-ch:
 				cancel()
@@ -574,6 +590,9 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 					ch <- hookResult{result, err}
 				}(payload)
 
+				if beforeHookResult != nil {
+					beforeHookResult(ctx, ch)
+				}
 				select {
 				case res := <-ch:
 					cancel()
