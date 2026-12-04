@@ -116,6 +116,7 @@ export default function(alloy) { alloy.hook('onPageRendered', { pages: true }, (
 
 		b := plugin.NewNodeBridge(dir)
 		Expect(b.Start()).To(Succeed())
+		DeferCleanup(b.Stop) // Stop is safe to call twice
 		Expect(b.Stop()).To(Succeed())
 
 		after, err := os.ReadFile(script)
@@ -142,6 +143,7 @@ export default function(alloy) { alloy.hook('onPageRendered', { pages: true }, (
 		// Guard: a clean stop leaves no script behind.
 		b := plugin.NewNodeBridge(dir)
 		Expect(b.Start()).To(Succeed())
+		DeferCleanup(b.Stop) // Stop is safe to call twice
 		script := scriptOf(b.PID())
 		Expect(b.Stop()).To(Succeed())
 		Expect(script).NotTo(BeAnExistingFile())
