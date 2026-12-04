@@ -2,6 +2,8 @@ package collection
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -131,6 +133,143 @@ func SortPages(pages []*content.Page, sortBy string, order string) []*content.Pa
 	})
 
 	return result
+}
+
+// Sort sorts a collection's pages by its sortBy and order: "date" and
+// "desc" when either is empty (issue #1418).
+func Sort(pages []*content.Page, sortBy, order string) []*content.Page {
+	if sortBy == "" {
+		sortBy = "date"
+	}
+	if order == "" {
+		order = "desc"
+	}
+	if sortBy == "date" {
+		return SortPages(pages, "date", order)
+	}
+	return SortByKey(pages, sortBy, order)
+}
+
+// SortByKey sorts pages by a front matter key. Values compare as the sort
+// filter compares them: numbers, and strings of digits only, as numbers,
+// anything else as text, and numbers before text. Pages without the key go
+// last in both orders, by
+// path, and ties go by path, A to Z (issue #1418).
+func SortByKey(pages []*content.Page, key, order string) []*content.Page {
+	result := make([]*content.Page, len(pages))
+	copy(result, pages)
+
+	sort.SliceStable(result, func(i, j int) bool {
+		a, b := result[i], result[j]
+		av, bv := a.FrontMatter[key], b.FrontMatter[key]
+		if (av != nil) != (bv != nil) {
+			return av != nil
+		}
+		if av != nil {
+			if cmp := compareKeyValues(av, bv); cmp != 0 {
+				if order == "asc" {
+					return cmp < 0
+				}
+				return cmp > 0
+			}
+		}
+		return a.RelPath < b.RelPath
+	})
+
+	return result
+}
+
+// compareKeyValues compares two non-nil front matter values for SortByKey.
+func compareKeyValues(a, b interface{}) int {
+	aRank, aVal, aOk := numberValue(a)
+	bRank, bVal, bOk := numberValue(b)
+	if aOk && bOk {
+		return compareNumbers(aRank, aVal, bRank, bVal)
+	}
+	// Numbers come before text, so the order is the same whatever the
+	// pages' order (issue #1418).
+	if aOk != bOk {
+		if aOk {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(fmt.Sprintf("%v", a), fmt.Sprintf("%v", b))
+}
+
+// Ranks of a number for sorting: every finite value sits between -Inf and
+// +Inf, and NaN, which has no value to compare, comes after every other
+// number (issue #1443).
+const (
+	rankNegInf = iota
+	rankFinite
+	rankPosInf
+	rankNaN
+)
+
+// numberValue reads an int, an int64, a uint64, a float32, a float64 or a
+// string of digits only as a number: its rank and, for a finite number, its
+// exact value. Comparing exact values, not float64s, gives one order for
+// every mix of integers, floats and digit strings, however large (issue
+// #1443).
+func numberValue(v interface{}) (int, *big.Rat, bool) {
+	switch n := v.(type) {
+	case int:
+		return rankFinite, new(big.Rat).SetInt64(int64(n)), true
+	case int64:
+		return rankFinite, new(big.Rat).SetInt64(n), true
+	case uint64:
+		// YAML reads an integer from 2^63 to 2^64 - 1 as a uint64.
+		return rankFinite, new(big.Rat).SetUint64(n), true
+	case float32:
+		return floatValue(float64(n))
+	case float64:
+		return floatValue(n)
+	case string:
+		if n == "" {
+			return 0, nil, false
+		}
+		for _, c := range n {
+			if c < '0' || c > '9' {
+				return 0, nil, false
+			}
+		}
+		i, ok := new(big.Int).SetString(n, 10)
+		if !ok {
+			return 0, nil, false
+		}
+		return rankFinite, new(big.Rat).SetInt(i), true
+	}
+	return 0, nil, false
+}
+
+// floatValue ranks a float. big.Rat.SetFloat64 is exact for every finite
+// float, and returns nil for an infinity or NaN, so those are ranked first.
+func floatValue(f float64) (int, *big.Rat, bool) {
+	switch {
+	case math.IsNaN(f):
+		return rankNaN, nil, true
+	case math.IsInf(f, 1):
+		return rankPosInf, nil, true
+	case math.IsInf(f, -1):
+		return rankNegInf, nil, true
+	}
+	return rankFinite, new(big.Rat).SetFloat64(f), true
+}
+
+// compareNumbers compares two numbers from numberValue: by rank, then by
+// exact value when both are finite.
+func compareNumbers(aRank int, aVal *big.Rat, bRank int, bVal *big.Rat) int {
+	if aRank != bRank {
+		if aRank < bRank {
+			return -1
+		}
+		return 1
+	}
+	if aRank != rankFinite {
+		return 0
+	}
+	return aVal.Cmp(bVal)
 }
 
 // SortByFrontMatter sorts pages by a front matter field value.
