@@ -264,12 +264,14 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	// from a page's body, such as an excerpt, and lists show it. With either
 	// hook, whatever its pages: scope, a body-only edit counts too
 	// (issue #1437). Only pages that pass the lifecycle filter count: the
-	// others are never rendered, so they never get a stored hash.
+	// others are never rendered, so they never get a stored hash. The filter
+	// below uses the same time, so both agree on which pages are published.
+	lifecycleNow := time.Now()
 	listsStale := false
 	if fsMode && previousCache != nil &&
 		(listInputsChanged(previousCache, frontMatterHashes) ||
 			(hasContentHooks(ps.Hooks) &&
-				contentChanged(previousCache, content.FilterByLifecycle(allPages, time.Now(), cfg.IncludeDrafts)))) &&
+				contentChanged(previousCache, content.FilterByLifecycle(allPages, lifecycleNow, cfg.IncludeDrafts)))) &&
 		(len(cfg.Collections) > 0 || len(cfg.Taxonomies) > 0 ||
 			collection.HasCollection(buildPermalinkCfg(ps), collectionNames(cfg))) {
 		listsStale = true
@@ -364,7 +366,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		}
 	}
 
-	allPages = content.FilterByLifecycle(allPages, time.Now(), cfg.IncludeDrafts)
+	allPages = content.FilterByLifecycle(allPages, lifecycleNow, cfg.IncludeDrafts)
 
 	// Re-filter pagesToRender against lifecycle-filtered allPages
 	filtered := make(map[*content.Page]bool, len(allPages))
@@ -839,11 +841,15 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		page.ReleaseRenderedBody()
 	}
 
-	// Populate cache hashes and template tracking for rendered pages.
+	// Populate cache hashes and template tracking for rendered pages. A
+	// page discovered on disk gets its hash even when its file is empty, or
+	// its old hash would stay and it would count as changed on every rebuild
+	// (issue #1437). Virtual pages aren't discovered, so they get none.
 	for _, page := range pagesToRender {
+		_, discovered := frontMatterHashes[page.RelPath]
 		if h, ok := prePageContentHash[page.RelPath]; ok {
 			buildCache.SetHash(page.RelPath, h)
-		} else if len(page.Content) > 0 {
+		} else if discovered || len(page.Content) > 0 {
 			buildCache.SetHash(page.RelPath, cache.HashContent(page.Content))
 		}
 	}
