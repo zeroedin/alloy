@@ -263,11 +263,13 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	// An onContentLoaded or onDataCascadeReady hook can also build a field
 	// from a page's body, such as an excerpt, and lists show it. With either
 	// hook, whatever its pages: scope, a body-only edit counts too
-	// (issue #1437).
+	// (issue #1437). Only pages that pass the lifecycle filter count: the
+	// others are never rendered, so they never get a stored hash.
 	listsStale := false
 	if fsMode && previousCache != nil &&
 		(listInputsChanged(previousCache, frontMatterHashes) ||
-			(hasContentHooks(ps.Hooks) && contentChanged(previousCache, allPages))) &&
+			(hasContentHooks(ps.Hooks) &&
+				contentChanged(previousCache, content.FilterByLifecycle(allPages, time.Now(), cfg.IncludeDrafts)))) &&
 		(len(cfg.Collections) > 0 || len(cfg.Taxonomies) > 0 ||
 			collection.HasCollection(buildPermalinkCfg(ps), collectionNames(cfg))) {
 		listsStale = true
