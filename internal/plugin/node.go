@@ -877,31 +877,44 @@ func (b *NodeBridge) Start() error {
 	return nil
 }
 
-// writeBridgeScript writes the embedded bridge script to disk as .mjs
-// so Node always treats it as ESM (required for dynamic import()).
-// Prefers projectRoot/.alloy/ so Node can resolve node_modules/ via
-// ancestor traversal. Falls back to OS temp dir.
+// writeBridgeScript writes the embedded bridge script to a new file of
+// this bridge's own, as .mjs so Node always treats it as ESM (required
+// for dynamic import()). Prefers projectRoot/.alloy/ so Node can resolve
+// node_modules/ via ancestor traversal. Falls back to OS temp dir.
+//
+// No two bridges share a file: a worker pool starts its bridges at the
+// same time, and rewriting a shared file lets another bridge's Node load
+// it empty, while one bridge's Stop would delete another's script
+// (issue #1450).
 func (b *NodeBridge) writeBridgeScript() (string, error) {
 	if b.projectRoot != "" {
 		alloyDir := filepath.Join(b.projectRoot, ".alloy")
 		if err := os.MkdirAll(alloyDir, 0755); err == nil {
-			scriptPath := filepath.Join(alloyDir, "bridge.mjs")
-			if err := os.WriteFile(scriptPath, []byte(bridgeScript), 0644); err == nil {
-				return scriptPath, nil
+			if path, err := writeScriptFile(alloyDir, "bridge-*.mjs"); err == nil {
+				return path, nil
 			}
 		}
 	}
-	tmpFile, err := os.CreateTemp("", "alloy-bridge-*.mjs")
+	return writeScriptFile("", "alloy-bridge-*.mjs")
+}
+
+// writeScriptFile writes the bridge script to a new file in dir, named
+// from pattern, and returns its path. It removes the file on failure.
+func writeScriptFile(dir, pattern string) (string, error) {
+	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return "", fmt.Errorf("creating bridge script: %w", err)
 	}
-	if _, err := tmpFile.WriteString(bridgeScript); err != nil {
-		tmpFile.Close()
-		os.Remove(tmpFile.Name())
+	if _, err := f.WriteString(bridgeScript); err != nil {
+		f.Close()
+		os.Remove(f.Name())
 		return "", fmt.Errorf("writing bridge script: %w", err)
 	}
-	tmpFile.Close()
-	return tmpFile.Name(), nil
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return "", fmt.Errorf("writing bridge script: %w", err)
+	}
+	return f.Name(), nil
 }
 
 // Send sends a JSON-RPC message and reads the response.
