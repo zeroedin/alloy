@@ -259,8 +259,15 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	// what. So on a site with a collection or a taxonomy, a front matter
 	// change or an added or removed page re-renders every page and
 	// regenerates the taxonomy pages, as a full build does.
+	//
+	// An onContentLoaded or onDataCascadeReady hook can also build a field
+	// from a page's body, such as an excerpt, and lists show it. With either
+	// hook, whatever its pages: scope, a body-only edit counts too
+	// (issue #1437).
 	listsStale := false
-	if fsMode && previousCache != nil && listInputsChanged(previousCache, frontMatterHashes) &&
+	if fsMode && previousCache != nil &&
+		(listInputsChanged(previousCache, frontMatterHashes) ||
+			(hasContentHooks(ps.Hooks) && contentChanged(previousCache, allPages))) &&
 		(len(cfg.Collections) > 0 || len(cfg.Taxonomies) > 0 ||
 			collection.HasCollection(buildPermalinkCfg(ps), collectionNames(cfg))) {
 		listsStale = true
@@ -1099,6 +1106,25 @@ func listInputsChanged(previous *cache.Cache, current map[string]string) bool {
 	}
 	for _, relPath := range previous.FrontMatterHashPaths() {
 		if _, ok := current[relPath]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// hasContentHooks reports whether hooks has an onContentLoaded or
+// onDataCascadeReady hook, which can set a page field from its body
+// (issue #1437).
+func hasContentHooks(hooks *plugin.HookRegistry) bool {
+	return hooks != nil &&
+		(hooks.HasHooks(plugin.OnContentLoaded) || hooks.HasHooks(plugin.OnDataCascadeReady))
+}
+
+// contentChanged reports whether any page's file differs from the previous
+// build, or has no recorded hash (issue #1437).
+func contentChanged(previous *cache.Cache, pages []*content.Page) bool {
+	for _, page := range pages {
+		if !previous.ShouldSkipFile(page.RelPath, page.Content) {
 			return true
 		}
 	}
