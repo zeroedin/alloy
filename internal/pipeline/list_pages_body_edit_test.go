@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/pipeline"
 )
@@ -149,6 +150,51 @@ var _ = Describe("alloy dev re-renders lists after a body-only edit when a conte
 			"}\n")
 		Expect(read(b, "index.html")).To(ContainSubstring("[One=C]"), "sanity: the plugin loaded")
 		Expect(editBody(b).PagesRendered).To(ContainElement("index.md"))
+	})
+
+	// A page left out of the build, or one emptied during alloy dev, must not
+	// count as a body change on every later rebuild (found by CodeRabbit on
+	// #1455). Before, either one made every rebuild re-render the whole site,
+	// even an edit to a layout only one page uses. The output stayed right;
+	// the work was wasted.
+	//
+	// editSoloLayout edits layouts/solo.liquid, used only by content/solo.md,
+	// and rebuilds from the given cache.
+	editSoloLayout := func(b built, prev *cache.Cache) *pipeline.BuildResult {
+		GinkgoHelper()
+		write(b.root, "layouts/solo.liquid", "SOLO2:{{ content }}")
+		result, err := pipeline.BuildIncremental(b.cfg, nil, prev, []string{"layouts/solo.liquid"},
+			pipeline.BuildOptions{PipelineState: b.state, CaptureRenderedContent: true})
+		Expect(err).NotTo(HaveOccurred())
+		return result
+	}
+	solo := []string{"layouts/solo.liquid", "SOLO1:{{ content }}", "content/solo.md", "---\ntitle: Solo\nlayout: solo\n---\nsolo"}
+
+	It("keeps a layout edit incremental when a post's publishDate is in the future", func() {
+		b := build(excerpt, append(solo,
+			"content/blog/future.md", "---\ntitle: Future\ndate: 2026-01-01\npublishDate: 2099-01-01\ntags: [\"a\"]\nlayout: post\n---\nfuture")...)
+		Expect(read(b, "index.html")).To(ContainSubstring("[One=first]"), "sanity: the plugin loaded")
+		Expect(read(b, "index.html")).NotTo(ContainSubstring("[Future="), "sanity: the future post isn't published")
+		result := editSoloLayout(b, b.first.Cache)
+		Expect(read(b, "solo/index.html")).To(ContainSubstring("SOLO2:"), "sanity: the layout edit rebuilt its page")
+		Expect(result.PagesRendered).NotTo(ContainElement("blog/two.md"),
+			"an unpublished page has no stored hash; it must not count as a body change")
+	})
+
+	It("keeps a layout edit incremental after a page was emptied", func() {
+		b := build(excerpt, append(solo, "content/blog/page.html", "---\ntitle: Page\nlayout: post\n---\n<p>page</p>")...)
+		Expect(read(b, "index.html")).To(ContainSubstring("[One=first]"), "sanity: the plugin loaded")
+
+		// Empty the page: that rebuild is a body change, so it may re-render everything.
+		write(b.root, "content/blog/page.html", "")
+		emptied, err := pipeline.BuildIncremental(b.cfg, nil, b.first.Cache, []string{"content/blog/page.html"},
+			pipeline.BuildOptions{PipelineState: b.state, CaptureRenderedContent: true})
+		Expect(err).NotTo(HaveOccurred())
+
+		result := editSoloLayout(b, emptied.Cache)
+		Expect(read(b, "solo/index.html")).To(ContainSubstring("SOLO2:"), "sanity: the layout edit rebuilt its page")
+		Expect(result.PagesRendered).NotTo(ContainElement("blog/two.md"),
+			"the emptied page's hash must be stored; it must not count as a body change again")
 	})
 
 	It("keeps a body-only edit incremental with only an onPagesReady hook (guard)", func() {
