@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -292,27 +293,35 @@ func (r *QuickJSRuntime) EvalFile(path string) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 
-	// A module's evaluation returns its default export, when it has one.
+	// Load the module, then import its namespace: `'default' in ns` tells
+	// a module with no default export from one whose default export is
+	// undefined, as the Node bridge does. Importing it runs the module.
 	r.hasDefaultExport = false
-	entry, err := r.ctx.Eval(name, qjs.Code(string(content)), qjs.TypeModule())
+	if _, err := r.ctx.Load(name, qjs.Code(string(content))); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	kindVal, err := r.ctx.Eval("alloy-plugin-entry.js", qjs.Code(
+		"import * as ns from "+strconv.Quote(name)+";\n"+
+			"globalThis.__pluginEntry = ns.default;\n"+
+			"export default ('default' in ns) ? typeof ns.default : 'none';\n"), qjs.TypeModule())
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	// No default export leaves the result undefined: a helper. A default
-	// export that isn't a function makes a broken plugin.
-	if entry == nil || entry.IsUndefined() {
-		entry.Free()
+	kind := kindVal.String()
+	kindVal.Free()
+	switch kind {
+	case "function":
+	case "none":
+		// No default export: a helper, not a plugin.
+		r.clearPluginEntry()
 		return nil
-	}
-	if !entry.IsFunction() {
-		kind := jsTypeof(entry)
-		entry.Free()
+	default:
+		// A default export that isn't a function makes a broken plugin.
+		r.clearPluginEntry()
 		return fmt.Errorf("%s: default export must be a function, got %s", name, kind)
 	}
 	r.hasDefaultExport = true
 
-	// The global takes ownership of entry, and the call clears it.
-	r.ctx.Global().SetPropertyStr("__pluginEntry", entry)
 	result, err := r.ctx.Eval("plugin-entry.js", qjs.Code(
 		`(() => { const f = __pluginEntry; __pluginEntry = undefined; return f(alloy); })()`))
 	if err != nil {
@@ -322,22 +331,10 @@ func (r *QuickJSRuntime) EvalFile(path string) error {
 	return nil
 }
 
-// jsTypeof returns what JavaScript's typeof gives for a value that isn't
-// undefined or a function, for error messages.
-func jsTypeof(v *qjs.Value) string {
-	switch {
-	case v.IsString():
-		return "string"
-	case v.IsNumber():
-		return "number"
-	case v.IsBool():
-		return "boolean"
-	case v.IsBigInt():
-		return "bigint"
-	case v.IsSymbol():
-		return "symbol"
-	default:
-		return "object"
+// clearPluginEntry drops the default export EvalFile kept in a global.
+func (r *QuickJSRuntime) clearPluginEntry() {
+	if v, err := r.ctx.Eval("plugin-entry-clear.js", qjs.Code(`__pluginEntry = undefined;`)); err == nil {
+		v.Free()
 	}
 }
 
