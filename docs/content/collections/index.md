@@ -163,6 +163,8 @@ Lifecycle filtering happens before pagination. A paginated list of 47 articles w
 
 When a site has a collection or a taxonomy, changing a page's front matter, or adding or removing a page, re-renders the whole site, so list pages and tag pages show the change without a restart. An edit that changes only a page's body re-renders just that page, plus any content page that declared it as a dependency. If a plugin has an `onContentLoaded` or `onDataCascadeReady` hook, a body edit re-renders the whole site too, since the hook can build a field from the body, such as an excerpt, that lists show. On a site with neither, every edit works that way, so a page that lists others through `site.pages` (a nav menu, for example) and didn't declare the edited page as a dependency keeps the old values until that page is re-rendered (when you edit it, for example) or the next full rebuild, such as a restart of `alloy dev`.
 
+If an `onContentLoaded` or `onDataCascadeReady` hook fails during an `alloy dev` rebuild (it throws, runs past its time limit, or returns the wrong pages), that rebuild's pages come out without what the hook adds. The next rebuild then re-renders the whole site, and keeps doing so until the hooks run cleanly again, so no page is left without the hook's fields.
+
 ## Accessing All Pages
 
 All published pages are available as `site.pages` regardless of whether they belong to a collection:
