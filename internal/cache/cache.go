@@ -29,6 +29,11 @@ type Cache struct {
 	// couldn't load the _data.yaml cascade, so the pages it rendered have no
 	// folder data (issue #1324).
 	cascadeLoadFailed bool
+
+	// contentHooksFailed records that the build which produced this cache
+	// dropped an onContentLoaded or onDataCascadeReady hook's changes, so
+	// the pages it rendered lack the hook's fields (issue #1457).
+	contentHooksFailed bool
 }
 
 // New creates an empty cache with no entries.
@@ -131,6 +136,7 @@ func (c *Cache) Clone() *Cache {
 	}
 	cloned.taxonomyOutputs = append([]string(nil), c.taxonomyOutputs...)
 	cloned.cascadeLoadFailed = c.cascadeLoadFailed
+	cloned.contentHooksFailed = c.contentHooksFailed
 	return cloned
 }
 
@@ -188,6 +194,19 @@ func (c *Cache) SetCascadeLoadFailed(failed bool) {
 // CascadeLoadFailed reports what SetCascadeLoadFailed recorded.
 func (c *Cache) CascadeLoadFailed() bool {
 	return c.cascadeLoadFailed
+}
+
+// SetContentHooksFailed records whether the build that produced this cache
+// dropped an onContentLoaded or onDataCascadeReady hook's changes: an
+// error, a timeout, a wrong page count or an entry that matched no page
+// (issue #1457). The next incremental rebuild then renders every page.
+func (c *Cache) SetContentHooksFailed(failed bool) {
+	c.contentHooksFailed = failed
+}
+
+// ContentHooksFailed reports what SetContentHooksFailed recorded.
+func (c *Cache) ContentHooksFailed() bool {
+	return c.contentHooksFailed
 }
 
 // HashContent computes a SHA-256 hex digest of the given content bytes.
