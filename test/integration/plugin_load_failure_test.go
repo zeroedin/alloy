@@ -30,9 +30,13 @@ import (
 // shows the error in its overlay and loads the plugin once it's fixed.
 //
 // A file directly in plugins/ that isn't a plugin is skipped with a warning
-// naming it, as before: a .js or .ts file with no `export default` (a helper
+// naming it, as before: a .js or .ts file with no default export (a helper
 // another plugin imports), or a .wasm file that is valid WebAssembly but has
-// no alloc export. Subfolders of plugins/ are never loaded.
+// no alloc export. The JavaScript engine decides what a default export is,
+// not a text match: one in a comment or a string doesn't count, and
+// `export { plugin as default }` does. A .js file that doesn't parse can't be
+// told apart, so it fails like a plugin. Subfolders of plugins/ are never
+// loaded.
 //
 // This drives the real binary: exit codes, alloy serve and the alloy dev
 // overlay belong to the commands.
@@ -132,6 +136,19 @@ var _ = Describe("A plugin that fails to load (issue #1468)", func() {
 			{"a Node plugin that fails to import", "bad.js", nodeBroken, "bad.js", true, false},
 			{"a .wasm file that isn't WebAssembly", "bad.wasm", "not wasm", "invalid WASM module", false, false},
 			{"a .wasm plugin with alloc that fails to instantiate", "trap.wasm", trapWASM, "unreachable", false, false},
+			// export and default with other whitespace between them still
+			// make a default export.
+			{"a plugin with two spaces in export default and a syntax error", "spaced.js",
+				strings.Replace(hookBroken, "export default", "export  default", 1), "SyntaxError", false, false},
+			{"a plugin with export and default on separate lines that throws", "split.js",
+				"export\ndefault function(alloy) {\n  throw new Error(\"boom on load\");\n}\n", "boom on load", false, false},
+			// The JavaScript engine decides what a default export is, so the
+			// other way to write one counts too.
+			{"a plugin exported with export { plugin as default } that throws", "named.js",
+				"function plugin(alloy) {\n  throw new Error(\"boom as default\");\n}\nexport { plugin as default };\n", "boom as default", false, false},
+			// A file that doesn't parse can't be told apart from a plugin.
+			{"a .js file that doesn't parse, with no export default", "garbled.js",
+				"export const value = ;\n", "SyntaxError", false, false},
 		} {
 			c := c
 			It("fails on "+c.name+", naming the file", func() {
@@ -182,6 +199,33 @@ var _ = Describe("A plugin that fails to load (issue #1468)", func() {
 			code, out := build(root, false)
 			Expect(code).To(Equal(0), "valid WebAssembly without alloc isn't a plugin:\n%s", out)
 			Expect(out).To(ContainSubstring("lib.wasm"), "the warning names the file")
+		})
+
+		It("skips a helper whose default export is commented out, with a warning naming it (guard)", func() {
+			root := newSite()
+			write(root, "plugins/notes.js", "/*\nexport default example\n*/\nexport const value = 1;\n")
+			code, out := build(root, false)
+			Expect(code).To(Equal(0), "an export default in a comment doesn't make a plugin:\n%s", out)
+			Expect(out).To(ContainSubstring("notes.js"), "the warning names the file")
+		})
+
+		It("skips a helper with export default inside a string, with a warning naming it (guard)", func() {
+			root := newSite()
+			write(root, "plugins/docs.js", "export const usage = `\nexport default function(alloy) {}\n`;\n")
+			code, out := build(root, false)
+			Expect(code).To(Equal(0), "an export default in a string doesn't make a plugin:\n%s", out)
+			Expect(out).To(ContainSubstring("docs.js"), "the warning names the file")
+		})
+
+		It("skips a .wasm file with no alloc export that also fails to instantiate, with a warning naming it (guard)", func() {
+			// (import "env" "f" (func)): an import nothing provides, so the
+			// module can't instantiate. With no alloc, it isn't a plugin.
+			root := newSite()
+			write(root, "plugins/needs-env.wasm",
+				"\x00asm\x01\x00\x00\x00\x01\x04\x01\x60\x00\x00\x02\x09\x01\x03env\x01f\x00\x00")
+			code, out := build(root, false)
+			Expect(code).To(Equal(0), "valid WebAssembly without alloc isn't a plugin, even if it can't instantiate:\n%s", out)
+			Expect(out).To(ContainSubstring("needs-env.wasm"), "the warning names the file")
 		})
 
 		It("never loads files in a subfolder of plugins/ (guard)", func() {
