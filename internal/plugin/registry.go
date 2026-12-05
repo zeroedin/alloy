@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -536,7 +535,7 @@ func (r *Registry) loadPreInitialized(hooks *HookRegistry) []string {
 		switch ip.info.Runtime {
 		case RuntimeQuickJS:
 			rt := ip.runtime.(*QuickJSRuntime)
-			if err := rt.EvalFile(ip.info.Path); err != nil {
+			if err := evalQuickJS(rt, ip.info.Path); err != nil {
 				closeRuntime(rt)
 				if w := r.loadFailure(ip.info, fmt.Errorf("eval failed: %w", err)); w != "" {
 					warnings = append(warnings, w)
@@ -580,7 +579,7 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 				fail(p, fmt.Errorf("init failed: %w", err))
 				continue
 			}
-			if err := rt.EvalFile(p.Path); err != nil {
+			if err := evalQuickJS(rt, p.Path); err != nil {
 				closeRuntime(rt)
 				fail(p, fmt.Errorf("eval failed: %w", err))
 				continue
@@ -618,6 +617,19 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 	return warnings
 }
 
+// evalQuickJS evaluates a plugin file in rt, and returns errNoDefaultExport
+// when its module has no default export function: it isn't a plugin
+// (issue #1468).
+func evalQuickJS(rt *QuickJSRuntime, path string) error {
+	if err := rt.EvalFile(path); err != nil {
+		return err
+	}
+	if !rt.HasDefaultExport() {
+		return fmt.Errorf("%s: %w", filepath.Base(path), errNoDefaultExport)
+	}
+	return nil
+}
+
 // LoadErrors returns the plugins that failed to load in the last
 // InitRuntimes and LoadPlugins, one error each, naming the file and why
 // (issue #1468). A build fails on any of them.
@@ -628,41 +640,22 @@ func (r *Registry) LoadErrors() []error {
 // loadFailure records a file in plugins/ that failed to load, and returns
 // a warning when the file isn't a plugin (issue #1468). A plugin's failure
 // goes to LoadErrors. Two kinds of file aren't plugins, so they stay a
-// warning: a .js or .ts file with no export default, such as a helper a
-// Node plugin imports, and valid WebAssembly with no alloc export. Both
-// name the file.
+// warning: a .js or .ts file whose module has no default export, such as a
+// helper a Node plugin imports, and valid WebAssembly with no alloc export.
+// The runtime decides both; a file that doesn't parse counts as a plugin.
+// Both warnings name the file.
 func (r *Registry) loadFailure(p PluginInfo, err error) string {
 	base := filepath.Base(p.Path)
-	if p.Runtime == RuntimeWASM {
-		if errors.Is(err, errMissingAlloc) {
-			return fmt.Sprintf("plugin %s: not loaded: %v", base, err)
-		}
-	} else if src, readErr := os.ReadFile(p.Path); readErr == nil && !hasDefaultExport(string(src)) {
-		return fmt.Sprintf("plugin %s: not loaded, it has no export default "+
-			"(move a helper file into a subfolder of plugins/): %v", base, err)
+	switch {
+	case errors.Is(err, errMissingAlloc):
+		return fmt.Sprintf("plugin %s: not loaded: %v", base, err)
+	case errors.Is(err, errNoDefaultExport):
+		return fmt.Sprintf("plugin %s: not loaded, it has no default export "+
+			"(move a helper file into a subfolder of plugins/)", base)
 	}
 	r.loadErrors = append(r.loadErrors, fmt.Errorf("plugin %s: %w", base, err))
 	return ""
 }
-
-// hasDefaultExport reports whether JS/TS source has a default export, the
-// plugin's entry point: `export default ...`, with any whitespace between
-// the two words, or `export { x as default }`. Comments are removed first,
-// so commented-out code doesn't count, and a match must start a statement:
-// at the start of a line, or after `;`, `{` or `}` on the same line.
-func hasDefaultExport(src string) bool {
-	src = blockCommentRegex.ReplaceAllString(src, "")
-	src = lineCommentRegex.ReplaceAllString(src, "")
-	return defaultExportRegex.MatchString(src)
-}
-
-var (
-	blockCommentRegex = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	// A line comment starts a line or follows whitespace, which leaves
-	// strings such as "https://example.com" alone.
-	lineCommentRegex   = regexp.MustCompile(`(?m)(^|\s)//.*$`)
-	defaultExportRegex = regexp.MustCompile(`(?m)(^|[;{}])\s*export\s+(default\b|\{[^}]*\bas\s+default\b)`)
-)
 
 // CheckNodeAvailable verifies that the `node` binary is available in PATH.
 func CheckNodeAvailable() error {
