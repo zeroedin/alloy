@@ -8,6 +8,12 @@ permissions:
   contents: write
   pull-requests: write
 
+# One run at a time: a newer push waits for the run in progress, which
+# then stops at the check below because main has moved (issue #1466).
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
 jobs:
   prepare-release:
     runs-on: ubuntu-latest
@@ -44,6 +50,17 @@ jobs:
 
           git add -A
           git commit -m "chore: prepare release v${VERSION}"
+
+          # A run that started before main moved works from an old main.
+          # If the release PR merged meanwhile, it would open a second one
+          # for a release that's already out (#1463). The run for the newer
+          # commit prepares the release instead (issue #1466).
+          git fetch origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "main moved past $GITHUB_SHA; the run for the newer commit prepares the release."
+            exit 0
+          fi
+
           git push origin release/next --force
 
           {
