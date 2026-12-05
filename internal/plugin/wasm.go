@@ -1070,6 +1070,16 @@ func (r *WASMRuntime) LoadModule(path string) error {
 		}
 	}
 
+	// Require alloc before instantiating, so a module without it is told
+	// apart even when instantiation would fail, say on an unresolved import
+	// (issue #1468).
+	if !r.exports["alloc"] {
+		r.exports = make(map[string]bool)
+		r.rt.Close(ctx)
+		r.rt = nil
+		return fmt.Errorf("wasm module %s %w", filepath.Base(path), errMissingAlloc)
+	}
+
 	// Instantiate the module
 	r.mod, err = r.rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig())
 	if err != nil {
@@ -1077,12 +1087,6 @@ func (r *WASMRuntime) LoadModule(path string) error {
 		r.rt.Close(ctx)
 		r.rt = nil
 		return fmt.Errorf("instantiating WASM module %s: %w", filepath.Base(path), err)
-	}
-
-	// Require alloc export for safe memory allocation
-	if r.mod.ExportedFunction("alloc") == nil {
-		r.Close()
-		return fmt.Errorf("wasm module %s %w", filepath.Base(path), errMissingAlloc)
 	}
 
 	if err := r.validateExportSignatures(); err != nil {

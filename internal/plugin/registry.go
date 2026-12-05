@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -645,20 +646,18 @@ func (r *Registry) loadFailure(p PluginInfo, err error) string {
 }
 
 // hasDefaultExport reports whether JS/TS source has a default export, the
-// plugin's entry point: `export default ...` or `export { x as default }`.
-// Lines that are comments are skipped, as in hasNodeRuntimeExport.
+// plugin's entry point: `export default ...`, with any whitespace between
+// the two words, or `export { x as default }`. Block comments are removed
+// first, and a match must start a line, so commented-out code doesn't count.
 func hasDefaultExport(src string) bool {
-	for _, line := range strings.Split(src, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "//") || !strings.HasPrefix(trimmed, "export") {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "export default") || strings.Contains(trimmed, "as default") {
-			return true
-		}
-	}
-	return false
+	src = blockCommentRegex.ReplaceAllString(src, "")
+	return defaultExportRegex.MatchString(src)
 }
+
+var (
+	blockCommentRegex  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	defaultExportRegex = regexp.MustCompile(`(?m)^\s*export\s+(default\b|\{[^}]*\bas\s+default\b)`)
+)
 
 // CheckNodeAvailable verifies that the `node` binary is available in PATH.
 func CheckNodeAvailable() error {
