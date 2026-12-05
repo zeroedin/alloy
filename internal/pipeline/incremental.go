@@ -279,6 +279,17 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		skipped = 0
 	}
 
+	// After a build that dropped an onContentLoaded or onDataCascadeReady
+	// hook's changes, the pages it rendered lack the hook's fields, and so
+	// do the lists that show them. Re-render every page and regenerate the
+	// taxonomy pages, whatever the collections, until a rebuild applies
+	// every content hook's changes (issue #1457).
+	if previousCache != nil && previousCache.ContentHooksFailed() {
+		listsStale = true
+		pagesToRender = allPages
+		skipped = 0
+	}
+
 	// Reload site data when data directory files have changed (issue #717).
 	// The full Build() path loads data anew each invocation; the incremental
 	// path reuses PipelineState from server startup, so data edits are
@@ -552,16 +563,23 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	// lose what they add (issue #1377). onContentTransformed changes only a
 	// page's own output, so it runs on the pages this rebuild re-renders.
 	hookPages := allPages
+	// hooksFailed records whether a content hook's changes were dropped,
+	// so the next rebuild re-renders everything (issue #1457). A timeout
+	// shows only as a new registry warning, with the pre-hook payload.
+	hooksFailed := false
 	if ps.Hooks != nil {
+		warningsBefore := len(ps.Hooks.Warnings())
 		if ps.Hooks.HasHooks(plugin.OnContentLoaded) {
 			contentScope := computeUnionScope(ps.Hooks.ScopeFor(plugin.OnContentLoaded))
 			contentPayload := serializePagesForHook(hookPages, contentScope)
 			contentResult, hookErr := ps.Hooks.RunWithTimeout(plugin.OnContentLoaded, contentPayload)
 			if hookErr != nil {
 				log.Printf("warning: plugin hook onContentLoaded: %v", hookErr)
+				hooksFailed = true
 			} else if returnedPages, ok := contentResult.([]interface{}); ok {
 				if len(returnedPages) != len(contentPayload) {
 					log.Printf("warning: plugin hook onContentLoaded: returned %d pages but input had %d; ignoring mutations", len(returnedPages), len(contentPayload))
+					hooksFailed = true
 				} else {
 					// Each entry goes to the page with its path and url
 					// (issue #1391). An entry that can't be placed drops
@@ -569,6 +587,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 					matches, matchErr := matchHookEntries(hookPages, pagePayloadKeys(contentPayload), returnedPages)
 					if matchErr != nil {
 						log.Printf("warning: plugin hook onContentLoaded: %v; ignoring mutations", matchErr)
+						hooksFailed = true
 					} else {
 						for n, rp := range returnedPages {
 							applyContentLoadedEntry(hookPages[matches[n]], rp)
@@ -583,9 +602,11 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 			cascadeResult, hookErr := ps.Hooks.RunWithTimeout(plugin.OnDataCascadeReady, cascadePayload)
 			if hookErr != nil {
 				log.Printf("warning: plugin hook onDataCascadeReady: %v", hookErr)
+				hooksFailed = true
 			} else if returnedPages, ok := cascadeResult.([]interface{}); ok {
 				if len(returnedPages) != len(cascadePayload) {
 					log.Printf("warning: plugin hook onDataCascadeReady: returned %d pages but input had %d; ignoring mutations", len(returnedPages), len(cascadePayload))
+					hooksFailed = true
 				} else {
 					// Each entry goes to the page with its path and url
 					// (issue #1391). An entry that can't be placed drops
@@ -593,6 +614,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 					matches, matchErr := matchHookEntries(hookPages, cascadePayloadKeys(cascadePayload), returnedPages)
 					if matchErr != nil {
 						log.Printf("warning: plugin hook onDataCascadeReady: %v; ignoring mutations", matchErr)
+						hooksFailed = true
 					} else {
 						for n, rp := range returnedPages {
 							applyCascadeEntry(hookPages[matches[n]], rp)
@@ -601,10 +623,14 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 				}
 			}
 		}
+		if len(ps.Hooks.Warnings()) > warningsBefore {
+			hooksFailed = true
+		}
 		if err := fireContentTransformedHooks(pagesToRender, ps.Hooks, buildCache); err != nil {
 			log.Printf("warning: plugin hook onContentTransformed: %v", err)
 		}
 	}
+	buildCache.SetContentHooksFailed(hooksFailed)
 
 	// The lists of pages were built before the hooks above: show what they
 	// added (issue #1385).
