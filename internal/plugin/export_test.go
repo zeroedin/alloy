@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"path/filepath"
 )
@@ -72,4 +73,11 @@ func NewBridgeWithReader(reader *bufio.Reader) *NodeBridge {
 		stdout: reader,
 		stdin:  nopWriteCloser{io.Discard},
 	}
+}
+
+// SetBeforeHookResult sets the seam that runs just before each wait for a
+// hook's result (issue #1447). The returned func puts it back to nil.
+func SetBeforeHookResult(f func(ctx context.Context, ch interface{})) func() {
+	beforeHookResult = f
+	return func() { beforeHookResult = nil }
 }

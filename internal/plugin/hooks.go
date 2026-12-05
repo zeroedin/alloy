@@ -370,6 +370,13 @@ func (r *HookRegistry) Run(event HookName, payload interface{}) (interface{}, er
 	return current, nil
 }
 
+// beforeHookResult, when set, runs just before each wait for a hook's
+// result, with the hook's context and its result channel. It is nil in
+// production. Tests set it to make the result and the time limit both
+// ready before the wait, which a real build can't do on demand (issue
+// #1447).
+var beforeHookResult func(ctx context.Context, ch interface{})
+
 // RunWithTimeout executes all hooks for an event with timeout enforcement.
 // If a hook exceeds the timeout, its modifications are discarded (the pre-hook
 // payload is kept), a warning is logged, and the build continues.
@@ -397,34 +404,79 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 			val interface{}
 			err error
 		}
-		ch := make(chan hookResult, 1)
+		ch := make(chan hookReturn[hookResult], 1)
 		go func() {
 			result, err := h.fn(ctx, preHook)
-			ch <- hookResult{result, err}
+			ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 		}()
 
-		select {
-		case res := <-ch:
-			cancel()
-			if res.err != nil {
-				return nil, res.err
-			}
-			if validate != nil {
-				if err := validate(h.source, 0, res.val); err != nil {
-					return nil, err
-				}
-			}
-			if cc.has {
-				injectChainContext(res.val, &cc)
-			}
-			current = res.val
-		case <-ctx.Done():
-			cancel()
+		if beforeHookResult != nil {
+			beforeHookResult(ctx, ch)
+		}
+		res, ok := awaitHook(ctx, cancel, ch)
+		if !ok {
 			current = preHook
 			r.addWarning(fmt.Sprintf("hook timeout: %s exceeded %dms", string(event), r.timeout))
+			continue
 		}
+		if res.err != nil {
+			return nil, res.err
+		}
+		if validate != nil {
+			if err := validate(h.source, 0, res.val); err != nil {
+				return nil, err
+			}
+		}
+		if cc.has {
+			injectChainContext(res.val, &cc)
+		}
+		current = res.val
 	}
 	return current, nil
+}
+
+// hookReturn is what a hook's goroutine sends: the hook's result, and
+// whether its deadline had passed when the hook returned (issue #1447).
+type hookReturn[T any] struct {
+	res  T
+	late bool
+}
+
+// returnedLate reports whether ctx's deadline had passed when the hook
+// returned, for its hookReturn. ctx.Err() stays nil until the deadline's
+// timer fires, a moment after the deadline, so the time is checked too
+// (issue #1447).
+func returnedLate(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && !time.Now().Before(deadline)
+}
+
+// awaitHook waits for a hook's result on ch until ctx's deadline, then
+// cancels ctx. ok is false when the hook hadn't returned by its deadline,
+// or returned after it: a late result counts as a timeout, error or not.
+// A result the hook returned in time is kept even when it is read after
+// the deadline (issue #1447). When both cases of the select are ready, Go
+// picks one at random, so the deadline case still takes a result already
+// in ch, and the hook's own late mark decides.
+func awaitHook[T any](ctx context.Context, cancel context.CancelFunc, ch <-chan hookReturn[T]) (res T, ok bool) {
+	defer cancel()
+	var got hookReturn[T]
+	select {
+	case got = <-ch:
+	case <-ctx.Done():
+		select {
+		case got = <-ch:
+		default:
+			return res, false
+		}
+	}
+	if got.late {
+		return res, false
+	}
+	return got.res, true
 }
 
 // RunEachWithTimeout runs each hook for an event individually with timeout
@@ -446,24 +498,25 @@ func (r *HookRegistry) RunEachWithTimeout(event HookName,
 			val interface{}
 			err error
 		}
-		ch := make(chan hookResult, 1)
+		ch := make(chan hookReturn[hookResult], 1)
 		go func() {
 			result, err := h.fn(ctx, payload)
-			ch <- hookResult{result, err}
+			ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 		}()
 
-		select {
-		case res := <-ch:
-			cancel()
-			if res.err != nil {
-				return res.err
-			}
-			if err := resultFn(i, h.scope, res.val); err != nil {
-				return err
-			}
-		case <-ctx.Done():
-			cancel()
+		if beforeHookResult != nil {
+			beforeHookResult(ctx, ch)
+		}
+		res, ok := awaitHook(ctx, cancel, ch)
+		if !ok {
 			r.addWarning(fmt.Sprintf("hook timeout: %s exceeded %dms", string(event), r.timeout))
+			continue
+		}
+		if res.err != nil {
+			return res.err
+		}
+		if err := resultFn(i, h.scope, res.val); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -521,43 +574,44 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 				val []interface{}
 				err error
 			}
-			ch := make(chan batchResult, 1)
+			ch := make(chan hookReturn[batchResult], 1)
 			go func(input []interface{}) {
 				result, err := h.batchFn(ctx, input, itemProgress)
-				ch <- batchResult{result, err}
+				ch <- hookReturn[batchResult]{batchResult{result, err}, returnedLate(ctx)}
 			}(current)
 
-			select {
-			case res := <-ch:
-				cancel()
-				if res.err != nil {
-					return nil, res.err
-				}
-				if len(res.val) != itemCount {
-					return nil, fmt.Errorf("batch hook %s returned %d results for %d inputs",
-						string(event), len(res.val), itemCount)
-				}
-				// Every item, not a sample: the malformed return may be any
-				// page in the batch, and the error must name that page.
-				if validate != nil {
-					for i, v := range res.val {
-						if err := validate(h.source, i, v); err != nil {
-							return nil, err
-						}
-					}
-				}
-				for i := range contexts {
-					if contexts[i].has && i < len(res.val) {
-						injectChainContext(res.val[i], &contexts[i])
-					}
-				}
-				current = res.val
-			case <-ctx.Done():
-				cancel()
+			if beforeHookResult != nil {
+				beforeHookResult(ctx, ch)
+			}
+			res, ok := awaitHook(ctx, cancel, ch)
+			if !ok {
 				current = preHook
 				r.addWarning(fmt.Sprintf("batch hook timeout: %s exceeded %dms for %d items",
 					string(event), effectiveTimeout, itemCount))
+				continue
 			}
+			if res.err != nil {
+				return nil, res.err
+			}
+			if len(res.val) != itemCount {
+				return nil, fmt.Errorf("batch hook %s returned %d results for %d inputs",
+					string(event), len(res.val), itemCount)
+			}
+			// Every item, not a sample: the malformed return may be any
+			// page in the batch, and the error must name that page.
+			if validate != nil {
+				for i, v := range res.val {
+					if err := validate(h.source, i, v); err != nil {
+						return nil, err
+					}
+				}
+			}
+			for i := range contexts {
+				if contexts[i].has && i < len(res.val) {
+					injectChainContext(res.val[i], &contexts[i])
+				}
+			}
+			current = res.val
 		} else {
 			for j, payload := range current {
 				preItem := current[j]
@@ -568,15 +622,21 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 					val interface{}
 					err error
 				}
-				ch := make(chan hookResult, 1)
+				ch := make(chan hookReturn[hookResult], 1)
 				go func(input interface{}) {
 					result, err := h.fn(ctx, input)
-					ch <- hookResult{result, err}
+					ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 				}(payload)
 
-				select {
-				case res := <-ch:
-					cancel()
+				if beforeHookResult != nil {
+					beforeHookResult(ctx, ch)
+				}
+				res, ok := awaitHook(ctx, cancel, ch)
+				if !ok {
+					current[j] = preItem
+					r.addWarning(fmt.Sprintf("hook timeout: %s item %d exceeded %dms",
+						string(event), j, r.timeout))
+				} else {
 					if res.err != nil {
 						return nil, fmt.Errorf("%s item %d: %w", string(event), j, res.err)
 					}
@@ -589,17 +649,9 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 						injectChainContext(res.val, &contexts[j])
 					}
 					current[j] = res.val
-					if onProgress != nil {
-						onProgress(j+1, len(current))
-					}
-				case <-ctx.Done():
-					cancel()
-					current[j] = preItem
-					r.addWarning(fmt.Sprintf("hook timeout: %s item %d exceeded %dms",
-						string(event), j, r.timeout))
-					if onProgress != nil {
-						onProgress(j+1, len(current))
-					}
+				}
+				if onProgress != nil {
+					onProgress(j+1, len(current))
 				}
 			}
 		}
