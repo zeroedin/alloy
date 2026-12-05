@@ -161,6 +161,10 @@ Plugin errors surface clearly with the plugin name, filter/shortcode name, and i
 - **`alloy build`**: any plugin error aborts the build. Plugin timeouts produce a warning and continue with unmodified data.
 - **`alloy dev`**: plugin errors show in the browser error overlay. Plugin crashes stop the server.
 
+A plugin that fails to load fails the build, and the error names the file and says why: Node isn't installed for a Node plugin, the file has a syntax error, or a `.wasm` file isn't valid WebAssembly. `alloy serve` stops with exit code 1. `alloy dev` shows the error in its overlay and loads the plugin again when you save the fixed file.
+
+Every `.js`, `.ts` and `.wasm` file directly in `plugins/` is loaded as a plugin, except a file that isn't one: a `.js` or `.ts` file with no default export, or a `.wasm` file with no `alloc` export. Alloy skips those with a warning. An `export default` in a comment or a string doesn't count, and `export { plugin as default }` does. A `.js` or `.ts` file that doesn't parse fails the build, since Alloy can't tell whether it's a plugin. Put helper files that plugins import in a subfolder, such as `plugins/lib/`, which Alloy never loads.
+
 ## Learn More
 
 - [QuickJS Plugins](/plugins/quickjs/) -- embedded JS plugins with no build step
