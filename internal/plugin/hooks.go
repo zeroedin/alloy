@@ -413,28 +413,47 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 		if beforeHookResult != nil {
 			beforeHookResult(ctx, ch)
 		}
-		select {
-		case res := <-ch:
-			cancel()
-			if res.err != nil {
-				return nil, res.err
-			}
-			if validate != nil {
-				if err := validate(h.source, 0, res.val); err != nil {
-					return nil, err
-				}
-			}
-			if cc.has {
-				injectChainContext(res.val, &cc)
-			}
-			current = res.val
-		case <-ctx.Done():
-			cancel()
+		res, ok := awaitHook(ctx, cancel, ch)
+		if !ok {
 			current = preHook
 			r.addWarning(fmt.Sprintf("hook timeout: %s exceeded %dms", string(event), r.timeout))
+			continue
 		}
+		if res.err != nil {
+			return nil, res.err
+		}
+		if validate != nil {
+			if err := validate(h.source, 0, res.val); err != nil {
+				return nil, err
+			}
+		}
+		if cc.has {
+			injectChainContext(res.val, &cc)
+		}
+		current = res.val
 	}
 	return current, nil
+}
+
+// awaitHook waits for a hook's result on ch until ctx's deadline, then
+// cancels ctx. ok is false when the deadline passed first, and also when
+// the result arrived only after it: both cases are ready in the select
+// then, and Go picks one at random, so a late result is checked for
+// explicitly and counts as a timeout, error or not (issue #1447).
+func awaitHook[T any](ctx context.Context, cancel context.CancelFunc, ch <-chan T) (res T, ok bool) {
+	defer cancel()
+	select {
+	case res = <-ch:
+		// ctx.Err() is checked before the deferred cancel, which would
+		// make it non-nil.
+		if ctx.Err() != nil {
+			var zero T
+			return zero, false
+		}
+		return res, true
+	case <-ctx.Done():
+		return res, false
+	}
 }
 
 // RunEachWithTimeout runs each hook for an event individually with timeout
@@ -465,18 +484,16 @@ func (r *HookRegistry) RunEachWithTimeout(event HookName,
 		if beforeHookResult != nil {
 			beforeHookResult(ctx, ch)
 		}
-		select {
-		case res := <-ch:
-			cancel()
-			if res.err != nil {
-				return res.err
-			}
-			if err := resultFn(i, h.scope, res.val); err != nil {
-				return err
-			}
-		case <-ctx.Done():
-			cancel()
+		res, ok := awaitHook(ctx, cancel, ch)
+		if !ok {
 			r.addWarning(fmt.Sprintf("hook timeout: %s exceeded %dms", string(event), r.timeout))
+			continue
+		}
+		if res.err != nil {
+			return res.err
+		}
+		if err := resultFn(i, h.scope, res.val); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -543,37 +560,35 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 			if beforeHookResult != nil {
 				beforeHookResult(ctx, ch)
 			}
-			select {
-			case res := <-ch:
-				cancel()
-				if res.err != nil {
-					return nil, res.err
-				}
-				if len(res.val) != itemCount {
-					return nil, fmt.Errorf("batch hook %s returned %d results for %d inputs",
-						string(event), len(res.val), itemCount)
-				}
-				// Every item, not a sample: the malformed return may be any
-				// page in the batch, and the error must name that page.
-				if validate != nil {
-					for i, v := range res.val {
-						if err := validate(h.source, i, v); err != nil {
-							return nil, err
-						}
-					}
-				}
-				for i := range contexts {
-					if contexts[i].has && i < len(res.val) {
-						injectChainContext(res.val[i], &contexts[i])
-					}
-				}
-				current = res.val
-			case <-ctx.Done():
-				cancel()
+			res, ok := awaitHook(ctx, cancel, ch)
+			if !ok {
 				current = preHook
 				r.addWarning(fmt.Sprintf("batch hook timeout: %s exceeded %dms for %d items",
 					string(event), effectiveTimeout, itemCount))
+				continue
 			}
+			if res.err != nil {
+				return nil, res.err
+			}
+			if len(res.val) != itemCount {
+				return nil, fmt.Errorf("batch hook %s returned %d results for %d inputs",
+					string(event), len(res.val), itemCount)
+			}
+			// Every item, not a sample: the malformed return may be any
+			// page in the batch, and the error must name that page.
+			if validate != nil {
+				for i, v := range res.val {
+					if err := validate(h.source, i, v); err != nil {
+						return nil, err
+					}
+				}
+			}
+			for i := range contexts {
+				if contexts[i].has && i < len(res.val) {
+					injectChainContext(res.val[i], &contexts[i])
+				}
+			}
+			current = res.val
 		} else {
 			for j, payload := range current {
 				preItem := current[j]
@@ -593,9 +608,12 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 				if beforeHookResult != nil {
 					beforeHookResult(ctx, ch)
 				}
-				select {
-				case res := <-ch:
-					cancel()
+				res, ok := awaitHook(ctx, cancel, ch)
+				if !ok {
+					current[j] = preItem
+					r.addWarning(fmt.Sprintf("hook timeout: %s item %d exceeded %dms",
+						string(event), j, r.timeout))
+				} else {
 					if res.err != nil {
 						return nil, fmt.Errorf("%s item %d: %w", string(event), j, res.err)
 					}
@@ -608,17 +626,9 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 						injectChainContext(res.val, &contexts[j])
 					}
 					current[j] = res.val
-					if onProgress != nil {
-						onProgress(j+1, len(current))
-					}
-				case <-ctx.Done():
-					cancel()
-					current[j] = preItem
-					r.addWarning(fmt.Sprintf("hook timeout: %s item %d exceeded %dms",
-						string(event), j, r.timeout))
-					if onProgress != nil {
-						onProgress(j+1, len(current))
-					}
+				}
+				if onProgress != nil {
+					onProgress(j+1, len(current))
 				}
 			}
 		}
