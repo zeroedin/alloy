@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -43,6 +44,12 @@ type QuickJSRuntime struct {
 	pendingFM    map[string]interface{} // lazy frontMatter: set before hook call, read by __resolveFM callback
 	pendingTOC   []content.TOCEntry     // lazy TOC: set before hook call, read by __resolveTOC callback
 }
+
+// errMissingAlloc is LoadModule's error for valid WebAssembly with no alloc
+// export. Such a file isn't a plugin, so it stays a warning; any other load
+// failure fails the build (issue #1468).
+var errMissingAlloc = errors.New("missing required alloc export — " +
+	"alloc(size i32) -> (ptr i32) is needed for safe memory allocation")
 
 // NewQuickJSRuntime creates a new QuickJS runtime instance.
 // Startup cost is ~10-50ms (one-time).
@@ -1075,8 +1082,7 @@ func (r *WASMRuntime) LoadModule(path string) error {
 	// Require alloc export for safe memory allocation
 	if r.mod.ExportedFunction("alloc") == nil {
 		r.Close()
-		return fmt.Errorf("wasm module %s missing required alloc export — "+
-			"alloc(size i32) -> (ptr i32) is needed for safe memory allocation", filepath.Base(path))
+		return fmt.Errorf("wasm module %s %w", filepath.Base(path), errMissingAlloc)
 	}
 
 	if err := r.validateExportSignatures(); err != nil {

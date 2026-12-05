@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -89,6 +90,7 @@ type Registry struct {
 	phaseADone     bool                    // true after InitRuntimes completes
 	wasmCacheDir   string                  // persistent compilation cache for WASM modules
 	wasmCache      wazero.CompilationCache // shared cache, closed in Close()
+	loadErrors     []error                 // plugins that failed to load (issue #1468)
 }
 
 // NewRegistry creates a plugin registry for the given plugins directory.
@@ -417,9 +419,9 @@ func closeRuntime(rt PluginFilterRuntime) {
 // because subprocess spawn is I/O-bound with side effects.
 func (r *Registry) InitRuntimes() ([]PluginFilterRuntime, []string) {
 	type result struct {
-		idx     int
-		plugin  initializedPlugin
-		warning string
+		idx    int
+		plugin initializedPlugin
+		err    error
 	}
 
 	var (
@@ -428,13 +430,14 @@ func (r *Registry) InitRuntimes() ([]PluginFilterRuntime, []string) {
 		results []result
 	)
 
+	r.loadErrors = nil
 	nodeAvailableErr := CheckNodeAvailable()
 
 	for i, p := range r.plugins {
 		if p.Runtime == RuntimeNode {
 			if nodeAvailableErr != nil {
 				mu.Lock()
-				results = append(results, result{idx: i, warning: fmt.Sprintf("plugin %s: %v", p.Name, nodeAvailableErr)})
+				results = append(results, result{idx: i, err: nodeAvailableErr})
 				mu.Unlock()
 				continue
 			}
@@ -458,7 +461,7 @@ func (r *Registry) InitRuntimes() ([]PluginFilterRuntime, []string) {
 			case RuntimeQuickJS:
 				rt := NewQuickJSRuntime()
 				if err := rt.Init(); err != nil {
-					res.warning = fmt.Sprintf("plugin %s: init failed: %v", p.Name, err)
+					res.err = fmt.Errorf("init failed: %w", err)
 				} else {
 					res.plugin = initializedPlugin{info: p, runtime: rt}
 				}
@@ -470,7 +473,7 @@ func (r *Registry) InitRuntimes() ([]PluginFilterRuntime, []string) {
 					rt.SetCacheDir(r.wasmCacheDir)
 				}
 				if err := rt.LoadModule(p.Path); err != nil {
-					res.warning = fmt.Sprintf("plugin %s: load failed: %v", p.Name, err)
+					res.err = fmt.Errorf("load failed: %w", err)
 				} else {
 					res.plugin = initializedPlugin{info: p, runtime: rt}
 				}
@@ -492,8 +495,15 @@ func (r *Registry) InitRuntimes() ([]PluginFilterRuntime, []string) {
 	}
 	r.preInitialized = nil
 	for _, res := range results {
-		if res.warning != "" {
-			warnings = append(warnings, res.warning)
+		if res.err != nil {
+			// Every plugin that failed to initialize is listed here, as
+			// before (issue #401); LoadErrors also has the ones that fail
+			// the build (issue #1468).
+			if w := r.loadFailure(r.plugins[res.idx], res.err); w != "" {
+				warnings = append(warnings, w)
+			} else {
+				warnings = append(warnings, r.loadErrors[len(r.loadErrors)-1].Error())
+			}
 			continue
 		}
 		if res.plugin.runtime != nil {
@@ -527,7 +537,9 @@ func (r *Registry) loadPreInitialized(hooks *HookRegistry) []string {
 			rt := ip.runtime.(*QuickJSRuntime)
 			if err := rt.EvalFile(ip.info.Path); err != nil {
 				closeRuntime(rt)
-				warnings = append(warnings, fmt.Sprintf("plugin %s: eval failed: %v", ip.info.Name, err))
+				if w := r.loadFailure(ip.info, fmt.Errorf("eval failed: %w", err)); w != "" {
+					warnings = append(warnings, w)
+				}
 				continue
 			}
 			r.registerRuntime(rt, ip.info.Name, hooks)
@@ -537,7 +549,9 @@ func (r *Registry) loadPreInitialized(hooks *HookRegistry) []string {
 			rt := ip.runtime.(*NodeRuntime)
 			if err := rt.EvalFile(ip.info.Path); err != nil {
 				closeRuntime(rt)
-				warnings = append(warnings, fmt.Sprintf("plugin %s: eval failed: %v", ip.info.Name, err))
+				if w := r.loadFailure(ip.info, fmt.Errorf("eval failed: %w", err)); w != "" {
+					warnings = append(warnings, w)
+				}
 				continue
 			}
 			r.registerRuntime(rt, ip.info.Name, hooks)
@@ -550,18 +564,24 @@ func (r *Registry) loadPreInitialized(hooks *HookRegistry) []string {
 // loadSequential initializes and evaluates all plugins sequentially (both phases).
 func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 	var warnings []string
+	r.loadErrors = nil
+	fail := func(p PluginInfo, err error) {
+		if w := r.loadFailure(p, err); w != "" {
+			warnings = append(warnings, w)
+		}
+	}
 	nodeAvailableErr := CheckNodeAvailable()
 	for _, p := range r.plugins {
 		switch p.Runtime {
 		case RuntimeQuickJS:
 			rt := NewQuickJSRuntime()
 			if err := rt.Init(); err != nil {
-				warnings = append(warnings, fmt.Sprintf("plugin %s: init failed: %v", p.Name, err))
+				fail(p, fmt.Errorf("init failed: %w", err))
 				continue
 			}
 			if err := rt.EvalFile(p.Path); err != nil {
 				closeRuntime(rt)
-				warnings = append(warnings, fmt.Sprintf("plugin %s: eval failed: %v", p.Name, err))
+				fail(p, fmt.Errorf("eval failed: %w", err))
 				continue
 			}
 			r.registerRuntime(rt, p.Name, hooks)
@@ -573,13 +593,13 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 				rt.SetCacheDir(r.wasmCacheDir)
 			}
 			if err := rt.LoadModule(p.Path); err != nil {
-				warnings = append(warnings, fmt.Sprintf("plugin %s: load failed: %v", p.Name, err))
+				fail(p, fmt.Errorf("load failed: %w", err))
 				continue
 			}
 			r.registerRuntime(rt, p.Name, hooks)
 		case RuntimeNode:
 			if nodeAvailableErr != nil {
-				warnings = append(warnings, fmt.Sprintf("plugin %s: %v", p.Name, nodeAvailableErr))
+				fail(p, nodeAvailableErr)
 				continue
 			}
 			rt := NewNodeRuntime()
@@ -588,13 +608,56 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 			}
 			if err := rt.EvalFile(p.Path); err != nil {
 				closeRuntime(rt)
-				warnings = append(warnings, fmt.Sprintf("plugin %s: eval failed: %v", p.Name, err))
+				fail(p, fmt.Errorf("eval failed: %w", err))
 				continue
 			}
 			r.registerRuntime(rt, p.Name, hooks)
 		}
 	}
 	return warnings
+}
+
+// LoadErrors returns the plugins that failed to load in the last
+// InitRuntimes and LoadPlugins, one error each, naming the file and why
+// (issue #1468). A build fails on any of them.
+func (r *Registry) LoadErrors() []error {
+	return append([]error(nil), r.loadErrors...)
+}
+
+// loadFailure records a file in plugins/ that failed to load, and returns
+// a warning when the file isn't a plugin (issue #1468). A plugin's failure
+// goes to LoadErrors. Two kinds of file aren't plugins, so they stay a
+// warning: a .js or .ts file with no export default, such as a helper a
+// Node plugin imports, and valid WebAssembly with no alloc export. Both
+// name the file.
+func (r *Registry) loadFailure(p PluginInfo, err error) string {
+	base := filepath.Base(p.Path)
+	if p.Runtime == RuntimeWASM {
+		if errors.Is(err, errMissingAlloc) {
+			return fmt.Sprintf("plugin %s: not loaded: %v", base, err)
+		}
+	} else if src, readErr := os.ReadFile(p.Path); readErr == nil && !hasDefaultExport(string(src)) {
+		return fmt.Sprintf("plugin %s: not loaded, it has no export default "+
+			"(move a helper file into a subfolder of plugins/): %v", base, err)
+	}
+	r.loadErrors = append(r.loadErrors, fmt.Errorf("plugin %s: %w", base, err))
+	return ""
+}
+
+// hasDefaultExport reports whether JS/TS source has a default export, the
+// plugin's entry point: `export default ...` or `export { x as default }`.
+// Lines that are comments are skipped, as in hasNodeRuntimeExport.
+func hasDefaultExport(src string) bool {
+	for _, line := range strings.Split(src, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "//") || !strings.HasPrefix(trimmed, "export") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "export default") || strings.Contains(trimmed, "as default") {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckNodeAvailable verifies that the `node` binary is available in PATH.
