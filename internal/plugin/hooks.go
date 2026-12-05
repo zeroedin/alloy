@@ -407,7 +407,7 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 		ch := make(chan hookReturn[hookResult], 1)
 		go func() {
 			result, err := h.fn(ctx, preHook)
-			ch <- hookReturn[hookResult]{hookResult{result, err}, ctx.Err() != nil}
+			ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 		}()
 
 		if beforeHookResult != nil {
@@ -440,6 +440,18 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 type hookReturn[T any] struct {
 	res  T
 	late bool
+}
+
+// returnedLate reports whether ctx's deadline had passed when the hook
+// returned, for its hookReturn. ctx.Err() stays nil until the deadline's
+// timer fires, a moment after the deadline, so the time is checked too
+// (issue #1447).
+func returnedLate(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && !time.Now().Before(deadline)
 }
 
 // awaitHook waits for a hook's result on ch until ctx's deadline, then
@@ -489,7 +501,7 @@ func (r *HookRegistry) RunEachWithTimeout(event HookName,
 		ch := make(chan hookReturn[hookResult], 1)
 		go func() {
 			result, err := h.fn(ctx, payload)
-			ch <- hookReturn[hookResult]{hookResult{result, err}, ctx.Err() != nil}
+			ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 		}()
 
 		if beforeHookResult != nil {
@@ -565,7 +577,7 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 			ch := make(chan hookReturn[batchResult], 1)
 			go func(input []interface{}) {
 				result, err := h.batchFn(ctx, input, itemProgress)
-				ch <- hookReturn[batchResult]{batchResult{result, err}, ctx.Err() != nil}
+				ch <- hookReturn[batchResult]{batchResult{result, err}, returnedLate(ctx)}
 			}(current)
 
 			if beforeHookResult != nil {
@@ -613,7 +625,7 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 				ch := make(chan hookReturn[hookResult], 1)
 				go func(input interface{}) {
 					result, err := h.fn(ctx, input)
-					ch <- hookReturn[hookResult]{hookResult{result, err}, ctx.Err() != nil}
+					ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 				}(payload)
 
 				if beforeHookResult != nil {
