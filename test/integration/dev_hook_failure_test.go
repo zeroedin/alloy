@@ -120,17 +120,19 @@ export default function(alloy) {
 		out.Clear()
 
 		// A full rebuild whose hook times out: every page loses the excerpt.
+		// mode.txt is in the project root, which alloy dev doesn't watch.
 		write(root, "mode.txt", "timeout")
 		write(root, "plugins/excerpt.js", hookJS+"// rebuilt\n")
-		Eventually(out, 30*time.Second).Should(gbytes.Say(`rebuild complete`))
-		Eventually(func() string { return get(base + "/") }, 10*time.Second, 200*time.Millisecond).
-			Should(ContainSubstring("[One=]"), "sanity: the timed-out hook's excerpt is gone")
+		Eventually(out, 30*time.Second).Should(gbytes.Say(`rebuild complete\n`))
+		Expect(get(base+"/")).To(ContainSubstring("[One=]"), "sanity: the timed-out hook's excerpt is gone")
 
-		// The hook works again; edit a layout only solo.md uses.
+		// The hook works again; edit a layout only solo.md uses. Read the
+		// pages once alloy dev reports that rebuild done: the solo page can
+		// be written before the others.
 		write(root, "mode.txt", "ok")
 		write(root, "layouts/solo.liquid", "SOLO2:{{ content }}")
-		Eventually(func() string { return get(base + "/solo/") }, 15*time.Second, 200*time.Millisecond).
-			Should(ContainSubstring("SOLO2:"), "sanity: the layout edit was rebuilt")
+		Eventually(out, 15*time.Second).Should(gbytes.Say(`rebuild complete \(incremental\)`))
+		Expect(get(base+"/solo/")).To(ContainSubstring("SOLO2:"), "sanity: the layout edit was rebuilt")
 		Expect(get(base+"/")).To(ContainSubstring("[One=E]"),
 			"the rebuild after a full rebuild whose hook timed out must re-render every page")
 		Expect(get(base + "/tags/a/")).To(ContainSubstring("[One=E]"))
