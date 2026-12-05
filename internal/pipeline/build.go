@@ -803,6 +803,11 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 
 	// Hooks between passes — all pages discovered and content-rendered
 	timer.Start("Inter-pass hooks")
+	// A content hook that times out is only a warning: the build goes on
+	// without its changes. Record it in the cache, so alloy dev's next
+	// rebuild re-renders everything (issue #1457). An error, a wrong page
+	// count or an unmatched entry fails the build instead.
+	warningsBefore := len(ps.Hooks.Warnings())
 	if ps.Hooks.HasHooks(plugin.OnContentLoaded) {
 		contentScope := computeUnionScope(ps.Hooks.ScopeFor(plugin.OnContentLoaded))
 		contentPayload := serializePagesForHook(pages, contentScope)
@@ -854,6 +859,8 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 	}
 
+	contentHooksFailed := len(ps.Hooks.Warnings()) > warningsBefore
+
 	// Link translations across all language trees (only for multi-language builds)
 	if len(langCodes) > 1 {
 		if err := i18n.LinkTranslations(pages, langCodes); err != nil {
@@ -868,6 +875,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// next incremental rebuild knows its pages have no folder data
 	// (issue #1324).
 	buildCache.SetCascadeLoadFailed(ps.cascadeLoadFailed)
+	buildCache.SetContentHooksFailed(contentHooksFailed)
 
 	if err := fireContentTransformedHooks(pages, ps.Hooks, buildCache); err != nil {
 		return nil, err
