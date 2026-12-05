@@ -35,7 +35,8 @@ import (
 // no alloc export. The JavaScript engine decides what a default export is,
 // not a text match: one in a comment or a string doesn't count, and
 // `export { plugin as default }` does. A .js file that doesn't parse can't be
-// told apart, so it fails like a plugin. Subfolders of plugins/ are never
+// told apart, so it fails like a plugin, and so does a default export that
+// isn't a function, undefined included. Subfolders of plugins/ are never
 // loaded.
 //
 // This drives the real binary: exit codes, alloy serve and the alloy dev
@@ -150,6 +151,14 @@ var _ = Describe("A plugin that fails to load (issue #1468)", func() {
 			// The import of a missing file makes it fail to load.
 			{"a Node plugin with export default after another statement on its line, that fails to import", "sameline.js",
 				"import \"./missing-helper.js\";\nexport const runtime = \"node\"; export default function(alloy) {}\n", "sameline.js", true, false},
+			// A default export that isn't a function is a broken plugin, not
+			// a helper: only a file with no default export is a helper.
+			{"a QuickJS plugin whose default export is an object", "obj.js",
+				"export default {};\n", "default export must be a function", false, false},
+			{"a QuickJS plugin whose default export is undefined", "undef.js",
+				"export default undefined;\n", "default export must be a function", false, false},
+			{"a Node plugin whose default export is a number", "num.js",
+				"export const runtime = \"node\";\nexport default 42;\n", "default export must be a function", true, false},
 			// A file that doesn't parse can't be told apart from a plugin.
 			{"a .js file that doesn't parse, with no export default", "garbled.js",
 				"export const value = ;\n", "SyntaxError", false, false},
