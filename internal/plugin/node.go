@@ -347,12 +347,12 @@ func (r *NodeRuntime) EvalFile(path string) error {
 		Payload: absPath,
 	})
 	if err != nil {
-		// The bridge import()s the file and checks its default export, so
-		// Node decides whether the file is a plugin (issue #1468).
-		if strings.Contains(err.Error(), "plugin module must export a default function") {
-			return fmt.Errorf("%s: %w: %v", filepath.Base(path), errNoDefaultExport, err)
-		}
 		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	// The bridge import()s the file and checks its default export, so Node
+	// decides whether the file is a plugin (issue #1468).
+	if resultMap, ok := resp.Result.(map[string]interface{}); ok && resultMap["noDefaultExport"] == true {
+		return fmt.Errorf("%s: %w", filepath.Base(path), errNoDefaultExport)
 	}
 
 	r.pluginPaths = append(r.pluginPaths, absPath)
