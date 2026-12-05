@@ -18,16 +18,20 @@ import (
 // after both, both cases are ready and Go picks one at random. Picking the
 // result used a late result, or returned a late error, with no warning.
 //
-// The rule: once the time limit has passed, anything the hook sends is
-// dropped. The pre-hook payload carries on, and exactly one timeout warning
-// is added. That holds for a late error too, and for all four waits in
-// hooks.go: RunWithTimeout, RunEachWithTimeout, and the batch and per-item
-// paths of RunBatchWithProgress.
+// The rule: a hook that finishes after its time limit has timed out. What it
+// sends is dropped, the pre-hook payload carries on, and exactly one timeout
+// warning is added. That holds for a late error too. A hook that finishes in
+// time keeps its result, and its error still fails the build, however late
+// Alloy reads it. Late means when the hook returned, not when its result was
+// read. That holds for all four waits in hooks.go: RunWithTimeout,
+// RunEachWithTimeout, and the batch and per-item paths of
+// RunBatchWithProgress.
 //
 // A real build can't make both ready on demand, so the specs use a seam
 // (plugin.SetBeforeHookResult) that runs just before the select: it waits
-// for the deadline, then for the hook's send. Each spec makes 50 calls; on
-// the old code about half of them failed.
+// for the deadline, then for the hook's send. Each late spec makes 50 calls;
+// on the old code about half of them failed. The in-time specs make 10 calls
+// with a 100ms limit, so the hook surely returns before it.
 //
 // See PLAN.md → "Performance Safeguards" → "Timeout".
 var _ = Describe("A hook result after the time limit counts as a timeout (issue #1447)", func() {
@@ -132,4 +136,114 @@ var _ = Describe("A hook result after the time limit counts as a timeout (issue 
 			}
 		})
 	}
+
+	// A hook that returns at once, well before its limit. The seam still holds
+	// the read until after the deadline, so the result and the deadline are
+	// both ready: the result must be kept, and an error must still fail.
+	const inTimeRuns = 10
+	early := func(fail bool) plugin.HookFunc {
+		return func(_ context.Context, _ interface{}) (interface{}, error) {
+			if fail {
+				return nil, errors.New("early error")
+			}
+			return "early", nil
+		}
+	}
+	earlyBatch := func(fail bool) plugin.BatchHookFunc {
+		return func(_ context.Context, ps []interface{}, _ plugin.BatchProgressFunc) ([]interface{}, error) {
+			if fail {
+				return nil, errors.New("early error")
+			}
+			out := make([]interface{}, len(ps))
+			for i := range out {
+				out[i] = "early"
+			}
+			return out, nil
+		}
+	}
+	slowRegistry := func() *plugin.HookRegistry {
+		r := plugin.NewHookRegistry()
+		r.SetTimeout(100)
+		return r
+	}
+
+	It("RunWithTimeout keeps a result the hook returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.Register(event, early(false))
+			out, err := r.RunWithTimeout(event, "pre")
+			Expect(err).NotTo(HaveOccurred(), "call %d", i)
+			Expect(out).To(Equal("early"), "call %d", i)
+			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+		}
+	})
+	It("RunWithTimeout fails on an error the hook returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.Register(event, early(true))
+			_, err := r.RunWithTimeout(event, "pre")
+			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+		}
+	})
+	It("RunEachWithTimeout keeps a result the hook returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.Register(event, early(false))
+			var got interface{}
+			err := r.RunEachWithTimeout(event,
+				func(int, *plugin.HookScope) interface{} { return "pre" },
+				func(_ int, _ *plugin.HookScope, v interface{}) error { got = v; return nil },
+			)
+			Expect(err).NotTo(HaveOccurred(), "call %d", i)
+			Expect(got).To(Equal("early"), "call %d", i)
+			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+		}
+	})
+	It("RunEachWithTimeout fails on an error the hook returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.Register(event, early(true))
+			err := r.RunEachWithTimeout(event,
+				func(int, *plugin.HookScope) interface{} { return "pre" },
+				func(int, *plugin.HookScope, interface{}) error { return nil },
+			)
+			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+		}
+	})
+	It("a batch hook keeps a result it returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.RegisterBatchWithPriority(event, early(false), earlyBatch(false), 50)
+			out, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
+			Expect(err).NotTo(HaveOccurred(), "call %d", i)
+			Expect(out).To(Equal([]interface{}{"early"}), "call %d", i)
+			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+		}
+	})
+	It("a batch hook fails on an error it returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.RegisterBatchWithPriority(event, early(false), earlyBatch(true), 50)
+			_, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
+			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+		}
+	})
+	It("a per-item hook in a batch keeps a result it returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.Register(event, early(false))
+			out, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
+			Expect(err).NotTo(HaveOccurred(), "call %d", i)
+			Expect(out).To(Equal([]interface{}{"early"}), "call %d", i)
+			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+		}
+	})
+	It("a per-item hook in a batch fails on an error it returned in time, read after the limit", func() {
+		for i := 0; i < inTimeRuns; i++ {
+			r := slowRegistry()
+			r.Register(event, early(true))
+			_, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
+			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+		}
+	})
 })
