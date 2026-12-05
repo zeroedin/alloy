@@ -1097,8 +1097,8 @@ func (r *WASMRuntime) LoadModule(path string) error {
 
 	compiled, err := r.rt.CompileModule(ctx, wasmBytes)
 	if err != nil {
-		r.rt.Close(ctx)
-		r.rt = nil
+		// Close closes a private compilation cache too (issue #1468).
+		r.Close()
 		return fmt.Errorf("invalid WASM module %s: %w", filepath.Base(path), err)
 	}
 	defer compiled.Close(ctx)
@@ -1123,8 +1123,7 @@ func (r *WASMRuntime) LoadModule(path string) error {
 	r.mod, err = r.rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig())
 	if err != nil {
 		r.exports = make(map[string]bool)
-		r.rt.Close(ctx)
-		r.rt = nil
+		r.Close()
 		return fmt.Errorf("instantiating WASM module %s: %w", filepath.Base(path), err)
 	}
 
