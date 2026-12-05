@@ -1075,8 +1075,7 @@ func (r *WASMRuntime) LoadModule(path string) error {
 	// (issue #1468).
 	if !r.exports["alloc"] {
 		r.exports = make(map[string]bool)
-		r.rt.Close(ctx)
-		r.rt = nil
+		r.Close()
 		return fmt.Errorf("wasm module %s %w", filepath.Base(path), errMissingAlloc)
 	}
 

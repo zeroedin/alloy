@@ -647,16 +647,21 @@ func (r *Registry) loadFailure(p PluginInfo, err error) string {
 
 // hasDefaultExport reports whether JS/TS source has a default export, the
 // plugin's entry point: `export default ...`, with any whitespace between
-// the two words, or `export { x as default }`. Block comments are removed
-// first, and a match must start a line, so commented-out code doesn't count.
+// the two words, or `export { x as default }`. Comments are removed first,
+// so commented-out code doesn't count, and a match must start a statement:
+// at the start of a line, or after `;`, `{` or `}` on the same line.
 func hasDefaultExport(src string) bool {
 	src = blockCommentRegex.ReplaceAllString(src, "")
+	src = lineCommentRegex.ReplaceAllString(src, "")
 	return defaultExportRegex.MatchString(src)
 }
 
 var (
-	blockCommentRegex  = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	defaultExportRegex = regexp.MustCompile(`(?m)^\s*export\s+(default\b|\{[^}]*\bas\s+default\b)`)
+	blockCommentRegex = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	// A line comment starts a line or follows whitespace, which leaves
+	// strings such as "https://example.com" alone.
+	lineCommentRegex   = regexp.MustCompile(`(?m)(^|\s)//.*$`)
+	defaultExportRegex = regexp.MustCompile(`(?m)(^|[;{}])\s*export\s+(default\b|\{[^}]*\bas\s+default\b)`)
 )
 
 // CheckNodeAvailable verifies that the `node` binary is available in PATH.
