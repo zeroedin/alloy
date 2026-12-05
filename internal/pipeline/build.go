@@ -197,6 +197,12 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		registry.Close()
 	}()
 
+	// A plugin that fails to load fails the build, naming the file and why
+	// (issue #1468). A file in plugins/ that isn't a plugin was only a warning.
+	if errs := registry.LoadErrors(); len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+
 	// Fire onConfig hook — plugins can mutate config via the mutable allowlist
 	// (see PLAN.md §onConfig mutation semantics). Must run before output dir
 	// resolution and worker pool spawn.
