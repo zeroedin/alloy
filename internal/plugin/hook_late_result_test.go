@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"runtime"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -31,7 +32,7 @@ import (
 // (plugin.SetBeforeHookResult) that runs just before the select: it waits
 // for the deadline, then for the hook's send. Each late spec makes 50 calls;
 // on the old code about half of them failed. The in-time specs make 10 calls
-// with a 100ms limit, so the hook surely returns before it.
+// with a 100ms limit, and count only calls whose result was sent before it.
 //
 // See PLAN.md → "Performance Safeguards" → "Timeout".
 var _ = Describe("A hook result after the time limit counts as a timeout (issue #1447)", func() {
@@ -137,9 +138,16 @@ var _ = Describe("A hook result after the time limit counts as a timeout (issue 
 		})
 	}
 
-	// A hook that returns at once, well before its limit. The seam still holds
-	// the read until after the deadline, so the result and the deadline are
-	// both ready: the result must be kept, and an error must still fail.
+	// A hook that returns at once, well before its limit. The seam holds the
+	// read until after the deadline, so the result and the deadline are both
+	// ready: the result must be kept, and an error must still fail.
+	//
+	// The deadline starts before the hook's goroutine runs, so a stalled
+	// runner could make the hook truly return after its limit. The seam sees
+	// to it that a call counts only when it saw the result in the channel
+	// before the deadline. The hook is marked late or not before it sends,
+	// so in a counted call it returned in time. A call that doesn't count is
+	// run again.
 	const inTimeRuns = 10
 	early := func(fail bool) plugin.HookFunc {
 		return func(_ context.Context, _ interface{}) (interface{}, error) {
@@ -166,27 +174,55 @@ var _ = Describe("A hook result after the time limit counts as a timeout (issue 
 		r.SetTimeout(100)
 		return r
 	}
+	// inTime makes inTimeRuns counted calls. call makes one call and returns
+	// the check for it, which runs only when the call counts.
+	inTime := func(call func() func(i int)) {
+		GinkgoHelper()
+		var counts bool
+		DeferCleanup(plugin.SetBeforeHookResult(func(ctx context.Context, ch interface{}) {
+			for c := reflect.ValueOf(ch); c.Len() == 0; {
+				runtime.Gosched()
+			}
+			deadline, ok := ctx.Deadline()
+			counts = ok && time.Now().Before(deadline)
+			<-ctx.Done()
+		}))
+		for i, tries := 0, 0; i < inTimeRuns; tries++ {
+			Expect(tries).To(BeNumerically("<", 10*inTimeRuns),
+				"the hook kept returning after its 100ms limit: the runner is too slow")
+			counts = false
+			check := call()
+			if counts {
+				check(i)
+				i++
+			}
+		}
+	}
 
 	It("RunWithTimeout keeps a result the hook returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.Register(event, early(false))
 			out, err := r.RunWithTimeout(event, "pre")
-			Expect(err).NotTo(HaveOccurred(), "call %d", i)
-			Expect(out).To(Equal("early"), "call %d", i)
-			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).NotTo(HaveOccurred(), "call %d", i)
+				Expect(out).To(Equal("early"), "call %d", i)
+				Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+			}
+		})
 	})
 	It("RunWithTimeout fails on an error the hook returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.Register(event, early(true))
 			_, err := r.RunWithTimeout(event, "pre")
-			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+			}
+		})
 	})
 	It("RunEachWithTimeout keeps a result the hook returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.Register(event, early(false))
 			var got interface{}
@@ -194,56 +230,68 @@ var _ = Describe("A hook result after the time limit counts as a timeout (issue 
 				func(int, *plugin.HookScope) interface{} { return "pre" },
 				func(_ int, _ *plugin.HookScope, v interface{}) error { got = v; return nil },
 			)
-			Expect(err).NotTo(HaveOccurred(), "call %d", i)
-			Expect(got).To(Equal("early"), "call %d", i)
-			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).NotTo(HaveOccurred(), "call %d", i)
+				Expect(got).To(Equal("early"), "call %d", i)
+				Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+			}
+		})
 	})
 	It("RunEachWithTimeout fails on an error the hook returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.Register(event, early(true))
 			err := r.RunEachWithTimeout(event,
 				func(int, *plugin.HookScope) interface{} { return "pre" },
 				func(int, *plugin.HookScope, interface{}) error { return nil },
 			)
-			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+			}
+		})
 	})
 	It("a batch hook keeps a result it returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.RegisterBatchWithPriority(event, early(false), earlyBatch(false), 50)
 			out, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
-			Expect(err).NotTo(HaveOccurred(), "call %d", i)
-			Expect(out).To(Equal([]interface{}{"early"}), "call %d", i)
-			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).NotTo(HaveOccurred(), "call %d", i)
+				Expect(out).To(Equal([]interface{}{"early"}), "call %d", i)
+				Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+			}
+		})
 	})
 	It("a batch hook fails on an error it returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.RegisterBatchWithPriority(event, early(false), earlyBatch(true), 50)
 			_, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
-			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+			}
+		})
 	})
 	It("a per-item hook in a batch keeps a result it returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.Register(event, early(false))
 			out, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
-			Expect(err).NotTo(HaveOccurred(), "call %d", i)
-			Expect(out).To(Equal([]interface{}{"early"}), "call %d", i)
-			Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).NotTo(HaveOccurred(), "call %d", i)
+				Expect(out).To(Equal([]interface{}{"early"}), "call %d", i)
+				Expect(r.Warnings()).To(BeEmpty(), "call %d", i)
+			}
+		})
 	})
 	It("a per-item hook in a batch fails on an error it returned in time, read after the limit", func() {
-		for i := 0; i < inTimeRuns; i++ {
+		inTime(func() func(int) {
 			r := slowRegistry()
 			r.Register(event, early(true))
 			_, err := r.RunBatchWithProgress(event, []interface{}{"pre"}, nil)
-			Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
-		}
+			return func(i int) {
+				Expect(err).To(MatchError(ContainSubstring("early error")), "call %d", i)
+			}
+		})
 	})
 })
