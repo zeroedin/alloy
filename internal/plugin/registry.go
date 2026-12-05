@@ -618,7 +618,7 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 }
 
 // evalQuickJS evaluates a plugin file in rt, and returns errNoDefaultExport
-// when its module has no default export function: it isn't a plugin
+// when its module has no default export: it isn't a plugin
 // (issue #1468).
 func evalQuickJS(rt *QuickJSRuntime, path string) error {
 	if err := rt.EvalFile(path); err != nil {

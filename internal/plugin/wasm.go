@@ -53,9 +53,9 @@ var errMissingAlloc = errors.New("missing required alloc export — " +
 	"alloc(size i32) -> (ptr i32) is needed for safe memory allocation")
 
 // errNoDefaultExport marks a .js or .ts file whose module has no default
-// export function, as the JavaScript engine reads it. Such a file is a
+// export, as the JavaScript engine reads it. Such a file is a
 // helper, not a plugin, so it stays a warning (issue #1468).
-var errNoDefaultExport = errors.New("no default export function")
+var errNoDefaultExport = errors.New("no default export")
 
 // NewQuickJSRuntime creates a new QuickJS runtime instance.
 // Startup cost is ~10-50ms (one-time).
@@ -277,8 +277,9 @@ func (r *QuickJSRuntime) IsInitialized() bool {
 // and calls its default export with the global alloy object. The engine
 // decides what the default export is, so `export default` in a comment or a
 // string doesn't count and `export { plugin as default }` does. A module
-// with no default export function is still evaluated, without error, and
-// HasDefaultExport then reports false: the file isn't a plugin (issue #1468).
+// with no default export is still evaluated, without error, and
+// HasDefaultExport then reports false: the file isn't a plugin. A default
+// export that isn't a function is an error (issue #1468).
 func (r *QuickJSRuntime) EvalFile(path string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -297,9 +298,16 @@ func (r *QuickJSRuntime) EvalFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if entry == nil || !entry.IsFunction() {
+	// No default export leaves the result undefined: a helper. A default
+	// export that isn't a function makes a broken plugin.
+	if entry == nil || entry.IsUndefined() {
 		entry.Free()
 		return nil
+	}
+	if !entry.IsFunction() {
+		kind := jsTypeof(entry)
+		entry.Free()
+		return fmt.Errorf("%s: default export must be a function, got %s", name, kind)
 	}
 	r.hasDefaultExport = true
 
@@ -312,6 +320,25 @@ func (r *QuickJSRuntime) EvalFile(path string) error {
 	}
 	result.Free()
 	return nil
+}
+
+// jsTypeof returns what JavaScript's typeof gives for a value that isn't
+// undefined or a function, for error messages.
+func jsTypeof(v *qjs.Value) string {
+	switch {
+	case v.IsString():
+		return "string"
+	case v.IsNumber():
+		return "number"
+	case v.IsBool():
+		return "boolean"
+	case v.IsBigInt():
+		return "bigint"
+	case v.IsSymbol():
+		return "symbol"
+	default:
+		return "object"
+	}
 }
 
 // HasDefaultExport reports whether the file the last EvalFile evaluated has
