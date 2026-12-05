@@ -146,6 +146,10 @@ var _ = Describe("A plugin that fails to load (issue #1468)", func() {
 			// other way to write one counts too.
 			{"a plugin exported with export { plugin as default } that throws", "named.js",
 				"function plugin(alloy) {\n  throw new Error(\"boom as default\");\n}\nexport { plugin as default };\n", "boom as default", false, false},
+			// A default export after another statement on the same line.
+			// The import of a missing file makes it fail to load.
+			{"a Node plugin with export default after another statement on its line, that fails to import", "sameline.js",
+				"import \"./missing-helper.js\";\nexport const runtime = \"node\"; export default function(alloy) {}\n", "sameline.js", true, false},
 			// A file that doesn't parse can't be told apart from a plugin.
 			{"a .js file that doesn't parse, with no export default", "garbled.js",
 				"export const value = ;\n", "SyntaxError", false, false},

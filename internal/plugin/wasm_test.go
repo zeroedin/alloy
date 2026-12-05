@@ -1473,8 +1473,12 @@ var _ = Describe("Tier 2 Plugin Runtime (WASM + QuickJS)", func() {
 					"proves LoadPlugins called EvalFile AND bridged the hook")
 		})
 
-		It("LoadPlugins continues with warning when Node plugin EvalFile fails", func() {
-			// Create a temp directory with a broken Node plugin
+		It("LoadPlugins reports a Node plugin that doesn't parse as a load error (issue #1468)", func() {
+			// A file that doesn't parse can't be told apart from a plugin, so
+			// it fails the build: the registry reports it in LoadErrors,
+			// which Build returns. Loading goes on for the other plugins.
+			// See PLAN.md → "Error Handling" → "A plugin that fails to load
+			// fails the build (issue #1468)".
 			tmpDir := GinkgoT().TempDir()
 			brokenPlugin := filepath.Join(tmpDir, "broken-node.js")
 			Expect(os.WriteFile(brokenPlugin, []byte(`export const runtime = "node";\n{{{ invalid js`), 0644)).To(Succeed())
@@ -1483,10 +1487,17 @@ var _ = Describe("Tier 2 Plugin Runtime (WASM + QuickJS)", func() {
 			Expect(registry.DiscoverPlugins()).To(Succeed())
 
 			hooks := plugin.NewHookRegistry()
-			warnings := registry.LoadPlugins(hooks)
-			Expect(warnings).NotTo(BeEmpty(),
-				"LoadPlugins must return a warning when Node plugin EvalFile fails — "+
-					"not abort the entire plugin loading process")
+			registry.LoadPlugins(hooks)
+			// Through an interface, so the package compiles before the fix
+			// adds LoadErrors (issue #1473).
+			withErrors, ok := interface{}(registry).(interface{ LoadErrors() []error })
+			Expect(ok).To(BeTrue(), "the registry must report plugins that fail to load (LoadErrors)")
+			var messages []string
+			for _, err := range withErrors.LoadErrors() {
+				messages = append(messages, err.Error())
+			}
+			Expect(messages).To(ContainElement(ContainSubstring("broken-node.js")),
+				"a Node plugin that doesn't parse is a load error naming the file, not only a warning")
 		})
 
 		It("LoadPlugins bridges hooks to HookRegistry", func() {
