@@ -31,7 +31,7 @@ Filters chain left to right. Each filter receives the output of the previous exp
 | `replace` | Replace all occurrences | `{{ page.title \| replace: " ", "-" }}` |
 | `replace_first` | Replace first occurrence | `{{ "aabbcc" \| replace_first: "a", "x" }}` --> `xabbcc` |
 | `split` | Split string into array | `{{ "a,b,c" \| split: "," }}` |
-| `join` | Join array into string | `{{ page.tags \| join: ", " }}` |
+| `join` | Join array into string, with a space when no separator is given | `{{ page.tags \| join: ", " }}` |
 | `strip` | Remove leading/trailing whitespace | `{{ " hello " \| strip }}` --> `hello` |
 | `append` | Append a string | `{{ page.slug \| append: ".html" }}` |
 | `prepend` | Prepend a string | `{{ page.slug \| prepend: "/blog/" }}` |
@@ -52,7 +52,7 @@ The `slugify` filter converts any string to a URL-safe slug by lowercasing, repl
 
 ## Date filter
 
-The `date` filter formats dates using strftime directives, powered by `lestrrat-go/strftime` for full POSIX compliance.
+The `date` filter formats dates with Ruby's `strftime` directives, as Shopify Liquid does. It needs a format:
 
 ```liquid
 {{ page.date | date: "%B %d, %Y" }}
@@ -66,7 +66,11 @@ The `date` filter formats dates using strftime directives, powered by `lestrrat-
 </time>
 ```
 
-Accepts `time.Time` objects or string input (ISO 8601, RFC 3339, `YYYY-MM-DD HH:MM:SS`, `YYYY-MM-DD`). Returns input unchanged when no format argument is provided.
+It accepts a date from front matter or a string such as `2026-04-10` or `2026-04-10 14:30:00`. `date` with no format fails the build:
+
+```text
+Error: template rendering: liquid render error in index.html: Liquid error: wrong number of arguments (given 1, expected 2)
+```
 
 **Common directives:**
 
@@ -82,6 +86,8 @@ Accepts `time.Time` objects or string input (ISO 8601, RFC 3339, `YYYY-MM-DD HH:
 | `%M` | Minute | `30` |
 | `%S` | Second | `00` |
 | `%z` | Timezone offset | `+0000` |
+
+Ruby's flags work too. For April 5 at 14:30, `%-d` drops the leading zero (`5`, where `%d` gives `05`), `%^B` upper-cases (`APRIL`), and `%P` gives `pm`.
 
 ## Array filters
 

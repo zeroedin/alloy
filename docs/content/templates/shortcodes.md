@@ -53,6 +53,32 @@ Block shortcodes close with `{% end<name> %}`.
 </div>
 ```
 
+### Block or inline
+
+The same shortcode can be used both ways. A use is a block when an end tag closes it: each `{% end<name> %}` closes the nearest open use of that name before it. Any other use is inline, and its `content` is empty.
+
+{% raw %}
+```javascript
+// plugins/box.js
+export default function(alloy) {
+  alloy.shortcode("box", (args, content) =>
+    content ? `<div class="box">${args[0]}: ${content}</div>` : `<span class="box">${args[0]}</span>`);
+}
+```
+
+```liquid
+{% box "a" %}x{% box "b" %}y{% endbox %}
+```
+{% endraw %}
+
+```html
+<span class="box">a</span>x<div class="box">b: y</div>
+```
+
+{% raw %}
+The end tag takes any spacing Liquid accepts: `{%endbox%}`, `{%-endbox-%}` and `{%   endbox   %}` all close a block. A partial loaded with `{% render %}` or `{% include %}` decides for itself, so it can use a shortcode as a block while the page uses it inline, or the other way round.
+{% endraw %}
+
 ### Raw block content
 
 By default a block shortcode's body is Markdown first and shortcode content second: Goldmark parses it before the shortcode callback ever runs. That is usually what you want, but it corrupts code-like content — `<` and `&` become entities, `--` becomes an en dash, indented lines become code blocks, and under `unsafe: false` a `<script>` disappears entirely.
@@ -77,7 +103,7 @@ Raw is a property of *one invocation*, not of the shortcode itself. The same sho
 
 #### Markdown-only
 
-The `>` marker applies to `.md` content files only. `.html` content files never go through Goldmark, so shortcode bodies there already reach the callback unmodified — the marker is meaningless rather than merely unsupported. Writing `{%>` in an `.html` file reaches the template engine verbatim and produces a Liquid parse error (`unknown tag`).
+The `>` marker applies to `.md` content files only. `.html` content files never go through Goldmark, so shortcode bodies there already reach the callback unmodified — the marker is meaningless rather than merely unsupported. Writing `{%>` in an `.html` file reaches the template engine verbatim and produces a Liquid syntax error (`Unknown tag`).
 
 #### Raw bodies bypass `unsafe: false`
 
