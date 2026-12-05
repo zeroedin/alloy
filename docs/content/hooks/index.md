@@ -142,7 +142,7 @@ return page;
 
 ### Timeouts
 
-Each hook call is subject to the configured timeout (default 5000 milliseconds). A timed-out hook produces a warning, its modifications are discarded, and the build continues with the pre-hook payload. A result or an error that the hook returns after the timeout counts as a timeout too: Alloy drops it and logs the same warning.
+Each hook call is subject to the configured timeout (default 5000 milliseconds). A timed-out hook produces a warning, its modifications are discarded, and the build continues with the pre-hook payload. A result or an error that the hook returns after the timeout counts as a timeout too: Alloy drops it and logs the same warning. What the hook returns in time is kept, even if Alloy reads it after the timeout, so an error returned in time still fails the build.
 
 ```yaml
 plugins:

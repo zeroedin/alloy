@@ -404,10 +404,10 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 			val interface{}
 			err error
 		}
-		ch := make(chan hookResult, 1)
+		ch := make(chan hookReturn[hookResult], 1)
 		go func() {
 			result, err := h.fn(ctx, preHook)
-			ch <- hookResult{result, err}
+			ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 		}()
 
 		if beforeHookResult != nil {
@@ -435,25 +435,48 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 	return current, nil
 }
 
+// hookReturn is what a hook's goroutine sends: the hook's result, and
+// whether its deadline had passed when the hook returned (issue #1447).
+type hookReturn[T any] struct {
+	res  T
+	late bool
+}
+
+// returnedLate reports whether ctx's deadline had passed when the hook
+// returned, for its hookReturn. ctx.Err() stays nil until the deadline's
+// timer fires, a moment after the deadline, so the time is checked too
+// (issue #1447).
+func returnedLate(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && !time.Now().Before(deadline)
+}
+
 // awaitHook waits for a hook's result on ch until ctx's deadline, then
-// cancels ctx. ok is false when the deadline passed first, and also when
-// the result arrived only after it: both cases are ready in the select
-// then, and Go picks one at random, so a late result is checked for
-// explicitly and counts as a timeout, error or not (issue #1447).
-func awaitHook[T any](ctx context.Context, cancel context.CancelFunc, ch <-chan T) (res T, ok bool) {
+// cancels ctx. ok is false when the hook hadn't returned by its deadline,
+// or returned after it: a late result counts as a timeout, error or not.
+// A result the hook returned in time is kept even when it is read after
+// the deadline (issue #1447). When both cases of the select are ready, Go
+// picks one at random, so the deadline case still takes a result already
+// in ch, and the hook's own late mark decides.
+func awaitHook[T any](ctx context.Context, cancel context.CancelFunc, ch <-chan hookReturn[T]) (res T, ok bool) {
 	defer cancel()
+	var got hookReturn[T]
 	select {
-	case res = <-ch:
-		// ctx.Err() is checked before the deferred cancel, which would
-		// make it non-nil.
-		if ctx.Err() != nil {
-			var zero T
-			return zero, false
-		}
-		return res, true
+	case got = <-ch:
 	case <-ctx.Done():
+		select {
+		case got = <-ch:
+		default:
+			return res, false
+		}
+	}
+	if got.late {
 		return res, false
 	}
+	return got.res, true
 }
 
 // RunEachWithTimeout runs each hook for an event individually with timeout
@@ -475,10 +498,10 @@ func (r *HookRegistry) RunEachWithTimeout(event HookName,
 			val interface{}
 			err error
 		}
-		ch := make(chan hookResult, 1)
+		ch := make(chan hookReturn[hookResult], 1)
 		go func() {
 			result, err := h.fn(ctx, payload)
-			ch <- hookResult{result, err}
+			ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 		}()
 
 		if beforeHookResult != nil {
@@ -551,10 +574,10 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 				val []interface{}
 				err error
 			}
-			ch := make(chan batchResult, 1)
+			ch := make(chan hookReturn[batchResult], 1)
 			go func(input []interface{}) {
 				result, err := h.batchFn(ctx, input, itemProgress)
-				ch <- batchResult{result, err}
+				ch <- hookReturn[batchResult]{batchResult{result, err}, returnedLate(ctx)}
 			}(current)
 
 			if beforeHookResult != nil {
@@ -599,10 +622,10 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 					val interface{}
 					err error
 				}
-				ch := make(chan hookResult, 1)
+				ch := make(chan hookReturn[hookResult], 1)
 				go func(input interface{}) {
 					result, err := h.fn(ctx, input)
-					ch <- hookResult{result, err}
+					ch <- hookReturn[hookResult]{hookResult{result, err}, returnedLate(ctx)}
 				}(payload)
 
 				if beforeHookResult != nil {
