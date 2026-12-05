@@ -49,7 +49,7 @@ Key behaviors:
 - **Drafts are visible by default.** Pages with `draft: true` appear in the dev server so authors can preview work in progress. Use `--no-drafts` to hide them.
 - **Incremental rebuilds.** After the initial build, file changes trigger incremental rebuilds -- only changed and invalidated pages are re-rendered. Template changes invalidate pages that use that specific template, not all pages.
 - **Build errors show in the browser.** After a failed rebuild, the error shows on every page, including pages that are missing because the build failed. Those still return 404, and every page reloads once the error is fixed.
-- **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, 10 or more changed files, or a plugin or component change) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
+- **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, or a plugin or component change) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
 - **Port auto-increment.** If the default port (3000) is occupied, Alloy tries up to 10 consecutive ports before failing.
 - **Concurrent process detection.** Alloy writes a lockfile at `.alloy/server.lock` on startup. If another Alloy process is already watching the same directory, a warning prints with the conflicting PID, port, and a `kill` command. Startup continues -- it does not block or fail.
 
@@ -182,6 +182,14 @@ Prints usage information for all commands and flags.
 | `--data` | | Data directory name (default: `data`) | init |
 | `--plugins` | | Plugins directory name (default: `plugins`) | init |
 | `--check` | | Check for newer version | version |
+
+### Config file
+
+`alloy build`, `alloy dev` and `alloy serve` read `alloy.config.yaml`, `.yml`, `.toml` or `.json` from the current directory. With none there, they fail with an error that names the directory, lists the file names Alloy looked for, and suggests `--config`. A `--config` path that doesn't exist fails with that path:
+
+```text
+Error: config file not found: nope.yaml
+```
 
 ### `--root` flag
 

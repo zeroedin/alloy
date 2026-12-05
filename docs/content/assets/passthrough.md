@@ -20,6 +20,14 @@ passthrough:
 
 `from` paths are resolved relative to the project root. Relative paths that reach outside the project (like `../`) and absolute paths are supported but not recommended -- the referenced files must exist in the build environment, and paths that work locally can break in CI where the repo is checked out in isolation.
 
+`to` is the other way round: Alloy reads from anywhere you point `from`, but writes only inside the output directory. A `to` that leaves it, or an absolute `to`, fails the build before anything is written:
+
+```text
+Error: validation error: passthrough[0].to: path "../../somewhere-else" writes outside the output directory
+```
+
+The path is checked after it's resolved, so `to: "subdir/../dist"` is fine: it lands in `_site/dist/`.
+
 ## Glob Patterns
 
 The `from` field accepts glob patterns (`**`, `{a,b}`, `[chars]`) for fine-grained file selection:
@@ -104,17 +112,18 @@ A directory should not appear in both `watch:` and `passthrough:`. If it does, t
 
 ## Output Path Conflicts
 
-If two sources target the same output path, the build fails immediately:
+If two sources target the same output path, the build fails before anything is written. That covers passthrough files, files in `static/` and `assets/`, files next to your content, rendered pages and plugin outputs:
 
-```
-[alloy] ERROR Output path conflict detected:
-        _site/elements/button.js is claimed by:
-          1. static/elements/button.js
-          2. passthrough "../design-system/dist/elements" -> "elements"
+```text
+Error: output path conflict detected:
+  elements/button.js is claimed by:
+    1. static/elements/button.js
+    2. passthrough "../design-system/dist/elements" → "elements"
 
-        Resolve by renaming one source or adjusting the passthrough "to" path.
-        Build aborted.
+Resolve by renaming one source, adjusting a passthrough "to" path, or removing one source.
 ```
+
+Every conflict is listed, not only the first. Only identical paths collide: `static/elements/` and a passthrough into `elements/` merge as long as the file names differ, and a file an `exclude` pattern skips never conflicts.
 
 There is no priority system. Conflicts must be resolved explicitly.
 

@@ -61,7 +61,7 @@ Empty subdirectories are silently skipped — they produce no key in the namespa
 A file and a non-empty directory sharing the same stem (e.g., `nav.yaml` alongside a `nav/` directory containing data files) produces a build error:
 
 ```text
-[alloy] ERROR data file stem conflict: "nav.yaml" and directory "nav/" both produce key "nav"
+Error: data directory /path/to/site/data: data file stem conflict: "nav.yaml" and directory "nav/" both produce key "nav"
 ```
 
 ### Accessing nested data
@@ -115,7 +115,7 @@ If you need a specific order that is not alphabetical and not the file order, ad
 
 ### Inspecting a data file
 
-To see what a data file actually loaded as, pipe it through [`json`](/templates/filters/#data-filters) rather than printing it directly — `{{ site.data.nav | json }}` renders `{"home":"/","products":"/products/"}`, in file order. Printing the value on its own gives an internal representation that is not meant to be read.
+To see what a data file actually loaded as, pipe it through [`json`](/templates/filters/#data-filters) rather than printing it directly — `{{ site.data.nav | json }}` renders `{"home":"/","products":"/products/"}`, in file order. Printing an object on its own, `{{ site.data.nav }}`, prints nothing.
 
 For a larger file, pass an indent and wrap the output in `<pre>` so the line breaks show:
 
@@ -172,13 +172,8 @@ Access in templates:
 
 Data files are keyed by stem name (filename without extension). If two files share a stem, the build fails:
 
-```
-[alloy] ERROR Data file conflict in data/:
-        "team" is claimed by:
-          1. team.csv
-          2. team.yaml
-        Resolve by renaming one file.
-        Build aborted.
+```text
+Error: data directory /path/to/site/data: data file stem conflict: "team.csv" and "team.yaml" both produce key "team"
 ```
 
 No silent overwrites, no priority system. Rename one file to resolve the collision.

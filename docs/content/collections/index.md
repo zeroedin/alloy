@@ -74,7 +74,7 @@ Each item in the collection is a page object with all the usual properties: `url
 
 ## Default Sort Order
 
-Collections sort by **date descending** (newest first). When two pages share the same date, the full datetime is compared. If the datetime is identical or no time component is provided, filename alphabetical ascending is the tiebreaker. Pages without a date sort after all dated pages, ordered by filename.
+Collections sort by **date descending** (newest first). When two pages share the same date, the full datetime is compared. If the datetime is identical or no time component is provided, the file path is the tiebreaker, A to Z (`blog/a/z.md` before `blog/b/a.md`). Pages without a date sort after all dated pages, ordered by file path.
 
 Sort is deterministic across builds.
 

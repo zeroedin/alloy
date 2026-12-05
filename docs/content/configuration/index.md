@@ -47,8 +47,17 @@ build:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `build.output` | string | `"_site"` | Output directory for the built site. |
+| `build.output` | string | `"_site"` | Output directory for the built site. Must be inside the project root, and not the root itself. |
 | `build.clean` | boolean | `true` | Delete the output directory before each build. Set `false` to preserve files from previous builds. |
+
+`build.output` is checked after it's resolved, so `"../../elsewhere"` fails, and so do `"."` and `"sub/.."`, which would make the clean delete your project:
+
+```text
+Error: validation error: build.output: path "../../elsewhere" writes outside the project root
+Error: validation error: build.output: path "." resolves to the project root, which the output clean would delete
+```
+
+The clean runs after Alloy checks the build: output path conflicts, aliases and permalinks, and `onAfterValidation` hooks. A build that fails those checks leaves your previous output in place. A build that fails while rendering, such as a missing layout or a filter that throws, fails after the clean, so the output directory is left empty.
 
 ## `content`
 
@@ -240,7 +249,7 @@ passthrough:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `passthrough[].from` | string | — | Source path or glob pattern. Relative to project root. |
-| `passthrough[].to` | string | — | Destination path in the output directory. `"."` targets the output root. |
+| `passthrough[].to` | string | — | Destination path in the output directory. `"."` targets the output root. Must stay inside the output directory: see [Passthrough Copy](/assets/passthrough/). |
 | `passthrough[].exclude` | string[] | — | Glob patterns to skip. |
 
 ## `watch`

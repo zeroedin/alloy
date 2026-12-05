@@ -15,11 +15,11 @@
   | `{{ obj.size }}` on an object with 2 keys and no `size` key | empty | `2` |
   | `{% case k %}{% when "a" %}A{% when "a", "b" %}AB{% endcase %}` with `k` = `"a"` | `A` | `AAB` |
 
-  Dividing two integers now gives an integer: write `14.0 | divided_by: 3` for a decimal result. `size`, `truncate`, `truncatewords`, `slice` and `capitalize` count characters, not bytes, so accented and non-Latin text isn't cut in the middle of a character. `date` follows Ruby's `strftime`.
+  Dividing two integers now gives an integer: write `14.0 | divided_by: 3` for a decimal result. `size`, `truncate`, `truncatewords`, `slice` and `capitalize` count characters, not bytes, so accented and non-Latin text isn't cut in the middle of a character. `date` follows Ruby's `strftime` and needs a format: `{{ page.date | date }}` with no format now fails the build with `wrong number of arguments (given 1, expected 2)`, where it used to print the date unformatted.
 
   A `for` loop over a long list is much faster. The old library copied everything a template had written so far each time a loop added to it. A 1,000-page site whose layout lists every page in its nav now builds in under a second instead of about 15 seconds, with the same output.
 
-  A data file object answers key lookups, `.size` and `.first`, as before. `{{ data.keys }}` and `{{ data.len }}` now render nothing: the old library read them from Alloy's internal Go methods, and they were never documented. Use `.size` for the number of keys, and a loop for the keys themselves, in file order:
+  A data file object answers key lookups, `.size` and `.first`, as before. On an object with no `keys` or `len` key of its own, `{{ data.keys }}` and `{{ data.len }}` now render nothing: the old library read them from Alloy's internal Go methods, and they were never documented. An object that has those keys still renders their values. Use `.size` for the number of keys, and a loop for the keys themselves, in file order:
 
   ```liquid
   {% for pair in site.data.nav %}{{ pair[0] }}{% unless forloop.last %}, {% endunless %}{% endfor %}

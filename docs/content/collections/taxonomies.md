@@ -102,10 +102,8 @@ For a taxonomy with `layout: "term"`:
 
 If no layout is found, the build fails:
 
-```
-[alloy] ERROR No layout found for taxonomy "tags"
-        Expected: layouts/taxonomies/tags.liquid or layouts/tags.liquid
-        Build aborted.
+```text
+Error: taxonomy "tags" layout: no layout found for taxonomy "tags"
 ```
 
 ## Collection-Only Taxonomies (No Pages)
