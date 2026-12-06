@@ -153,12 +153,15 @@ func newDevCommand() *cobra.Command {
 			// A full rebuild replaces the registry (issue #1474), so close
 			// the one in use at exit, not the one loaded here. Each rebuild
 			// holds rebuildMu, and closing the watcher doesn't wait for one
-			// in progress, so this waits for it first: a rebuild can't swap
-			// in a registry after this close, and none is left open.
+			// in progress, so this waits for it first. A rebuild that starts
+			// after this close finds devClosed set and does nothing, so none
+			// uses the closed registry or swaps in a new one.
 			var rebuildMu sync.Mutex
+			devClosed := false
 			defer func() {
 				rebuildMu.Lock()
 				defer rebuildMu.Unlock()
+				devClosed = true
 				registry.Close()
 			}()
 			for _, w := range pluginWarnings {
@@ -193,6 +196,9 @@ func newDevCommand() *cobra.Command {
 			watcher := startWatcher(cfg, srv, func(events []server.ChangeEvent, rebuildScope server.RebuildScope) {
 				rebuildMu.Lock()
 				defer rebuildMu.Unlock()
+				if devClosed {
+					return
+				}
 				// Process onFileChanged return value for dependency-based
 				// invalidation and Node bridge restart (issue #1100).
 				var depInvalidPaths []string
