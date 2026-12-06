@@ -202,6 +202,48 @@ export default function(alloy) {
 			"a reloaded plugin gets onDevServerStart once, as at startup")
 	})
 
+	// late registers its filter inside onDevServerStart, so only plugin
+	// copies that got the hook have it.
+	late := func(version string) string {
+		return `export default function(alloy) {
+  alloy.hook("onDevServerStart", {}, () => { alloy.filter("lateMark", (s) => "` + version + `-" + s); });
+}
+`
+	}
+	// useLate edits the page to use lateMark, with new text each try (a
+	// rebuild skips a page whose text is the same), until it renders.
+	useLate := func(r running, want string) {
+		GinkgoHelper()
+		n := 0
+		Eventually(func() string {
+			n++
+			write(r.root, "content/index.md", fmt.Sprintf("---\ntitle: Home\n---\nlate%d {{ \"x\" | lateMark }}\n", n))
+			time.Sleep(300 * time.Millisecond)
+			return get(r.base + "/")
+		}, 30*time.Second, 200*time.Millisecond).Should(ContainSubstring(want),
+			"a filter a plugin registers in onDevServerStart must render")
+	}
+
+	It("keeps a filter a plugin registers in onDevServerStart after a reload", func() {
+		// The page starts without the filter: a full rebuild renders with
+		// copies that never get onDevServerStart, so it can't use it.
+		root := newSite("---\ntitle: Home\n---\nv1\n")
+		write(root, "plugins/late.js", late("L1"))
+		r := dev(root)
+
+		write(root, "plugins/late.js", late("L2"))
+		Eventually(r.out, 30*time.Second).Should(gbytes.Say(`rebuild complete\n`),
+			"the plugin edit runs a full rebuild")
+		useLate(r, "L2-x")
+	})
+
+	It("has a filter a plugin registers in onDevServerStart after startup (guard)", func() {
+		root := newSite("---\ntitle: Home\n---\nv1\n")
+		write(root, "plugins/late.js", late("L1"))
+		r := dev(root)
+		useLate(r, "L1-x")
+	})
+
 	It("runs onDevServerStart once on the plugins alloy dev starts with (guard)", func() {
 		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | started }}\n")
 		write(root, "plugins/started.js", started("one"))
