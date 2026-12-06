@@ -55,14 +55,19 @@ func stopContext() (context.Context, bool) {
 }
 
 // recoverStopped turns the panic qjs raises when a call into a stopped
-// runtime fails into an error in *err. Any other panic goes on.
+// runtime fails into an error in *err. That panic wraps wazero's exit
+// error for a canceled context. Any other panic goes on, even after the
+// stop.
 func recoverStopped(err *error) {
 	p := recover()
 	if p == nil {
 		return
 	}
-	if ctx, _ := stopContext(); ctx.Err() == nil {
-		panic(p)
+	if e, ok := p.(error); ok && errors.Is(e, context.Canceled) {
+		if ctx, _ := stopContext(); ctx.Err() != nil {
+			*err = errPluginStopped
+			return
+		}
 	}
-	*err = errPluginStopped
+	panic(p)
 }
