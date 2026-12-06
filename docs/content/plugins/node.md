@@ -17,13 +17,7 @@ Node plugins require:
 - **ESM project**: `"type": "module"` in your `package.json`
 - **Dependencies installed**: run `npm install` in your project root
 
-Alloy does not ship Node.js, manage `package.json`, or run `npm install`. If Node plugins exist but `node` is not found, the build fails:
-
-```
-[alloy] ERROR Node.js not found in PATH.
-        Node plugins require Node.js to be installed.
-        Build aborted.
-```
+Alloy does not ship Node.js, manage `package.json`, or run `npm install`. If Node plugins exist but `node` is not found, the build fails, and the error names the plugin file. See [Error Handling](/plugins/#error-handling).
 
 ## Marking a Plugin as Node
 

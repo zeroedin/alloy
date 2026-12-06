@@ -81,3 +81,9 @@ func SetBeforeHookResult(f func(ctx context.Context, ch interface{})) func() {
 	beforeHookResult = f
 	return func() { beforeHookResult = nil }
 }
+
+// HoldsCompilationCache reports whether the runtime still holds the private
+// compilation cache SetCacheDir made, which Close closes (issue #1468).
+func (r *WASMRuntime) HoldsCompilationCache() bool {
+	return r.cache != nil
+}
