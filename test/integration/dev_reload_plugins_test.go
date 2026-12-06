@@ -374,6 +374,43 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		})
 	}
 
+	It("exits on Ctrl-C while the loads of two plugins in a full rebuild never finish", func() {
+		// Stopping the first stuck load lets the rebuild go on to the next
+		// plugin, whose load starts a new Node process and waits too. Ctrl-C
+		// must stop that one as well.
+		needsNode()
+		second := func(version string) string {
+			return strings.Replace(holding(version), `"mark"`, `"markb"`, 1)
+		}
+		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | mark }} {{ \"x\" | markb }}\n")
+		write(root, "plugins/a.js", holding("A1"))
+		write(root, "plugins/b.js", second("B1"))
+		r := dev(root)
+		page(r, "A1-x B1-x")
+		DeferCleanup(func() {
+			write(root, "release", "")
+			r.session.Kill()
+		})
+
+		// Every load waits from here on. The plugin edit runs a full
+		// rebuild, which loads both plugins.
+		loads := func() int {
+			entries, _ := os.ReadDir(filepath.Join(root, "loads"))
+			return len(entries)
+		}
+		write(root, "hold", "0")
+		write(root, "plugins/a.js", holding("A2"))
+		Eventually(loads, 30*time.Second, 50*time.Millisecond).Should(BeNumerically(">=", 1),
+			"the first held load must begin:\n%s", r.out.Contents())
+
+		r.session.Interrupt()
+		Eventually(r.session, 10*time.Second).Should(gexec.Exit(),
+			"Ctrl-C must stop every plugin load that never finishes, and alloy dev must exit:\n%s", r.out.Contents())
+		Expect(loads()).To(BeNumerically(">=", 2),
+			"sanity: after the first stuck load was stopped, the rebuild went on to the second plugin")
+		expectNothingLeft(root)
+	})
+
 	// When the reload after a successful full rebuild fails, alloy dev
 	// treats it as a failed rebuild: the overlay shows why, and the next
 	// change runs a full rebuild, which reloads the plugins again. It never
