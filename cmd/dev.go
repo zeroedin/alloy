@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -149,7 +150,20 @@ func newDevCommand() *cobra.Command {
 			// Set up plugin hooks for dev server — uses the same init path as Build()
 			// so WASM cache, conflict detection, and path resolution are consistent.
 			registry, hooks, pluginWarnings := pipeline.DiscoverPlugins(cfg)
-			defer registry.Close()
+			// A full rebuild replaces the registry (issue #1474), so close
+			// the one in use at exit, not the one loaded here. Each rebuild
+			// holds rebuildMu, and closing the watcher doesn't wait for one
+			// in progress, so this waits for it first. A rebuild that starts
+			// after this close finds devClosed set and does nothing, so none
+			// uses the closed registry or swaps in a new one.
+			var rebuildMu sync.Mutex
+			devClosed := false
+			defer func() {
+				rebuildMu.Lock()
+				defer rebuildMu.Unlock()
+				devClosed = true
+				registry.Close()
+			}()
 			for _, w := range pluginWarnings {
 				log.Printf("warning: %s", w)
 			}
@@ -180,6 +194,11 @@ func newDevCommand() *cobra.Command {
 
 			// Set up file watcher for live rebuild
 			watcher := startWatcher(cfg, srv, func(events []server.ChangeEvent, rebuildScope server.RebuildScope) {
+				rebuildMu.Lock()
+				defer rebuildMu.Unlock()
+				if devClosed {
+					return
+				}
 				// Process onFileChanged return value for dependency-based
 				// invalidation and Node bridge restart (issue #1100).
 				var depInvalidPaths []string
@@ -373,6 +392,14 @@ func newDevCommand() *cobra.Command {
 							if copyOrigins == nil {
 								copyOrigins = map[string]string{}
 							}
+						}
+						// Later incremental rebuilds use the plugins as this
+						// Build loaded them, not the ones from startup: an
+						// edited plugin's new code, or a plugin that was broken
+						// and is fixed now (issue #1474).
+						if newRegistry, newHooks, newPS := reloadDevPlugins(cfg); newRegistry != nil {
+							registry.Close()
+							registry, hooks, ps = newRegistry, newHooks, newPS
 						}
 						// The full Build rendered every page; drop any recovery
 						// still pending in the reused state. Whether the Build
@@ -624,4 +651,29 @@ func releaseClaim(claims []validation.OutputPathEntry, origins map[string]string
 		kept = append(kept, c)
 	}
 	return kept, origins
+}
+
+// reloadDevPlugins loads the plugins again after a full rebuild and builds
+// a pipeline state with them, so alloy dev's incremental rebuilds use the
+// plugins as last loaded (issue #1474). The caller swaps them in and closes
+// the registry they replace, with its Node processes. If the state can't be
+// built, it closes the new registry and returns nil, and the caller keeps
+// the ones in use. The reloaded plugins get onDevServerStart, as at startup.
+func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState) {
+	// The full Build that came before already logged these warnings.
+	newRegistry, newHooks, _ := pipeline.DiscoverPlugins(cfg)
+	// Each copy of a plugin dev loads gets onDevServerStart once, so a
+	// reloaded plugin starts from the same state as at startup. It runs
+	// before the state is built, as at startup, so a filter or shortcode
+	// the hook registers reaches the new template engine.
+	if _, err := newHooks.RunWithTimeout(plugin.OnDevServerStart, cfg); err != nil {
+		log.Printf("warning: plugin hook onDevServerStart: %v", err)
+	}
+	newPS, err := pipeline.InitPipelineState(cfg, newRegistry, newHooks)
+	if err != nil {
+		log.Printf("warning: reloading plugins: %v", err)
+		newRegistry.Close()
+		return nil, nil, nil
+	}
+	return newRegistry, newHooks, newPS
 }
