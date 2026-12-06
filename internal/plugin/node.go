@@ -786,6 +786,38 @@ type NodeBridge struct {
 	mu          sync.Mutex
 	nextID      int
 	scriptPath  string
+
+	// stopMu serializes Stop, which StopAllNodeBridges can call from
+	// another goroutine while a request holds mu (issue #1474).
+	stopMu sync.Mutex
+}
+
+// liveBridges holds every running Node bridge, so StopAllNodeBridges can
+// stop one whose request never returns (issue #1474).
+var liveBridges = struct {
+	sync.Mutex
+	set map[*NodeBridge]struct{}
+}{set: map[*NodeBridge]struct{}{}}
+
+// StopAllNodeBridges stops every running Node bridge, in parallel. A
+// request in progress on one of them returns an error. alloy dev calls it
+// at exit when a plugin load never finishes (issue #1474).
+func StopAllNodeBridges() {
+	liveBridges.Lock()
+	bridges := make([]*NodeBridge, 0, len(liveBridges.set))
+	for b := range liveBridges.set {
+		bridges = append(bridges, b)
+	}
+	liveBridges.Unlock()
+	var wg sync.WaitGroup
+	for _, b := range bridges {
+		wg.Add(1)
+		go func(b *NodeBridge) {
+			defer wg.Done()
+			b.Stop()
+		}(b)
+	}
+	wg.Wait()
 }
 
 func pidFilePath(projectRoot string) string {
@@ -879,6 +911,9 @@ func (b *NodeBridge) Start() error {
 	addPIDToFile(b.projectRoot, b.cmd.Process.Pid)
 
 	b.state = BridgeRunning
+	liveBridges.Lock()
+	liveBridges.set[b] = struct{}{}
+	liveBridges.Unlock()
 	return nil
 }
 
@@ -1054,6 +1089,11 @@ func (b *NodeBridge) Send(msg *Message) (*Message, error) {
 
 // Stop gracefully shuts down the Node subprocess and its process group.
 func (b *NodeBridge) Stop() error {
+	b.stopMu.Lock()
+	defer b.stopMu.Unlock()
+	liveBridges.Lock()
+	delete(liveBridges.set, b)
+	liveBridges.Unlock()
 	if b.stdin != nil {
 		b.stdin.Close()
 	}
@@ -1079,6 +1119,7 @@ func (b *NodeBridge) Stop() error {
 	}
 	if b.scriptPath != "" {
 		os.Remove(b.scriptPath)
+		b.scriptPath = ""
 	}
 	b.state = BridgeStopped
 	return nil
