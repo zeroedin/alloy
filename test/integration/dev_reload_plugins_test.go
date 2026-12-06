@@ -32,7 +32,8 @@ import (
 // loaded. After a full rebuild loads the plugins afresh, incremental
 // rebuilds use those, and the plugins they replace are closed, Node
 // processes included. Each plugin alloy dev loads gets onDevServerStart once,
-// so a reloaded plugin starts from the same state as at startup.
+// so a reloaded plugin starts from the same state as at startup. Ctrl-C
+// stops alloy dev promptly, even while a plugin's load never finishes.
 //
 // This drives the real binary: the reused state lives in the alloy dev
 // command.
@@ -250,18 +251,20 @@ export default function(alloy) {
 		Expect(page(r, "v2")).To(ContainSubstring("SAME-x"))
 	})
 
-	It("leaves no Node process or bridge script behind when it exits during a reload", func() {
+	needsNode := func() {
 		if runtime.GOOS != "linux" {
 			Skip("reads /proc")
 		}
 		if _, err := exec.LookPath("node"); err != nil {
 			Skip("node is not installed")
 		}
-		// While a file named hold exists, each load of this plugin leaves a
-		// mark in loads/, and a load past the number in hold waits until a
-		// file named release exists. That holds a reload open on demand.
-		holding := func(version string) string {
-			return `import fs from "node:fs";
+	}
+
+	// While a file named hold exists, each load of this plugin leaves a mark
+	// in loads/, and a load past the number in hold waits until a file named
+	// release exists. That holds a plugin load open on demand.
+	holding := func(version string) string {
+		return `import fs from "node:fs";
 import path from "node:path";
 export const runtime = "node";
 const hold = path.join(process.cwd(), "hold");
@@ -279,29 +282,32 @@ if (fs.existsSync(hold)) {
 }
 export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" + s); }
 `
-		}
+	}
+
+	// holdLoad starts alloy dev with the holding plugin, then edits it so
+	// that load number held+1 waits: the plugin edit's full rebuild loads it
+	// first, then the reload after it. It returns once that load has begun.
+	holdLoad := func(held int) running {
+		GinkgoHelper()
 		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | mark }}\n")
 		write(root, "plugins/mark.js", holding("H1"))
 		r := dev(root)
 		page(r, "H1-x")
 
-		// The plugin edit runs a full rebuild, whose load of the plugin goes
-		// through (1 allowed); the reload after it waits.
-		write(root, "hold", "1")
+		write(root, "hold", fmt.Sprint(held))
 		write(root, "plugins/mark.js", holding("H2"))
 		Eventually(func() int {
 			entries, _ := os.ReadDir(filepath.Join(root, "loads"))
 			return len(entries)
-		}, 30*time.Second, 50*time.Millisecond).Should(BeNumerically(">=", 2),
-			"the reload must start loading the plugin:\n%s", r.out.Contents())
+		}, 30*time.Second, 50*time.Millisecond).Should(BeNumerically(">", held),
+			"the held load must begin:\n%s", r.out.Contents())
+		return r
+	}
 
-		// Release the held load only once shutdown has begun, so the exit
-		// happens during the reload.
-		r.session.Interrupt()
-		Eventually(r.out, 10*time.Second).Should(gbytes.Say("Shutting down"))
-		write(root, "release", "")
-		Eventually(r.session, 30*time.Second).Should(gexec.Exit(), "alloy dev must exit")
-
+	// expectNothingLeft checks that no bridge script or Node process from
+	// this project's .alloy folder is left after alloy dev exits.
+	expectNothingLeft := func(root string) {
+		GinkgoHelper()
 		alloyDir := filepath.Join(root, ".alloy")
 		Eventually(func() []string {
 			left, _ := filepath.Glob(filepath.Join(alloyDir, "bridge-*.mjs"))
@@ -323,15 +329,52 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 			}
 			return left
 		}, 10*time.Second, 100*time.Millisecond).Should(BeEmpty(), "no Node process is left running")
+	}
+
+	It("leaves no Node process or bridge script behind when it exits during a reload", func() {
+		needsNode()
+		// The full rebuild's load goes through (1 allowed); the reload's waits.
+		r := holdLoad(1)
+
+		// Release the held load only once shutdown has begun, so the exit
+		// happens during the reload.
+		r.session.Interrupt()
+		Eventually(r.out, 10*time.Second).Should(gbytes.Say("Shutting down"))
+		write(r.root, "release", "")
+		Eventually(r.session, 30*time.Second).Should(gexec.Exit(), "alloy dev must exit")
+		expectNothingLeft(r.root)
 	})
 
+	// A plugin load that never finishes must not keep alloy dev from
+	// exiting: Ctrl-C stops it, and alloy dev exits promptly, leaving
+	// nothing behind.
+	for _, c := range []struct {
+		where string
+		held  int
+	}{
+		{"a full rebuild", 0},
+		{"the reload after a full rebuild", 1},
+	} {
+		c := c
+		It("exits on Ctrl-C while a plugin load in "+c.where+" never finishes", func() {
+			needsNode()
+			r := holdLoad(c.held)
+			// The held load is never released by the spec. Release it at
+			// cleanup, so a Node process a failed run leaves behind can end.
+			DeferCleanup(func() {
+				write(r.root, "release", "")
+				r.session.Kill()
+			})
+
+			r.session.Interrupt()
+			Eventually(r.session, 10*time.Second).Should(gexec.Exit(),
+				"Ctrl-C must stop a plugin load that never finishes, and alloy dev must exit:\n%s", r.out.Contents())
+			expectNothingLeft(r.root)
+		})
+	}
+
 	It("leaves no Node processes behind when a Node plugin is edited (guard)", func() {
-		if runtime.GOOS != "linux" {
-			Skip("reads /proc")
-		}
-		if _, err := exec.LookPath("node"); err != nil {
-			Skip("node is not installed")
-		}
+		needsNode()
 		nodeMark := func(prefix string) string { return "export const runtime = \"node\";\n" + mark(prefix) }
 		root := newSite("---\ntitle: Home\n---\nv0 {{ \"x\" | mark }}\n")
 		write(root, "plugins/mark.js", nodeMark("N0"))
