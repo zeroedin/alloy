@@ -28,8 +28,11 @@ func newDevCommand() *cobra.Command {
 		Use:   "dev",
 		Short: "Start the development server",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Before any plugin loads, so Ctrl-C can stop a plugin that
-			// runs inside alloy (issue #1474).
+			// First, before any plugin loads, so Ctrl-C can stop a plugin
+			// that runs inside alloy (issue #1474). qjs compiles QuickJS
+			// once per process with the stop setting of the first runtime;
+			// calling this first keeps that to one compile, instead of a
+			// recompile when the setting changes.
 			plugin.EnableStoppablePlugins()
 			cfg, err := loadRequiredConfig(cmd)
 			if err != nil {
