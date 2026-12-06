@@ -245,9 +245,10 @@ func (r *QuickJSRuntime) Init() (err error) {
 // SetSiteData makes site data available as alloy.data in the JS context.
 // Data is JSON-serialized from Go and parsed in JS. The resulting object
 // is frozen to prevent cross-plugin mutation.
-func (r *QuickJSRuntime) SetSiteData(data map[string]interface{}) error {
+func (r *QuickJSRuntime) SetSiteData(data map[string]interface{}) (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	if !r.initialized {
 		return fmt.Errorf("quickjs runtime not initialized — call Init() first")
 	}
@@ -357,9 +358,10 @@ func (r *QuickJSRuntime) HasDefaultExport() bool {
 // CallFilter calls a registered filter function by name with an input value.
 // The filter function is invoked in the QuickJS VM and the result is
 // converted back to a Go value.
-func (r *QuickJSRuntime) CallFilter(name string, input interface{}, args ...interface{}) (interface{}, error) {
+func (r *QuickJSRuntime) CallFilter(name string, input interface{}, args ...interface{}) (_ interface{}, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	if r.rt == nil {
 		return input, nil
 	}
@@ -480,9 +482,10 @@ func jsValueToGo(v *qjs.Value) interface{} {
 
 // CallShortcode calls a registered shortcode function by name with args and inner content.
 // The shortcode function is invoked in the QuickJS VM with an array of string arguments.
-func (r *QuickJSRuntime) CallShortcode(name string, args []string, innerContent string) (string, error) {
+func (r *QuickJSRuntime) CallShortcode(name string, args []string, innerContent string) (_ string, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	if r.rt == nil {
 		return innerContent, nil
 	}
@@ -524,21 +527,23 @@ func (r *QuickJSRuntime) CallShortcode(name string, args []string, innerContent 
 // CallHook invokes a registered hook function by name with a payload.
 // The hook function is invoked in the QuickJS VM and the result is
 // converted back to a Go value.
-func (r *QuickJSRuntime) CallHook(name string, payload interface{}) (interface{}, error) {
+func (r *QuickJSRuntime) CallHook(name string, payload interface{}) (_ interface{}, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	return r.callHookLocked(name, payload)
 }
 
 // BatchCallHook loops synchronously through payloads calling callHookLocked
 // for each one (issue #1185). No per-item goroutine/channel/context overhead.
 // onProgress is called with 1-based indices after each item completes.
-func (r *QuickJSRuntime) BatchCallHook(name string, payloads []interface{}, onProgress func(int)) ([]interface{}, error) {
+func (r *QuickJSRuntime) BatchCallHook(name string, payloads []interface{}, onProgress func(int)) (_ []interface{}, err error) {
 	if len(payloads) == 0 {
 		return []interface{}{}, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	results := make([]interface{}, len(payloads))
 	for i, p := range payloads {
 		result, err := r.callHookLocked(name, p)
@@ -1225,12 +1230,12 @@ func (r *WASMRuntime) validateExportSignatures() error {
 // readLastError calls the last_error() export, unpacks the packed i64 result,
 // and reads the error message from WASM memory. Returns ("", false) if
 // last_error is not exported or returns no message.
-func (r *WASMRuntime) readLastError() (string, bool) {
+func (r *WASMRuntime) readLastError(ctx context.Context) (string, bool) {
 	lastErrFn := r.mod.ExportedFunction("last_error")
 	if lastErrFn == nil {
 		return "", false
 	}
-	errResults, err := lastErrFn.Call(context.Background())
+	errResults, err := lastErrFn.Call(ctx)
 	if err != nil || len(errResults) < 1 {
 		return "", false
 	}
@@ -1349,7 +1354,7 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 	resultPtr, resultLen := unpackI64(results[0])
 
 	if resultPtr == 0 && resultLen == 0 {
-		if msg, ok := r.readLastError(); ok {
+		if msg, ok := r.readLastError(context.Background()); ok {
 			return nil, fmt.Errorf("wasm filter error: %s", msg)
 		}
 		return nil, fmt.Errorf("wasm filter returned (0, 0) — plugin execution error")
@@ -1388,7 +1393,7 @@ func (r *WASMRuntime) CallExportRaw(name string, ptr, length uint32) (string, er
 	resultPtr, resultLen := unpackI64(results[0])
 
 	if resultPtr == 0 && resultLen == 0 {
-		if msg, ok := r.readLastError(); ok {
+		if msg, ok := r.readLastError(context.Background()); ok {
 			return "", fmt.Errorf("wasm function %q error: %s", name, msg)
 		}
 		return "", fmt.Errorf("wasm function %q returned (0, 0) — plugin execution error", name)
@@ -1531,7 +1536,7 @@ func (r *WASMRuntime) discoverHooks(ctx context.Context) error {
 
 	ptr, length := unpackI64(results[0])
 	if ptr == 0 && length == 0 {
-		if msg, ok := r.readLastError(); ok {
+		if msg, ok := r.readLastError(ctx); ok {
 			return fmt.Errorf("hooks() export failed: %s", msg)
 		}
 		return nil
