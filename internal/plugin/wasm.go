@@ -1174,7 +1174,7 @@ func (r *WASMRuntime) LoadModule(path string) error {
 		r.exports = make(map[string]bool)
 		r.Close()
 		// A start function the stop ended says so, as a call does (issue #1474).
-		if ctx.Err() != nil {
+		if stoppedCall(ctx, err) {
 			err = errPluginStopped
 		}
 		return fmt.Errorf("instantiating WASM module %s: %w", filepath.Base(path), err)
@@ -1583,7 +1583,7 @@ func (r *WASMRuntime) discoverHooks(ctx context.Context) error {
 
 	results, err := hooksFn.Call(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
+		if stoppedCall(ctx, err) {
 			err = errPluginStopped
 		}
 		return fmt.Errorf("calling hooks() export: %w", err)
