@@ -40,12 +40,43 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 		return rt
 	}
 
-	// No spec here stops a running QuickJS call: qjs compiles QuickJS once
-	// per process, with the stop setting of the first runtime it makes, so
-	// in this suite it depends on which spec runs first. alloy dev turns the
-	// stop on before it makes any runtime; the integration spec "exits
-	// cleanly on Ctrl-C while a JS plugin's hook runs without Node for more
-	// than a second" covers a running call there.
+	// qjs compiles QuickJS once per process and reuses it. A runtime made
+	// before EnableStoppablePlugins must not keep later runtimes from being
+	// stopped: whatever ran first, a stoppable runtime's running call ends
+	// when the plugins are stopped.
+	It("stops a running QuickJS call even when a plain runtime was made first", func() {
+		plugin.ResetInProcessStop()
+		quickJS(`export default function(alloy) { alloy.filter("mark", (s) => "M-" + s); }`)
+
+		plugin.EnableStoppablePlugins()
+		// The filter spins for 15 seconds, so a run that can't stop it
+		// fails instead of hanging.
+		rt := quickJS(`export default function(alloy) {
+  alloy.filter("spin", (s) => { const end = Date.now() + 15000; while (Date.now() < end) {} return "done"; });
+}`)
+		type result struct {
+			out      interface{}
+			err      error
+			panicked interface{}
+		}
+		done := make(chan result, 1)
+		go func() {
+			var res result
+			defer func() {
+				res.panicked = recover()
+				done <- res
+			}()
+			res.out, res.err = rt.CallFilter("spin", "x")
+		}()
+		Consistently(done, 300*time.Millisecond).ShouldNot(Receive(), "sanity: the call is running")
+
+		plugin.StopInProcessPlugins()
+		var res result
+		Eventually(done, 5*time.Second).Should(Receive(&res),
+			"the stop must end the running call, even though a plain runtime compiled QuickJS first")
+		Expect(res.panicked).To(BeNil(), "a call the stop ends must not panic")
+		Expect(res.err).To(MatchError(ContainSubstring("plugin stopped: alloy is exiting")))
+	})
 
 	// The hook call is what the stop ends. A panic in BatchCallHook's
 	// onProgress callback is the caller's own, so it goes through as it is,
