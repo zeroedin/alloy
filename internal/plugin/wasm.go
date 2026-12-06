@@ -1539,6 +1539,10 @@ func (r *WASMRuntime) discoverHooks(ctx context.Context) error {
 		if msg, ok := r.readLastError(ctx); ok {
 			return fmt.Errorf("hooks() export failed: %s", msg)
 		}
+		// A stop during last_error() leaves no message; the load failed.
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("hooks() export interrupted: %w", err)
+		}
 		return nil
 	}
 
