@@ -1373,7 +1373,7 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 	inputBytes := []byte(input)
 	allocResult, err := allocFn.Call(ctx, uint64(len(inputBytes)))
 	if err != nil {
-		if ctx.Err() != nil {
+		if stoppedCall(ctx, err) {
 			return nil, errPluginStopped
 		}
 		return nil, fmt.Errorf("wasm alloc(%d) failed: %w", len(inputBytes), err)
@@ -1386,7 +1386,7 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 
 	results, err := fn.Call(ctx, uint64(inputPtr), uint64(len(inputBytes)))
 	if err != nil {
-		if ctx.Err() != nil {
+		if stoppedCall(ctx, err) {
 			return nil, errPluginStopped
 		}
 		return nil, fmt.Errorf("wasm filter call: %w", err)
@@ -1432,7 +1432,7 @@ func (r *WASMRuntime) CallExportRaw(name string, ptr, length uint32) (string, er
 	ctx, _ := stopContext()
 	results, err := fn.Call(ctx, uint64(ptr), uint64(length))
 	if err != nil {
-		if ctx.Err() != nil {
+		if stoppedCall(ctx, err) {
 			return "", errPluginStopped
 		}
 		return "", fmt.Errorf("wasm call %q: %w", name, err)
