@@ -151,15 +151,14 @@ func newDevCommand() *cobra.Command {
 			// so WASM cache, conflict detection, and path resolution are consistent.
 			registry, hooks, pluginWarnings := pipeline.DiscoverPlugins(cfg)
 			// A full rebuild replaces the registry (issue #1474), so close
-			// the one in use at exit, not the one loaded here. The watcher
-			// may still be rebuilding then, so the swap and this close share
-			// a lock, and a swap after it closes its new registry instead.
-			var registryMu sync.Mutex
-			registryClosed := false
+			// the one in use at exit, not the one loaded here. Each rebuild
+			// holds rebuildMu, and closing the watcher doesn't wait for one
+			// in progress, so this waits for it first: a rebuild can't swap
+			// in a registry after this close, and none is left open.
+			var rebuildMu sync.Mutex
 			defer func() {
-				registryMu.Lock()
-				defer registryMu.Unlock()
-				registryClosed = true
+				rebuildMu.Lock()
+				defer rebuildMu.Unlock()
 				registry.Close()
 			}()
 			for _, w := range pluginWarnings {
@@ -192,6 +191,8 @@ func newDevCommand() *cobra.Command {
 
 			// Set up file watcher for live rebuild
 			watcher := startWatcher(cfg, srv, func(events []server.ChangeEvent, rebuildScope server.RebuildScope) {
+				rebuildMu.Lock()
+				defer rebuildMu.Unlock()
 				// Process onFileChanged return value for dependency-based
 				// invalidation and Node bridge restart (issue #1100).
 				var depInvalidPaths []string
@@ -391,14 +392,8 @@ func newDevCommand() *cobra.Command {
 						// edited plugin's new code, or a plugin that was broken
 						// and is fixed now (issue #1474).
 						if newRegistry, newHooks, newPS := reloadDevPlugins(cfg); newRegistry != nil {
-							registryMu.Lock()
-							if registryClosed {
-								newRegistry.Close()
-							} else {
-								registry.Close()
-								registry, hooks, ps = newRegistry, newHooks, newPS
-							}
-							registryMu.Unlock()
+							registry.Close()
+							registry, hooks, ps = newRegistry, newHooks, newPS
 						}
 						// The full Build rendered every page; drop any recovery
 						// still pending in the reused state. Whether the Build
