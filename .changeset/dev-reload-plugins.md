@@ -12,4 +12,4 @@ With `plugins/mark.js` registering a filter `mark` and a page rendering `{{ "x" 
 | edit the plugin to return `"NEW-" + s` | `NEW-x` | `NEW-x` |
 | then edit the page | `OLD-x` | `NEW-x` |
 
-After each full rebuild, `alloy dev` loads the plugins again and closes the ones it replaces, Node processes included.
+After each full rebuild, `alloy dev` loads the plugins again, runs each one's `onDevServerStart` hook once, and closes the ones it replaces, Node processes included.
