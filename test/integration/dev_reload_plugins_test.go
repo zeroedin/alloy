@@ -374,6 +374,24 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		})
 	}
 
+	// waitStuck waits until one rebuild has been running, with no other
+	// rebuild starting or ending, for a second. The warm-up rebuilds take
+	// milliseconds, so a rebuild that runs that long is the one under test.
+	waitStuck := func(r running) {
+		GinkgoHelper()
+		count := func(s string) int { return strings.Count(string(r.out.Contents()), s) }
+		var last string
+		var since time.Time
+		Eventually(func() bool {
+			started, ended := count("rebuilding"), count("rebuild complete")+count("rebuild failed")
+			if key := fmt.Sprint(started, "/", ended); key != last {
+				last, since = key, time.Now()
+			}
+			return started == ended+1 && time.Since(since) >= time.Second
+		}, 30*time.Second, 100*time.Millisecond).Should(BeTrue(),
+			"sanity: the plugin edit's rebuild is stuck loading the plugin:\n%s", r.out.Contents())
+	}
+
 	// A plugin that runs inside alloy, a JS plugin without Node or a .wasm
 	// plugin, has no process to stop. Ctrl-C must still end alloy dev
 	// promptly when its load never finishes.
@@ -381,12 +399,16 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		kind, file   string
 		ok, loops    string
 		filterOutput string
+		// entered is what the looping load prints once it runs, or "" when
+		// it can't print: a .wasm module with no imports.
+		entered string
 	}{
 		{
 			kind: "a JS plugin that runs without Node", file: "plugins/mark.js",
 			ok:           `export default function(alloy) { alloy.filter("mark", (s) => "Q1-" + s); }` + "\n",
-			loops:        "while (true) {}\n" + `export default function(alloy) { alloy.filter("mark", (s) => "Q2-" + s); }` + "\n",
+			loops:        "console.log(\"LOAD-ENTERED\");\nwhile (true) {}\n" + `export default function(alloy) { alloy.filter("mark", (s) => "Q2-" + s); }` + "\n",
 			filterOutput: "Q1-x",
+			entered:      "LOAD-ENTERED",
 		},
 		{
 			kind: "a .wasm plugin", file: "plugins/lib.wasm",
@@ -421,24 +443,18 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 			}
 			DeferCleanup(r.session.Kill)
 
-			// Let the watcher's own rebuilds settle, so the next one that
-			// starts is the plugin edit's.
-			count := func(s string) int { return strings.Count(string(r.out.Contents()), s) }
-			Eventually(func() bool {
-				return count("rebuilding") == count("rebuild complete")+count("rebuild failed")
-			}, 30*time.Second, 100*time.Millisecond).Should(BeTrue(),
-				"sanity: the warm-up rebuilds finish:\n%s", r.out.Contents())
-			before := count("rebuilding")
-
 			write(root, c.file, c.loops)
-			Eventually(func() int { return count("rebuilding") }, 30*time.Second, 50*time.Millisecond).
-				Should(BeNumerically(">", before), "the plugin edit starts a rebuild:\n%s", r.out.Contents())
-			Consistently(func() int { return count("rebuild complete") + count("rebuild failed") }, time.Second).
-				Should(Equal(before), "sanity: the rebuild is stuck loading the plugin:\n%s", r.out.Contents())
+			if c.entered != "" {
+				Eventually(r.out, 30*time.Second).Should(gbytes.Say(c.entered),
+					"sanity: the plugin edit's rebuild is running the looping load")
+			} else {
+				waitStuck(r)
+			}
 
 			r.session.Interrupt()
-			Eventually(r.session, 10*time.Second).Should(gexec.Exit(),
-				"Ctrl-C must end alloy dev even while an in-process plugin's load never finishes:\n%s", r.out.Contents())
+			Eventually(r.session, 10*time.Second).Should(gexec.Exit(0),
+				"Ctrl-C must end alloy dev cleanly even while an in-process plugin's load never finishes:\n%s", r.out.Contents())
+			Expect(string(r.out.Contents())).NotTo(ContainSubstring("panic"))
 		})
 	}
 
@@ -450,7 +466,7 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		// The hook spins for a minute on a page that says SLOW.
 		write(root, "plugins/slow.js", `export default function(alloy) {
   alloy.hook("onPageRendered", {}, (page) => {
-    if (page.html.includes("SLOW")) { const end = Date.now() + 60000; while (Date.now() < end) {} }
+    if (page.html.includes("SLOW")) { console.log("HOOK-ENTERED"); const end = Date.now() + 60000; while (Date.now() < end) {} }
     return { html: page.html };
   });
 }
@@ -458,18 +474,9 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		r := dev(root)
 		DeferCleanup(r.session.Kill)
 
-		count := func(s string) int { return strings.Count(string(r.out.Contents()), s) }
-		Eventually(func() bool {
-			return count("rebuilding") == count("rebuild complete")+count("rebuild failed")
-		}, 30*time.Second, 100*time.Millisecond).Should(BeTrue(),
-			"sanity: the warm-up rebuilds finish:\n%s", r.out.Contents())
-		before := count("rebuilding")
-
 		write(root, "content/index.md", "---\ntitle: Home\n---\nSLOW\n")
-		Eventually(func() int { return count("rebuilding") }, 30*time.Second, 50*time.Millisecond).
-			Should(BeNumerically(">", before), "the page edit starts a rebuild:\n%s", r.out.Contents())
-		Consistently(func() int { return count("rebuild complete") + count("rebuild failed") }, 1500*time.Millisecond).
-			Should(Equal(before), "sanity: the hook is still running:\n%s", r.out.Contents())
+		Eventually(r.out, 30*time.Second).Should(gbytes.Say("HOOK-ENTERED"),
+			"sanity: the page edit's rebuild is running the slow hook")
 
 		r.session.Interrupt()
 		Eventually(r.session, 10*time.Second).Should(gexec.Exit(),
@@ -511,8 +518,9 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		r.session.Interrupt()
 		Eventually(r.session, 10*time.Second).Should(gexec.Exit(),
 			"Ctrl-C must stop every plugin load that never finishes, and alloy dev must exit:\n%s", r.out.Contents())
-		Expect(loads()).To(BeNumerically(">=", 2),
-			"sanity: after the first stuck load was stopped, the rebuild went on to the second plugin")
+		// No check that the second plugin's load began: shutdown can stop
+		// its Node process before the plugin runs. Without 4e0bfa6, this
+		// spec hangs.
 		expectNothingLeft(root)
 	})
 

@@ -1,6 +1,7 @@
 package plugin_test
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -49,11 +50,28 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 		quickJS(`export default function(alloy) { alloy.filter("mark", (s) => "M-" + s); }`)
 
 		plugin.EnableStoppablePlugins()
-		// The filter spins for 15 seconds, so a run that can't stop it
-		// fails instead of hanging.
-		rt := quickJS(`export default function(alloy) {
-  alloy.filter("spin", (s) => { const end = Date.now() + 15000; while (Date.now() < end) {} return "done"; });
+		// The filter prints ENTERED, then spins for 15 seconds, so a run
+		// that can't stop it fails instead of hanging. QuickJS writes to the
+		// os.Stdout it finds when it starts, so a pipe there carries the
+		// filter's ENTERED to the spec: the stop comes only once the call is
+		// running, not before it starts.
+		read, write, err := os.Pipe()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(read.Close)
+		DeferCleanup(write.Close)
+		stdout := os.Stdout
+		os.Stdout = write
+		rt := func() *plugin.QuickJSRuntime {
+			defer func() { os.Stdout = stdout }()
+			return quickJS(`export default function(alloy) {
+  alloy.filter("spin", (s) => { console.log("ENTERED"); const end = Date.now() + 15000; while (Date.now() < end) {} return "done"; });
 }`)
+		}()
+		entered := make(chan string, 1)
+		go func() {
+			line, _ := bufio.NewReader(read).ReadString('\n')
+			entered <- line
+		}()
 		type result struct {
 			out      interface{}
 			err      error
@@ -68,7 +86,7 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 			}()
 			res.out, res.err = rt.CallFilter("spin", "x")
 		}()
-		Consistently(done, 300*time.Millisecond).ShouldNot(Receive(), "sanity: the call is running")
+		Eventually(entered, 5*time.Second).Should(Receive(Equal("ENTERED\n")), "sanity: the call is running")
 
 		plugin.StopInProcessPlugins()
 		var res result
@@ -108,7 +126,9 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 
 	// hooks() returns (0, 0), so the load asks last_error() why, and
 	// last_error() loops forever. A stop there leaves no message, but the
-	// load didn't finish, so it fails.
+	// load didn't finish, so it fails. The module has no imports, so it
+	// can't tell the spec it reached last_error(); the error naming hooks()
+	// shows the stop came during that check, not at an earlier stage.
 	It("fails a .wasm load that the stop ends while it checks hooks()", func() {
 		wasm := "\x00asm\x01\x00\x00\x00" +
 			// types: (i32) -> i32, () -> i64
@@ -132,6 +152,7 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 		plugin.StopInProcessPlugins()
 		var err error
 		Eventually(done, 5*time.Second).Should(Receive(&err), "the stop ends the load")
-		Expect(err).To(HaveOccurred(), "a load the stop ended must fail, not count as loaded")
+		Expect(err).To(MatchError(ContainSubstring("hooks()")),
+			"a load the stop ended during its hooks() check must fail, not count as loaded")
 	})
 })
