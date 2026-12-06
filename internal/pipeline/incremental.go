@@ -200,6 +200,11 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		for _, w := range pluginWarnings {
 			log.Printf("warning: %s", w)
 		}
+		// A plugin that fails to load fails the build (issue #1468).
+		if errs := registry.LoadErrors(); len(errs) > 0 {
+			registry.Close()
+			return nil, errors.Join(errs...)
+		}
 		var psErr error
 		ps, psErr = InitPipelineState(cfg, registry, hooks)
 		if psErr != nil {
