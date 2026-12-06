@@ -527,9 +527,15 @@ func (r *QuickJSRuntime) CallShortcode(name string, args []string, innerContent 
 // CallHook invokes a registered hook function by name with a payload.
 // The hook function is invoked in the QuickJS VM and the result is
 // converted back to a Go value.
-func (r *QuickJSRuntime) CallHook(name string, payload interface{}) (_ interface{}, err error) {
+func (r *QuickJSRuntime) CallHook(name string, payload interface{}) (interface{}, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.callHookStoppable(name, payload)
+}
+
+// callHookStoppable runs callHookLocked, turning a stopped runtime's panic
+// into an error (issue #1474). The caller holds r.mu.
+func (r *QuickJSRuntime) callHookStoppable(name string, payload interface{}) (_ interface{}, err error) {
 	defer recoverStopped(&err)
 	return r.callHookLocked(name, payload)
 }
@@ -537,16 +543,17 @@ func (r *QuickJSRuntime) CallHook(name string, payload interface{}) (_ interface
 // BatchCallHook loops synchronously through payloads calling callHookLocked
 // for each one (issue #1185). No per-item goroutine/channel/context overhead.
 // onProgress is called with 1-based indices after each item completes.
-func (r *QuickJSRuntime) BatchCallHook(name string, payloads []interface{}, onProgress func(int)) (_ []interface{}, err error) {
+func (r *QuickJSRuntime) BatchCallHook(name string, payloads []interface{}, onProgress func(int)) ([]interface{}, error) {
 	if len(payloads) == 0 {
 		return []interface{}{}, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer recoverStopped(&err)
 	results := make([]interface{}, len(payloads))
 	for i, p := range payloads {
-		result, err := r.callHookLocked(name, p)
+		// Only the hook call is recovered: a panic in onProgress is the
+		// caller's and goes on.
+		result, err := r.callHookStoppable(name, p)
 		if err != nil {
 			return nil, fmt.Errorf("item %d: %w", i, err)
 		}
