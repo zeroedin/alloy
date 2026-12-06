@@ -40,14 +40,42 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 		return rt
 	}
 
-	It("turns a call into a stopped QuickJS runtime into \"plugin stopped\"", func() {
-		rt := quickJS(`export default function(alloy) { alloy.filter("mark", (s) => "M-" + s); }`)
-		Expect(rt.CallFilter("mark", "x")).To(Equal("M-x"), "sanity: the filter works before the stop")
+	// qjs compiles QuickJS once per process and reuses it. A runtime made
+	// before EnableStoppablePlugins must not keep later runtimes from being
+	// stopped: whatever ran first, a stoppable runtime's running call ends
+	// when the plugins are stopped.
+	It("stops a running QuickJS call even when a plain runtime was made first", func() {
+		plugin.ResetInProcessStop()
+		quickJS(`export default function(alloy) { alloy.filter("mark", (s) => "M-" + s); }`)
+
+		plugin.EnableStoppablePlugins()
+		// The filter spins for 15 seconds, so a run that can't stop it
+		// fails instead of hanging.
+		rt := quickJS(`export default function(alloy) {
+  alloy.filter("spin", (s) => { const end = Date.now() + 15000; while (Date.now() < end) {} return "done"; });
+}`)
+		type result struct {
+			out      interface{}
+			err      error
+			panicked interface{}
+		}
+		done := make(chan result, 1)
+		go func() {
+			var res result
+			defer func() {
+				res.panicked = recover()
+				done <- res
+			}()
+			res.out, res.err = rt.CallFilter("spin", "x")
+		}()
+		Consistently(done, 300*time.Millisecond).ShouldNot(Receive(), "sanity: the call is running")
 
 		plugin.StopInProcessPlugins()
-		var err error
-		Expect(func() { _, err = rt.CallFilter("mark", "x") }).NotTo(Panic())
-		Expect(err).To(MatchError(ContainSubstring("plugin stopped: alloy is exiting")))
+		var res result
+		Eventually(done, 5*time.Second).Should(Receive(&res),
+			"the stop must end the running call, even though a plain runtime compiled QuickJS first")
+		Expect(res.panicked).To(BeNil(), "a call the stop ends must not panic")
+		Expect(res.err).To(MatchError(ContainSubstring("plugin stopped: alloy is exiting")))
 	})
 
 	// The hook call is what the stop ends. A panic in BatchCallHook's
