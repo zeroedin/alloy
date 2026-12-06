@@ -799,9 +799,10 @@ var liveBridges = struct {
 	set map[*NodeBridge]struct{}
 }{set: map[*NodeBridge]struct{}{}}
 
-// StopAllNodeBridges stops every running Node bridge, in parallel. A
-// request in progress on one of them returns an error. alloy dev calls it
-// at exit when a plugin load never finishes (issue #1474).
+// StopAllNodeBridges kills every running Node bridge, in parallel, without
+// waiting for its process to exit on its own. A request in progress on one
+// of them returns an error. alloy dev calls it at exit when a plugin load
+// never finishes (issue #1474).
 func StopAllNodeBridges() {
 	liveBridges.Lock()
 	bridges := make([]*NodeBridge, 0, len(liveBridges.set))
@@ -814,7 +815,7 @@ func StopAllNodeBridges() {
 		wg.Add(1)
 		go func(b *NodeBridge) {
 			defer wg.Done()
-			b.Stop()
+			b.stop(0)
 		}(b)
 	}
 	wg.Wait()
@@ -1089,6 +1090,12 @@ func (b *NodeBridge) Send(msg *Message) (*Message, error) {
 
 // Stop gracefully shuts down the Node subprocess and its process group.
 func (b *NodeBridge) Stop() error {
+	return b.stop(5 * time.Second)
+}
+
+// stop ends the bridge, giving the Node process up to grace to exit on its
+// own before it is killed.
+func (b *NodeBridge) stop(grace time.Duration) error {
 	b.stopMu.Lock()
 	defer b.stopMu.Unlock()
 	liveBridges.Lock()
@@ -1099,7 +1106,7 @@ func (b *NodeBridge) Stop() error {
 	}
 	if b.cmd != nil && b.cmd.Process != nil {
 		pid := b.cmd.Process.Pid
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), grace)
 		defer cancel()
 		done := make(chan error, 1)
 		go func() { done <- b.cmd.Wait() }()
