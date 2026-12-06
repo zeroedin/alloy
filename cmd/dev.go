@@ -149,7 +149,9 @@ func newDevCommand() *cobra.Command {
 			// Set up plugin hooks for dev server — uses the same init path as Build()
 			// so WASM cache, conflict detection, and path resolution are consistent.
 			registry, hooks, pluginWarnings := pipeline.DiscoverPlugins(cfg)
-			defer registry.Close()
+			// A full rebuild replaces the registry (issue #1474), so close
+			// the one in use at exit, not the one loaded here.
+			defer func() { registry.Close() }()
 			for _, w := range pluginWarnings {
 				log.Printf("warning: %s", w)
 			}
@@ -374,6 +376,11 @@ func newDevCommand() *cobra.Command {
 								copyOrigins = map[string]string{}
 							}
 						}
+						// Later incremental rebuilds use the plugins as this
+						// Build loaded them, not the ones from startup: an
+						// edited plugin's new code, or a plugin that was broken
+						// and is fixed now (issue #1474).
+						registry, hooks, ps = reloadDevPlugins(cfg, registry, hooks, ps)
 						// The full Build rendered every page; drop any recovery
 						// still pending in the reused state. Whether the Build
 						// itself lacked folder data is in its cache (#1306, #1324).
@@ -624,4 +631,22 @@ func releaseClaim(claims []validation.OutputPathEntry, origins map[string]string
 		kept = append(kept, c)
 	}
 	return kept, origins
+}
+
+// reloadDevPlugins loads the plugins again after a full rebuild and builds
+// a new pipeline state with them, so alloy dev's incremental rebuilds use
+// the plugins as last loaded (issue #1474). The replaced registry is closed,
+// with its Node processes. If the new state can't be built, it closes the
+// new registry and keeps the ones in use.
+func reloadDevPlugins(cfg *config.Config, registry *plugin.Registry, hooks *plugin.HookRegistry, ps *pipeline.PipelineState) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState) {
+	// The full Build that came before already logged these warnings.
+	newRegistry, newHooks, _ := pipeline.DiscoverPlugins(cfg)
+	newPS, err := pipeline.InitPipelineState(cfg, newRegistry, newHooks)
+	if err != nil {
+		log.Printf("warning: reloading plugins: %v", err)
+		newRegistry.Close()
+		return registry, hooks, ps
+	}
+	registry.Close()
+	return newRegistry, newHooks, newPS
 }
