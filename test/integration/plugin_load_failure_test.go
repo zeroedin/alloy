@@ -159,6 +159,11 @@ var _ = Describe("A plugin that fails to load (issue #1468)", func() {
 				"export default undefined;\n", "default export must be a function", false, false},
 			{"a Node plugin whose default export is a number", "num.js",
 				"export const runtime = \"node\";\nexport default 42;\n", "default export must be a function", true, false},
+			// A helper that runs on QuickJS and imports anything can't be
+			// evaluated (QuickJS can't resolve imports), so it can't be told
+			// apart from a plugin either. Helpers go in a subfolder.
+			{"a QuickJS helper that imports, with no default export", "readfile.js",
+				"import fs from \"node:fs\";\nexport const read = (p) => fs.readFileSync(p, \"utf8\");\n", "readfile.js", false, false},
 			// A file that doesn't parse can't be told apart from a plugin.
 			{"a .js file that doesn't parse, with no export default", "garbled.js",
 				"export const value = ;\n", "SyntaxError", false, false},
@@ -204,6 +209,16 @@ var _ = Describe("A plugin that fails to load (issue #1468)", func() {
 			code, out := build(root, false)
 			Expect(code).To(Equal(0), out)
 			Expect(readPage(root)).To(ContainSubstring("[x]"))
+		})
+
+		It("skips a Node helper that imports, with no default export, with a warning naming it (guard)", func() {
+			needNode()
+			root := newSite()
+			write(root, "plugins/readfile.js", "import fs from \"node:fs\";\nexport const runtime = \"node\";\n"+
+				"export const read = (p) => fs.readFileSync(p, \"utf8\");\n")
+			code, out := build(root, false)
+			Expect(code).To(Equal(0), "Node can evaluate it, and it has no default export:\n%s", out)
+			Expect(out).To(ContainSubstring("readfile.js"), "the warning names the file")
 		})
 
 		It("skips a .wasm file with no alloc export, with a warning naming it (guard)", func() {
