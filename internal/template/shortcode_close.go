@@ -16,6 +16,23 @@ var tagName = regexp.MustCompile(`^\{%-?\s*([A-Za-z_]\w*)`)
 // at their first end tag. A {% comment %} counts the comments nested in it.
 var rawEnds = map[string]string{"raw": "endraw", "doc": "enddoc"}
 
+// closeStep, when set, is told the work closeInlineShortcodes does: one
+// step for each pass of any of its loops, and one for each byte of text its
+// searches read. Its tests count the steps, since work that grows faster
+// than the template shows in the count on any machine, where timing it
+// doesn't. It is nil outside tests (issue #1483).
+//
+// Every loop and every search in this file counts its work, new ones
+// included: one that doesn't hides its work from that check.
+var closeStep func(n int)
+
+// countStep adds n steps to closeStep, and costs a nil check otherwise.
+func countStep(n int) {
+	if closeStep != nil {
+		closeStep(n)
+	}
+}
+
 // sourceTag is one tag of a template's source.
 type sourceTag struct {
 	start, end int // the indexes of its "{%" and just after its "%}"
@@ -55,6 +72,7 @@ func closeInlineShortcodes(src string, names map[string]bool) string {
 	nextEnd := make([]int, len(tags))
 	after := make(map[string]int)
 	for i := len(tags) - 1; i >= 0; i-- {
+		countStep(1)
 		nextEnd[i] = len(tags)
 		if j, ok := after["end"+tags[i].name]; ok {
 			nextEnd[i] = j
@@ -65,6 +83,7 @@ func closeInlineShortcodes(src string, names map[string]bool) string {
 
 	var inserts []sourceTag // inline uses, each closed right after its tag
 	for i := 0; i < len(tags); {
+		countStep(1)
 		t := tags[i]
 		if names[t.name] {
 			if closing := nextEnd[i]; closing < len(tags) && !useBetween(tags, ends, i, closing) {
@@ -89,6 +108,7 @@ func closeInlineShortcodes(src string, names map[string]bool) string {
 	out := make([]byte, 0, len(src)+len(inserts)*16)
 	last := 0
 	for _, t := range inserts {
+		countStep(1)
 		// A use's "-%}" still trims the text after the added end tag.
 		out = append(out, src[last:t.end]...)
 		out = append(out, "{% end"+t.name+" %}"...)
@@ -103,6 +123,7 @@ func closeInlineShortcodes(src string, names map[string]bool) string {
 // {% doc %} regions that end before tags[closing].
 func useBetween(tags []sourceTag, ends []int, i, closing int) bool {
 	for k := i + 1; k < closing; {
+		countStep(1)
 		if tags[k].name == tags[i].name {
 			return true
 		}
@@ -129,6 +150,7 @@ func regionEnds(src string, tags []sourceTag) []int {
 	ends := make([]int, len(tags))
 	var tz *tokenList
 	for i, t := range tags {
+		countStep(1)
 		ends[i] = -1
 		if t.name != "comment" && rawEnds[t.name] == "" {
 			continue
@@ -179,6 +201,7 @@ func newTokenList(src string) *tokenList {
 	pos := 0
 	for !tokenizer.Exhausted() {
 		token := tokenizer.Shift()
+		countStep(1 + len(token))
 		tz.at[pos] = len(tz.tokens)
 		tz.tokens = append(tz.tokens, token)
 		tz.offset = append(tz.offset, pos)
@@ -198,6 +221,7 @@ func (tz *tokenList) next(end string) []int {
 	n := make([]int, len(tz.tokens)+1)
 	n[len(tz.tokens)] = len(tz.tokens)
 	for k := len(tz.tokens) - 1; k >= 0; k-- {
+		countStep(1 + len(tz.tokens[k]))
 		n[k] = n[k+1]
 		if _, name, ok := liquid.MatchTagPossiblyInvalid(tz.tokens[k]); ok && name == end {
 			n[k] = k
@@ -221,12 +245,14 @@ func (tz *tokenList) commentEnd(k int) int {
 	var path []int    // tokens whose body end is the one j leads to
 	var outer [][]int // the paths of enclosing bodies, each waiting for a nested comment's end
 	for j := k + 1; ; {
+		countStep(1)
 		if j >= n || tz.bodyEnds[j] != 0 {
 			end := n
 			if j < n {
 				end = tz.bodyEnds[j] - 1
 			}
 			for _, p := range path {
+				countStep(1)
 				tz.bodyEnds[p] = end + 1
 			}
 			if len(outer) == 0 {
@@ -260,6 +286,7 @@ func commentTagName(token string) string {
 	if !strings.HasSuffix(token, "%}") {
 		return ""
 	}
+	countStep(len(token))
 	if m := tagName.FindStringSubmatch(token); m != nil {
 		return m[1]
 	}
@@ -270,6 +297,7 @@ func commentTagName(token string) string {
 // starts at or after pos.
 func firstTagFrom(tags []sourceTag, from, pos int) int {
 	for from < len(tags) && tags[from].start < pos {
+		countStep(1)
 		from++
 	}
 	return from
@@ -281,17 +309,23 @@ func scanTags(src string) []sourceTag {
 	var tags []sourceTag
 	pos := 0
 	for {
+		countStep(1)
 		start := strings.Index(src[pos:], "{%")
 		if start < 0 {
+			countStep(len(src) - pos)
 			return tags
 		}
+		countStep(start + 2)
 		start += pos
 		closeAt := strings.Index(src[start+2:], "%}")
 		if closeAt < 0 {
+			countStep(len(src) - start - 2)
 			return tags
 		}
+		countStep(closeAt + 2)
 		end := start + 2 + closeAt + 2
 		pos = end
+		countStep(end - start)
 		if m := tagName.FindStringSubmatch(src[start:end]); m != nil {
 			tags = append(tags, sourceTag{start: start, end: end, name: m[1]})
 		}
