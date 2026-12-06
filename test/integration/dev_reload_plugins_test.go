@@ -31,7 +31,8 @@ import (
 // The rule: in alloy dev, every rebuild uses the plugins as they were last
 // loaded. After a full rebuild loads the plugins afresh, incremental
 // rebuilds use those, and the plugins they replace are closed, Node
-// processes included.
+// processes included. Each plugin alloy dev loads gets onDevServerStart once,
+// so a reloaded plugin starts from the same state as at startup.
 //
 // This drives the real binary: the reused state lives in the alloy dev
 // command.
@@ -158,6 +159,55 @@ var _ = Describe("alloy dev after a plugin edit (issue #1474)", func() {
 		body := page(r, "v2")
 		Expect(body).To(ContainSubstring("HOOKED"),
 			"a plugin fixed after startup must stay loaded for incremental rebuilds")
+	})
+
+	// started records, at module level, the plugin's version and how many
+	// times onDevServerStart ran on this copy of it; the filter prints it.
+	started := func(version string) string {
+		return `let seen = "none", calls = 0;
+export default function(alloy) {
+  alloy.hook("onDevServerStart", {}, () => { seen = "` + version + `"; calls++; });
+  alloy.filter("started", () => "S:" + seen + ":" + calls);
+}
+`
+	}
+
+	It("runs onDevServerStart once on a reloaded plugin", func() {
+		// A full rebuild renders with its own copies of the plugins, which
+		// onDevServerStart never runs on; a content edit afterwards renders
+		// with alloy dev's copies.
+		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | started }}\n")
+		write(root, "plugins/started.js", started("one"))
+		r := dev(root)
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv2 {{ \"x\" | started }}\n")
+		page(r, "S:one:1") // alloy dev's own copy, which got onDevServerStart
+
+		// The plugin edit runs a full rebuild, which renders with copies
+		// onDevServerStart never ran on.
+		write(root, "plugins/started.js", started("two"))
+		page(r, "S:none:0")
+
+		// A content edit then renders with alloy dev's reloaded copy. Each
+		// try writes new text: a rebuild skips a page whose text is the same.
+		n := 0
+		Eventually(func() bool {
+			n++
+			write(root, "content/index.md", fmt.Sprintf("---\ntitle: Home\n---\nedit%d {{ \"x\" | started }}\n", n))
+			time.Sleep(300 * time.Millisecond)
+			return strings.Contains(get(r.base+"/"), fmt.Sprintf("edit%d S:", n))
+		}, 30*time.Second, 200*time.Millisecond).Should(BeTrue(), "a content edit must be rebuilt")
+		Expect(get(r.base+"/")).To(ContainSubstring("S:two:1"),
+			"a reloaded plugin gets onDevServerStart once, as at startup")
+	})
+
+	It("runs onDevServerStart once on the plugins alloy dev starts with (guard)", func() {
+		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | started }}\n")
+		write(root, "plugins/started.js", started("one"))
+		r := dev(root)
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv2 {{ \"x\" | started }}\n")
+		Expect(page(r, "v2")).To(ContainSubstring("S:one:1"))
 	})
 
 	It("keeps an unchanged plugin's output after a content edit (guard)", func() {
