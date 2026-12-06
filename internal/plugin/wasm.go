@@ -69,15 +69,39 @@ func NewQuickJSRuntime() *QuickJSRuntime {
 	}
 }
 
+// qjsBuild records which stop setting qjs last compiled QuickJS with. qjs
+// compiles QuickJS once per process and gives every later runtime that
+// build, so a runtime made stoppable after a plain one was made would not
+// stop (issue #1474).
+var qjsBuild struct {
+	sync.Mutex
+	built, stoppable bool
+}
+
+// newQJSRuntime makes a qjs runtime that is stoppable when
+// EnableStoppablePlugins was called, recompiling QuickJS when the setting
+// differs from the last build.
+func newQJSRuntime() (*qjs.Runtime, error) {
+	ctx, stoppable := stopContext()
+	var opt qjs.Option
+	if stoppable {
+		opt.Context = ctx
+		opt.CloseOnContextDone = true
+	}
+	qjsBuild.Lock()
+	defer qjsBuild.Unlock()
+	opt.DisableBuildCache = qjsBuild.built && qjsBuild.stoppable != stoppable
+	rt, err := qjs.New(opt)
+	if err == nil {
+		qjsBuild.built, qjsBuild.stoppable = true, stoppable
+	}
+	return rt, err
+}
+
 // Init initializes the QuickJS instance via wazero.
 func (r *QuickJSRuntime) Init() (err error) {
 	defer recoverStopped(&err)
-	var rt *qjs.Runtime
-	if ctx, stoppable := stopContext(); stoppable {
-		rt, err = qjs.New(qjs.Option{Context: ctx, CloseOnContextDone: true})
-	} else {
-		rt, err = qjs.New()
-	}
+	rt, err := newQJSRuntime()
 	if err != nil {
 		return fmt.Errorf("initializing QuickJS runtime: %w", err)
 	}

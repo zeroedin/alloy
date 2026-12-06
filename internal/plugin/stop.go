@@ -37,9 +37,10 @@ func EnableStoppablePlugins() {
 }
 
 // StopInProcessPlugins stops plugin code running in every stoppable
-// runtime, and makes any later call into one fail at once. A call in
-// progress returns an error. alloy dev calls it at exit when a plugin load
-// never finishes (issue #1474).
+// runtime. wazero applies the stop in the background, so a call in progress
+// returns an error soon after, not at once, and a short call made right
+// after it can still finish normally. alloy dev calls it at exit when a
+// plugin load never finishes (issue #1474).
 func StopInProcessPlugins() {
 	inProcessStop.Lock()
 	defer inProcessStop.Unlock()
