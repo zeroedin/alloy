@@ -13,3 +13,5 @@ With `plugins/mark.js` registering a filter `mark` and a page rendering `{{ "x" 
 | then edit the page | `OLD-x` | `NEW-x` |
 
 After each full rebuild, `alloy dev` loads the plugins again, runs each one's `onDevServerStart` hook once, and closes the ones it replaces, Node processes included. If that reload fails, the error shows in the browser overlay and the next change rebuilds the site and loads the plugins again. Ctrl-C stops `alloy dev` promptly even while a plugin load never finishes, and leaves no Node process behind.
+
+That includes a JS plugin running without Node or a `.wasm` plugin whose code loops forever. To make that possible, `alloy dev` runs those plugins in a mode where they can be stopped, which makes their code slower than in `alloy build`: in a measurement, a simple filter call took about twice as long, and a filter that loops heavily about eight times as long. Plugin loads took about the same time. Node plugins and `alloy build` are unchanged.

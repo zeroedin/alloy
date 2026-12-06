@@ -70,8 +70,14 @@ func NewQuickJSRuntime() *QuickJSRuntime {
 }
 
 // Init initializes the QuickJS instance via wazero.
-func (r *QuickJSRuntime) Init() error {
-	rt, err := qjs.New()
+func (r *QuickJSRuntime) Init() (err error) {
+	defer recoverStopped(&err)
+	var rt *qjs.Runtime
+	if ctx, stoppable := stopContext(); stoppable {
+		rt, err = qjs.New(qjs.Option{Context: ctx, CloseOnContextDone: true})
+	} else {
+		rt, err = qjs.New()
+	}
 	if err != nil {
 		return fmt.Errorf("initializing QuickJS runtime: %w", err)
 	}
@@ -281,9 +287,10 @@ func (r *QuickJSRuntime) IsInitialized() bool {
 // with no default export is still evaluated, without error, and
 // HasDefaultExport then reports false: the file isn't a plugin. A default
 // export that isn't a function is an error (issue #1468).
-func (r *QuickJSRuntime) EvalFile(path string) error {
+func (r *QuickJSRuntime) EvalFile(path string) (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	name := filepath.Base(path)
 	if r.rt == nil {
 		return fmt.Errorf("%s: runtime is closed", name)
@@ -1010,7 +1017,13 @@ func (r *QuickJSRuntime) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.rt != nil {
-		r.rt.Close()
+		// A stopped runtime can't run its own cleanup; its memory goes
+		// with it (issue #1474).
+		var err error
+		func() {
+			defer recoverStopped(&err)
+			r.rt.Close()
+		}()
 		r.rt = nil
 		r.ctx = nil
 		r.initialized = false
@@ -1077,9 +1090,9 @@ func (r *WASMRuntime) LoadModule(path string) error {
 	r.modulePath = path
 	r.moduleName = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 
-	ctx := context.Background()
+	ctx, stoppable := stopContext()
 
-	rtConfig := wazero.NewRuntimeConfig()
+	rtConfig := wazero.NewRuntimeConfig().WithCloseOnContextDone(stoppable)
 	if r.sharedCache != nil {
 		rtConfig = rtConfig.WithCompilationCache(r.sharedCache)
 	} else if r.cacheDir != "" {

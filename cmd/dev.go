@@ -28,6 +28,9 @@ func newDevCommand() *cobra.Command {
 		Use:   "dev",
 		Short: "Start the development server",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Before any plugin loads, so Ctrl-C can stop a plugin that
+			// runs inside alloy (issue #1474).
+			plugin.EnableStoppablePlugins()
 			cfg, err := loadRequiredConfig(cmd)
 			if err != nil {
 				return err
@@ -696,10 +699,11 @@ func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistr
 // lockRebuildAtExit takes the rebuild lock when alloy dev exits. A rebuild
 // in progress holds it, and one stuck on a plugin load that never finishes
 // would hold it forever, so if the lock isn't free within a second, it
-// stops every Node bridge: the stuck load then returns an error. The
-// rebuild goes on to the next plugin, whose load can start a bridge and
-// get stuck too, so it stops the bridges again every 100ms until the
-// rebuild ends and the lock frees (issue #1474).
+// stops every plugin: it stops each Node bridge, and the plugin code
+// running inside alloy, on QuickJS or as a .wasm plugin. The stuck load
+// then returns an error. The rebuild goes on to the next plugin, whose load
+// can start a bridge and get stuck too, so it stops the bridges again every
+// 100ms until the rebuild ends and the lock frees (issue #1474).
 func lockRebuildAtExit(mu *sync.Mutex) {
 	locked := make(chan struct{})
 	go func() {
@@ -711,6 +715,7 @@ func lockRebuildAtExit(mu *sync.Mutex) {
 		return
 	case <-time.After(time.Second):
 	}
+	plugin.StopInProcessPlugins()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {

@@ -1,0 +1,68 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"sync"
+)
+
+// errPluginStopped is the error plugin code returns once
+// StopInProcessPlugins has stopped it.
+var errPluginStopped = errors.New("plugin stopped: alloy is exiting")
+
+// A plugin that runs inside alloy, a JS plugin on QuickJS or a .wasm
+// plugin, has no process to stop. Its code runs as compiled WebAssembly,
+// which Go can't interrupt, so a load that loops forever holds whatever
+// waits on it. alloy dev makes these runtimes stoppable, so Ctrl-C can end
+// such a load (issue #1474).
+var inProcessStop = struct {
+	sync.Mutex
+	enabled bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+}{ctx: context.Background(), cancel: func() {}}
+
+// EnableStoppablePlugins makes every QuickJS and WASM runtime created from
+// now on stop running plugin code when StopInProcessPlugins is called.
+// Stoppable runtimes check for the stop as they run, which makes plugin
+// code slower, so only alloy dev calls it, before it loads any plugin.
+func EnableStoppablePlugins() {
+	inProcessStop.Lock()
+	defer inProcessStop.Unlock()
+	if inProcessStop.enabled {
+		return
+	}
+	inProcessStop.enabled = true
+	inProcessStop.ctx, inProcessStop.cancel = context.WithCancel(context.Background())
+}
+
+// StopInProcessPlugins stops plugin code running in every stoppable
+// runtime, and makes any later call into one fail at once. A call in
+// progress returns an error. alloy dev calls it at exit when a plugin load
+// never finishes (issue #1474).
+func StopInProcessPlugins() {
+	inProcessStop.Lock()
+	defer inProcessStop.Unlock()
+	inProcessStop.cancel()
+}
+
+// stopContext returns the context in-process runtimes run plugin code
+// with, and whether runtimes are stoppable.
+func stopContext() (context.Context, bool) {
+	inProcessStop.Lock()
+	defer inProcessStop.Unlock()
+	return inProcessStop.ctx, inProcessStop.enabled
+}
+
+// recoverStopped turns the panic qjs raises when a call into a stopped
+// runtime fails into an error in *err. Any other panic goes on.
+func recoverStopped(err *error) {
+	p := recover()
+	if p == nil {
+		return
+	}
+	if ctx, _ := stopContext(); ctx.Err() == nil {
+		panic(p)
+	}
+	*err = errPluginStopped
+}
