@@ -153,8 +153,14 @@ async function handleMessage(msg) {
             `or use a .mjs extension.`
           );
         }
+        if (!('default' in mod)) {
+          // No default export: a helper, not a plugin. Say so in the
+          // result, not an error a plugin could also throw (issue #1468).
+          sendMessage({ id: msg.id, result: { noDefaultExport: true } });
+          break;
+        }
         if (typeof mod.default !== 'function') {
-          throw new Error('plugin module must export a default function');
+          throw new Error(`default export must be a function, got ${typeof mod.default}`);
         }
         await mod.default(alloy);
         sendMessage({

@@ -2,12 +2,13 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -42,7 +43,20 @@ type QuickJSRuntime struct {
 	evalWarnings []string               // warnings from plugin eval (e.g., duplicate hooks)
 	pendingFM    map[string]interface{} // lazy frontMatter: set before hook call, read by __resolveFM callback
 	pendingTOC   []content.TOCEntry     // lazy TOC: set before hook call, read by __resolveTOC callback
+
+	hasDefaultExport bool // the last EvalFile's module has a default export function (issue #1468)
 }
+
+// errMissingAlloc is LoadModule's error for valid WebAssembly with no alloc
+// export. Such a file isn't a plugin, so it stays a warning; any other load
+// failure fails the build (issue #1468).
+var errMissingAlloc = errors.New("missing required alloc export — " +
+	"alloc(size i32) -> (ptr i32) is needed for safe memory allocation")
+
+// errNoDefaultExport marks a .js or .ts file whose module has no default
+// export, as the JavaScript engine reads it. Such a file is a
+// helper, not a plugin, so it stays a warning (issue #1468).
+var errNoDefaultExport = errors.New("no default export")
 
 // NewQuickJSRuntime creates a new QuickJS runtime instance.
 // Startup cost is ~10-50ms (one-time).
@@ -260,44 +274,77 @@ func (r *QuickJSRuntime) IsInitialized() bool {
 	return r.initialized
 }
 
-// moduleExportRegex matches "export default function(alloy)" or
-// "export default function (alloy)" at the start of a plugin file.
-var moduleExportRegex = regexp.MustCompile(
-	`export\s+default\s+function\s*\(\s*alloy\s*\)`)
-
-// EvalFile evaluates a JavaScript file in the QuickJS context.
-// Plugin files using "export default function(alloy) { ... }" module syntax
-// are transformed to an IIFE that receives the global alloy object.
+// EvalFile evaluates a plugin file in the QuickJS context as an ES module
+// and calls its default export with the global alloy object. The engine
+// decides what the default export is, so `export default` in a comment or a
+// string doesn't count and `export { plugin as default }` does. A module
+// with no default export is still evaluated, without error, and
+// HasDefaultExport then reports false: the file isn't a plugin. A default
+// export that isn't a function is an error (issue #1468).
 func (r *QuickJSRuntime) EvalFile(path string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	name := filepath.Base(path)
 	if r.rt == nil {
-		return fmt.Errorf("%s: runtime is closed", filepath.Base(path))
+		return fmt.Errorf("%s: runtime is closed", name)
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 
-	src := string(content)
-
-	// Transform ES module default export to IIFE:
-	//   "export default function(alloy) { ... }" → "(function(alloy) { ... })(alloy);"
-	if moduleExportRegex.MatchString(src) {
-		src = moduleExportRegex.ReplaceAllString(src, "(function(alloy)")
-		src = strings.TrimRight(src, "\n\r\t ")
-		src += ")(alloy);\n"
+	// Load the module, then import its namespace: `'default' in ns` tells
+	// a module with no default export from one whose default export is
+	// undefined, as the Node bridge does. Importing it runs the module.
+	r.hasDefaultExport = false
+	if _, err := r.ctx.Load(name, qjs.Code(string(content))); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
-
-	result, err := r.ctx.Eval(filepath.Base(path), qjs.Code(src))
+	kindVal, err := r.ctx.Eval("alloy-plugin-entry.js", qjs.Code(
+		"import * as ns from "+strconv.Quote(name)+";\n"+
+			"globalThis.__pluginEntry = ns.default;\n"+
+			"export default ('default' in ns) ? typeof ns.default : 'none';\n"), qjs.TypeModule())
 	if err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
-	if result != nil {
-		result.Free()
+	kind := kindVal.String()
+	kindVal.Free()
+	switch kind {
+	case "function":
+	case "none":
+		// No default export: a helper, not a plugin.
+		r.clearPluginEntry()
+		return nil
+	default:
+		// A default export that isn't a function makes a broken plugin.
+		r.clearPluginEntry()
+		return fmt.Errorf("%s: default export must be a function, got %s", name, kind)
 	}
+	r.hasDefaultExport = true
 
+	result, err := r.ctx.Eval("plugin-entry.js", qjs.Code(
+		`(() => { const f = __pluginEntry; __pluginEntry = undefined; return f(alloy); })()`))
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	result.Free()
 	return nil
+}
+
+// clearPluginEntry drops the default export EvalFile kept in a global.
+func (r *QuickJSRuntime) clearPluginEntry() {
+	if v, err := r.ctx.Eval("plugin-entry-clear.js", qjs.Code(`__pluginEntry = undefined;`)); err == nil {
+		v.Free()
+	}
+}
+
+// HasDefaultExport reports whether the file the last EvalFile evaluated has
+// a default export function, the plugin's entry point. A file without one is
+// a helper, not a plugin (issue #1468).
+func (r *QuickJSRuntime) HasDefaultExport() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hasDefaultExport
 }
 
 // CallFilter calls a registered filter function by name with an input value.
@@ -1050,8 +1097,8 @@ func (r *WASMRuntime) LoadModule(path string) error {
 
 	compiled, err := r.rt.CompileModule(ctx, wasmBytes)
 	if err != nil {
-		r.rt.Close(ctx)
-		r.rt = nil
+		// Close closes a private compilation cache too (issue #1468).
+		r.Close()
 		return fmt.Errorf("invalid WASM module %s: %w", filepath.Base(path), err)
 	}
 	defer compiled.Close(ctx)
@@ -1063,20 +1110,21 @@ func (r *WASMRuntime) LoadModule(path string) error {
 		}
 	}
 
+	// Require alloc before instantiating, so a module without it is told
+	// apart even when instantiation would fail, say on an unresolved import
+	// (issue #1468).
+	if !r.exports["alloc"] {
+		r.exports = make(map[string]bool)
+		r.Close()
+		return fmt.Errorf("wasm module %s %w", filepath.Base(path), errMissingAlloc)
+	}
+
 	// Instantiate the module
 	r.mod, err = r.rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig())
 	if err != nil {
 		r.exports = make(map[string]bool)
-		r.rt.Close(ctx)
-		r.rt = nil
-		return fmt.Errorf("instantiating WASM module %s: %w", filepath.Base(path), err)
-	}
-
-	// Require alloc export for safe memory allocation
-	if r.mod.ExportedFunction("alloc") == nil {
 		r.Close()
-		return fmt.Errorf("wasm module %s missing required alloc export — "+
-			"alloc(size i32) -> (ptr i32) is needed for safe memory allocation", filepath.Base(path))
+		return fmt.Errorf("instantiating WASM module %s: %w", filepath.Base(path), err)
 	}
 
 	if err := r.validateExportSignatures(); err != nil {
