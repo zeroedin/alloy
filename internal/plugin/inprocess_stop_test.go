@@ -209,5 +209,7 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 		Eventually(done, 5*time.Second).Should(Receive(&err), "the stop ends the load")
 		Expect(err).To(MatchError(ContainSubstring("hooks()")),
 			"a load the stop ended during its hooks() check must fail, not count as loaded")
+		Expect(err).To(MatchError(ContainSubstring("plugin stopped: alloy is exiting")),
+			"a load the stop ends says so, as a call the stop ends does")
 	})
 })

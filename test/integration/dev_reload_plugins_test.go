@@ -226,6 +226,94 @@ export default function(alloy) {
 		useLate(r, "L2-x")
 	})
 
+	// Whatever a plugin registers inside onDevServerStart works in the
+	// rebuilds that follow: a filter, a shortcode or a hook, for a JS plugin
+	// with or without Node, at startup and after a reload. A full rebuild's
+	// own copies never get the hook, so each page starts without it.
+	lateAll := func(node bool, version string) string {
+		src := `export default function(alloy) {
+  alloy.hook("onDevServerStart", {}, () => {
+    alloy.filter("lateF", (s) => "` + version + `-F-" + s);
+    alloy.shortcode("lateS", () => "` + version + `-S");
+    alloy.hook("onPageRendered", {}, (page) => { page.html += "` + version + `-H"; return page; });
+  });
+}
+`
+		if node {
+			src = "export const runtime = \"node\";\n" + src
+		}
+		return src
+	}
+	for _, kind := range []struct {
+		name string
+		node bool
+	}{{"a JS plugin without Node", false}, {"a Node plugin", true}} {
+		for _, what := range []struct {
+			name, page, want string
+		}{
+			{"filter", `late {{ "x" | lateF }}`, "-F-x"},
+			{"shortcode", `late {% lateS %}`, "-S"},
+			{"hook", `late`, "-H"},
+		} {
+			for _, reload := range []bool{false, true} {
+				kind, what, reload := kind, what, reload
+				when := "after startup"
+				if reload {
+					when = "after a reload"
+				}
+				It("runs a "+what.name+" "+kind.name+" registers in onDevServerStart, "+when, func() {
+					if kind.node {
+						if _, err := exec.LookPath("node"); err != nil {
+							Skip("node is not installed")
+						}
+					}
+					root := newSite("---\ntitle: Home\n---\nv1\n")
+					write(root, "plugins/late.js", lateAll(kind.node, "L1"))
+					r := dev(root)
+					version := "L1"
+					if reload {
+						version = "L2"
+						write(root, "plugins/late.js", lateAll(kind.node, "L2"))
+						Eventually(r.out, 30*time.Second).Should(gbytes.Say(`rebuild complete\n`),
+							"the plugin edit runs a full rebuild")
+					}
+					write(root, "content/index.md", "---\ntitle: Home\n---\n"+what.page+"\n")
+					Expect(page(r, "late")).To(ContainSubstring(version+what.want),
+						"a %s registered inside onDevServerStart must work in the rebuilds that follow", what.name)
+				})
+			}
+		}
+	}
+
+	// A hook that runs past the plugin timeout keeps running inside alloy,
+	// after the rebuild that called it has finished. Ctrl-C must still end
+	// alloy dev cleanly while it does.
+	It("exits cleanly on Ctrl-C while a timed-out hook still runs after its rebuild", func() {
+		root := newSite("---\ntitle: Home\n---\nv1\n")
+		write(root, "alloy.config.yaml", "title: X\nbaseURL: http://localhost\nplugins:\n  timeout: 500\n")
+		// The hook spins for a minute on a page that says SLOW.
+		write(root, "plugins/slow.js", `export default function(alloy) {
+  alloy.hook("onPageRendered", {}, (page) => {
+    if (page.html.includes("SLOW")) { console.log("HOOK-ENTERED"); const end = Date.now() + 60000; while (Date.now() < end) {} }
+    return page;
+  });
+}
+`)
+		r := dev(root)
+		DeferCleanup(r.session.Kill)
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nSLOW\n")
+		Eventually(r.out, 30*time.Second).Should(gbytes.Say("HOOK-ENTERED"),
+			"sanity: the page edit's rebuild runs the slow hook")
+		Eventually(r.out, 30*time.Second).Should(gbytes.Say(`rebuild (complete|failed)`),
+			"sanity: the rebuild finishes once the hook times out, while the hook still runs")
+
+		r.session.Interrupt()
+		Eventually(r.session, 10*time.Second).Should(gexec.Exit(0),
+			"Ctrl-C must end alloy dev cleanly while a timed-out hook still runs:\n%s", r.out.Contents())
+		Expect(string(r.out.Contents())).NotTo(ContainSubstring("panic"))
+	})
+
 	It("has a filter a plugin registers in onDevServerStart after startup (guard)", func() {
 		root := newSite("---\ntitle: Home\n---\nv1\n")
 		write(root, "plugins/late.js", late("L1"))
