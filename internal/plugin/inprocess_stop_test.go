@@ -40,15 +40,12 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 		return rt
 	}
 
-	It("turns a call into a stopped QuickJS runtime into \"plugin stopped\"", func() {
-		rt := quickJS(`export default function(alloy) { alloy.filter("mark", (s) => "M-" + s); }`)
-		Expect(rt.CallFilter("mark", "x")).To(Equal("M-x"), "sanity: the filter works before the stop")
-
-		plugin.StopInProcessPlugins()
-		var err error
-		Expect(func() { _, err = rt.CallFilter("mark", "x") }).NotTo(Panic())
-		Expect(err).To(MatchError(ContainSubstring("plugin stopped: alloy is exiting")))
-	})
+	// No spec here stops a running QuickJS call: qjs compiles QuickJS once
+	// per process, with the stop setting of the first runtime it makes, so
+	// in this suite it depends on which spec runs first. alloy dev turns the
+	// stop on before it makes any runtime; the integration spec "exits
+	// cleanly on Ctrl-C while a JS plugin's hook runs without Node for more
+	// than a second" covers a running call there.
 
 	// The hook call is what the stop ends. A panic in BatchCallHook's
 	// onProgress callback is the caller's own, so it goes through as it is,
