@@ -658,7 +658,7 @@ func releaseClaim(claims []validation.OutputPathEntry, origins map[string]string
 // plugins as last loaded (issue #1474). The caller swaps them in and closes
 // the registry they replace, with its Node processes. If the state can't be
 // built, it closes the new registry and returns nil, and the caller keeps
-// the ones in use.
+// the ones in use. The reloaded plugins get onDevServerStart, as at startup.
 func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState) {
 	// The full Build that came before already logged these warnings.
 	newRegistry, newHooks, _ := pipeline.DiscoverPlugins(cfg)
@@ -667,6 +667,11 @@ func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistr
 		log.Printf("warning: reloading plugins: %v", err)
 		newRegistry.Close()
 		return nil, nil, nil
+	}
+	// Each copy of a plugin dev loads gets onDevServerStart once, so a
+	// reloaded plugin starts from the same state as at startup.
+	if _, err := newHooks.RunWithTimeout(plugin.OnDevServerStart, cfg); err != nil {
+		log.Printf("warning: plugin hook onDevServerStart: %v", err)
 	}
 	return newRegistry, newHooks, newPS
 }
