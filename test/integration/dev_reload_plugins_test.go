@@ -34,6 +34,7 @@ import (
 // processes included. Each plugin alloy dev loads gets onDevServerStart once,
 // so a reloaded plugin starts from the same state as at startup. Ctrl-C
 // stops alloy dev promptly, even while a plugin's load never finishes.
+// A reload that fails is reported like a failed rebuild, and retried.
 //
 // This drives the real binary: the reused state lives in the alloy dev
 // command.
@@ -372,6 +373,61 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 			expectNothingLeft(r.root)
 		})
 	}
+
+	// When the reload after a successful full rebuild fails, alloy dev
+	// treats it as a failed rebuild: the overlay shows why, and the next
+	// change runs a full rebuild, which reloads the plugins again. It never
+	// goes on with the plugins the full rebuild replaced.
+	It("reports a failed plugin reload and reloads on the next change", func() {
+		if _, err := exec.LookPath("node"); err != nil {
+			Skip("node is not installed")
+		}
+		// While a file named break exists, onDevServerStart breaks the
+		// external data file extra.json. Only the reload runs that hook,
+		// after the full rebuild has read the file, so the full rebuild
+		// succeeds and the reload fails. The watcher doesn't watch
+		// extra.json, so breaking or fixing it starts no rebuild.
+		breaking := func(version string) string {
+			return `import fs from "node:fs";
+export const runtime = "node";
+export default function(alloy) {
+  alloy.hook("onDevServerStart", {}, () => {
+    if (fs.existsSync("break")) fs.writeFileSync("extra.json", "{ not json");
+  });
+  alloy.filter("mark", (s) => "` + version + `-" + s);
+}
+`
+		}
+		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | mark }}\n")
+		write(root, "alloy.config.yaml", "title: X\nbaseURL: http://localhost\ndata:\n  files:\n    extra: extra.json\n")
+		write(root, "extra.json", `{"v": 1}`)
+		write(root, "plugins/mark.js", breaking("V1"))
+		r := dev(root)
+		page(r, "V1-x")
+
+		write(root, "break", "")
+		write(root, "plugins/mark.js", breaking("V2"))
+		Eventually(func() string { b, _ := os.ReadFile(filepath.Join(root, "extra.json")); return string(b) },
+			30*time.Second, 100*time.Millisecond).Should(Equal("{ not json"),
+			"sanity: the reload runs onDevServerStart:\n%s", r.out.Contents())
+		Expect(page(r, `id="alloy-error-overlay"`)).To(ContainSubstring("extra.json"),
+			"a failed plugin reload is reported like a failed rebuild, with its cause")
+
+		// Fix the cause, then edit a page. The rebuild must be a full one
+		// that reloads the plugins; the content edit after it then renders
+		// with the reloaded plugin.
+		Expect(os.Remove(filepath.Join(root, "break"))).To(Succeed())
+		write(root, "extra.json", `{"v": 2}`)
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv2 {{ \"x\" | mark }}\n")
+		Expect(page(r, "v2")).To(ContainSubstring("V2-x"),
+			"after a failed reload, the next rebuild must not use the plugins the full rebuild replaced")
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv3 {{ \"x\" | mark }}\n")
+		body := page(r, "v3")
+		Expect(body).To(ContainSubstring("V2-x"),
+			"the next rebuild reloads the plugins, so incremental rebuilds after it use them")
+		Expect(body).NotTo(ContainSubstring(`id="alloy-error-overlay"`),
+			"the reload succeeded, so the overlay is cleared")
+	})
 
 	It("leaves no Node processes behind when a Node plugin is edited (guard)", func() {
 		needsNode()
