@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -150,8 +151,17 @@ func newDevCommand() *cobra.Command {
 			// so WASM cache, conflict detection, and path resolution are consistent.
 			registry, hooks, pluginWarnings := pipeline.DiscoverPlugins(cfg)
 			// A full rebuild replaces the registry (issue #1474), so close
-			// the one in use at exit, not the one loaded here.
-			defer func() { registry.Close() }()
+			// the one in use at exit, not the one loaded here. The watcher
+			// may still be rebuilding then, so the swap and this close share
+			// a lock, and a swap after it closes its new registry instead.
+			var registryMu sync.Mutex
+			registryClosed := false
+			defer func() {
+				registryMu.Lock()
+				defer registryMu.Unlock()
+				registryClosed = true
+				registry.Close()
+			}()
 			for _, w := range pluginWarnings {
 				log.Printf("warning: %s", w)
 			}
@@ -380,7 +390,16 @@ func newDevCommand() *cobra.Command {
 						// Build loaded them, not the ones from startup: an
 						// edited plugin's new code, or a plugin that was broken
 						// and is fixed now (issue #1474).
-						registry, hooks, ps = reloadDevPlugins(cfg, registry, hooks, ps)
+						if newRegistry, newHooks, newPS := reloadDevPlugins(cfg); newRegistry != nil {
+							registryMu.Lock()
+							if registryClosed {
+								newRegistry.Close()
+							} else {
+								registry.Close()
+								registry, hooks, ps = newRegistry, newHooks, newPS
+							}
+							registryMu.Unlock()
+						}
 						// The full Build rendered every page; drop any recovery
 						// still pending in the reused state. Whether the Build
 						// itself lacked folder data is in its cache (#1306, #1324).
@@ -634,19 +653,19 @@ func releaseClaim(claims []validation.OutputPathEntry, origins map[string]string
 }
 
 // reloadDevPlugins loads the plugins again after a full rebuild and builds
-// a new pipeline state with them, so alloy dev's incremental rebuilds use
-// the plugins as last loaded (issue #1474). The replaced registry is closed,
-// with its Node processes. If the new state can't be built, it closes the
-// new registry and keeps the ones in use.
-func reloadDevPlugins(cfg *config.Config, registry *plugin.Registry, hooks *plugin.HookRegistry, ps *pipeline.PipelineState) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState) {
+// a pipeline state with them, so alloy dev's incremental rebuilds use the
+// plugins as last loaded (issue #1474). The caller swaps them in and closes
+// the registry they replace, with its Node processes. If the state can't be
+// built, it closes the new registry and returns nil, and the caller keeps
+// the ones in use.
+func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState) {
 	// The full Build that came before already logged these warnings.
 	newRegistry, newHooks, _ := pipeline.DiscoverPlugins(cfg)
 	newPS, err := pipeline.InitPipelineState(cfg, newRegistry, newHooks)
 	if err != nil {
 		log.Printf("warning: reloading plugins: %v", err)
 		newRegistry.Close()
-		return registry, hooks, ps
+		return nil, nil, nil
 	}
-	registry.Close()
 	return newRegistry, newHooks, newPS
 }
