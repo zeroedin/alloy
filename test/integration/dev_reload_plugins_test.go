@@ -189,16 +189,9 @@ export default function(alloy) {
 		write(root, "plugins/started.js", started("two"))
 		page(r, "S:none:0")
 
-		// A content edit then renders with alloy dev's reloaded copy. Each
-		// try writes new text: a rebuild skips a page whose text is the same.
-		n := 0
-		Eventually(func() bool {
-			n++
-			write(root, "content/index.md", fmt.Sprintf("---\ntitle: Home\n---\nedit%d {{ \"x\" | started }}\n", n))
-			time.Sleep(300 * time.Millisecond)
-			return strings.Contains(get(r.base+"/"), fmt.Sprintf("edit%d S:", n))
-		}, 30*time.Second, 200*time.Millisecond).Should(BeTrue(), "a content edit must be rebuilt")
-		Expect(get(r.base+"/")).To(ContainSubstring("S:two:1"),
+		// A content edit then renders with alloy dev's reloaded copy.
+		write(root, "content/index.md", "---\ntitle: Home\n---\nedited {{ \"x\" | started }}\n")
+		Expect(page(r, "edited S:")).To(ContainSubstring("S:two:1"),
 			"a reloaded plugin gets onDevServerStart once, as at startup")
 	})
 
@@ -210,17 +203,11 @@ export default function(alloy) {
 }
 `
 	}
-	// useLate edits the page to use lateMark, with new text each try (a
-	// rebuild skips a page whose text is the same), until it renders.
+	// useLate edits the page to use lateMark, then waits for it to render.
 	useLate := func(r running, want string) {
 		GinkgoHelper()
-		n := 0
-		Eventually(func() string {
-			n++
-			write(r.root, "content/index.md", fmt.Sprintf("---\ntitle: Home\n---\nlate%d {{ \"x\" | lateMark }}\n", n))
-			time.Sleep(300 * time.Millisecond)
-			return get(r.base + "/")
-		}, 30*time.Second, 200*time.Millisecond).Should(ContainSubstring(want),
+		write(r.root, "content/index.md", "---\ntitle: Home\n---\nlate {{ \"x\" | lateMark }}\n")
+		Expect(page(r, "late "+want)).To(ContainSubstring(want),
 			"a filter a plugin registers in onDevServerStart must render")
 	}
 
@@ -308,8 +295,10 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		}, 30*time.Second, 50*time.Millisecond).Should(BeNumerically(">=", 2),
 			"the reload must start loading the plugin:\n%s", r.out.Contents())
 
+		// Release the held load only once shutdown has begun, so the exit
+		// happens during the reload.
 		r.session.Interrupt()
-		time.Sleep(200 * time.Millisecond)
+		Eventually(r.out, 10*time.Second).Should(gbytes.Say("Shutting down"))
 		write(root, "release", "")
 		Eventually(r.session, 30*time.Second).Should(gexec.Exit(), "alloy dev must exit")
 
