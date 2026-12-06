@@ -1362,9 +1362,16 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 		return nil, fmt.Errorf("wasm module missing alloc export — cannot allocate memory for input")
 	}
 
+	// In alloy dev the call runs with the stop context, so Ctrl-C ends a
+	// filter or hook that never returns (issue #1474).
+	ctx, _ := stopContext()
+
 	inputBytes := []byte(input)
-	allocResult, err := allocFn.Call(context.Background(), uint64(len(inputBytes)))
+	allocResult, err := allocFn.Call(ctx, uint64(len(inputBytes)))
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errPluginStopped
+		}
 		return nil, fmt.Errorf("wasm alloc(%d) failed: %w", len(inputBytes), err)
 	}
 	inputPtr := uint32(allocResult[0])
@@ -1373,8 +1380,11 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 		return nil, fmt.Errorf("wasm memory write failed: input (%d bytes) at offset %d exceeds memory", len(inputBytes), inputPtr)
 	}
 
-	results, err := fn.Call(context.Background(), uint64(inputPtr), uint64(len(inputBytes)))
+	results, err := fn.Call(ctx, uint64(inputPtr), uint64(len(inputBytes)))
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errPluginStopped
+		}
 		return nil, fmt.Errorf("wasm filter call: %w", err)
 	}
 
@@ -1385,8 +1395,11 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 	resultPtr, resultLen := unpackI64(results[0])
 
 	if resultPtr == 0 && resultLen == 0 {
-		if msg, ok := r.readLastError(context.Background()); ok {
+		if msg, ok := r.readLastError(ctx); ok {
 			return nil, fmt.Errorf("wasm filter error: %s", msg)
+		}
+		if ctx.Err() != nil {
+			return nil, errPluginStopped
 		}
 		return nil, fmt.Errorf("wasm filter returned (0, 0) — plugin execution error")
 	}
@@ -1412,8 +1425,12 @@ func (r *WASMRuntime) CallExportRaw(name string, ptr, length uint32) (string, er
 		return "", fmt.Errorf("export %q not found in %s.wasm", name, r.moduleName)
 	}
 
-	results, err := fn.Call(context.Background(), uint64(ptr), uint64(length))
+	ctx, _ := stopContext()
+	results, err := fn.Call(ctx, uint64(ptr), uint64(length))
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", errPluginStopped
+		}
 		return "", fmt.Errorf("wasm call %q: %w", name, err)
 	}
 
@@ -1424,8 +1441,11 @@ func (r *WASMRuntime) CallExportRaw(name string, ptr, length uint32) (string, er
 	resultPtr, resultLen := unpackI64(results[0])
 
 	if resultPtr == 0 && resultLen == 0 {
-		if msg, ok := r.readLastError(context.Background()); ok {
+		if msg, ok := r.readLastError(ctx); ok {
 			return "", fmt.Errorf("wasm function %q error: %s", name, msg)
+		}
+		if ctx.Err() != nil {
+			return "", errPluginStopped
 		}
 		return "", fmt.Errorf("wasm function %q returned (0, 0) — plugin execution error", name)
 	}
