@@ -1173,6 +1173,10 @@ func (r *WASMRuntime) LoadModule(path string) error {
 	if err != nil {
 		r.exports = make(map[string]bool)
 		r.Close()
+		// A start function the stop ended says so, as a call does (issue #1474).
+		if stoppedCall(ctx, err) {
+			err = errPluginStopped
+		}
 		return fmt.Errorf("instantiating WASM module %s: %w", filepath.Base(path), err)
 	}
 
@@ -1579,6 +1583,9 @@ func (r *WASMRuntime) discoverHooks(ctx context.Context) error {
 
 	results, err := hooksFn.Call(ctx)
 	if err != nil {
+		if stoppedCall(ctx, err) {
+			err = errPluginStopped
+		}
 		return fmt.Errorf("calling hooks() export: %w", err)
 	}
 	if len(results) < 1 {
@@ -1591,8 +1598,8 @@ func (r *WASMRuntime) discoverHooks(ctx context.Context) error {
 			return fmt.Errorf("hooks() export failed: %s", msg)
 		}
 		// A stop during last_error() leaves no message; the load failed.
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("hooks() export interrupted: %w", err)
+		if ctx.Err() != nil {
+			return fmt.Errorf("hooks() export interrupted: %w", errPluginStopped)
 		}
 		return nil
 	}

@@ -55,6 +55,13 @@ func stopContext() (context.Context, bool) {
 	return inProcessStop.ctx, inProcessStop.enabled
 }
 
+// stoppedCall reports whether the stop ended the call that returned err.
+// wazero ends such a call with an exit error that matches context.Canceled;
+// any other error stays as it is, even after the stop (issue #1474).
+func stoppedCall(ctx context.Context, err error) bool {
+	return ctx.Err() != nil && errors.Is(err, context.Canceled)
+}
+
 // recoverStopped turns the panic qjs raises when a call into a stopped
 // runtime fails into an error in *err. That panic wraps wazero's exit
 // error for a canceled context. Any other panic goes on, even after the
