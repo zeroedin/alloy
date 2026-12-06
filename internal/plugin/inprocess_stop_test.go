@@ -1,0 +1,109 @@
+package plugin_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/zeroedin/alloy/internal/plugin"
+)
+
+// ── alloy dev stops in-process plugins at exit (issue #1474) ──────────────
+// A JS plugin on QuickJS or a .wasm plugin runs inside alloy, so alloy dev
+// stops it at exit by cancelling the runtimes it made stoppable. A call
+// that the stop ends returns "plugin stopped: alloy is exiting". Only that
+// stop is turned into the error: any other panic still goes through, even
+// after the stop. And a load the stop ends fails, so a half-loaded plugin
+// never counts as loaded.
+//
+// See PLAN.md → "alloy dev rebuilds with the plugins as last loaded (issue
+// #1474)".
+var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)", func() {
+	BeforeEach(func() {
+		plugin.EnableStoppablePlugins()
+		DeferCleanup(plugin.ResetInProcessStop)
+	})
+
+	quickJS := func(js string) *plugin.QuickJSRuntime {
+		GinkgoHelper()
+		path := filepath.Join(GinkgoT().TempDir(), "p.js")
+		Expect(os.WriteFile(path, []byte(js), 0o644)).To(Succeed())
+		rt := plugin.NewQuickJSRuntime()
+		Expect(rt.Init()).To(Succeed())
+		Expect(rt.EvalFile(path)).To(Succeed())
+		DeferCleanup(rt.Close)
+		return rt
+	}
+
+	It("turns a call into a stopped QuickJS runtime into \"plugin stopped\"", func() {
+		rt := quickJS(`export default function(alloy) { alloy.filter("mark", (s) => "M-" + s); }`)
+		Expect(rt.CallFilter("mark", "x")).To(Equal("M-x"), "sanity: the filter works before the stop")
+
+		plugin.StopInProcessPlugins()
+		var err error
+		Expect(func() { _, err = rt.CallFilter("mark", "x") }).NotTo(Panic())
+		Expect(err).To(MatchError(ContainSubstring("plugin stopped: alloy is exiting")))
+	})
+
+	// The hook call is what the stop ends. A panic in BatchCallHook's
+	// onProgress callback is the caller's own, so it goes through as it is,
+	// even after the stop and even when it wraps context.Canceled.
+	for _, c := range []struct {
+		name  string
+		value interface{}
+	}{
+		{"a plain panic", "progress broke"},
+		{"a panic that wraps context.Canceled", fmt.Errorf("progress broke: %w", context.Canceled)},
+	} {
+		c := c
+		It("lets "+c.name+" from BatchCallHook's onProgress through after the stop", func() {
+			rt := quickJS(`export default function(alloy) {
+  alloy.hook("onPageRendered", {}, (page) => ({ html: page.html }));
+}`)
+			payloads := []interface{}{
+				plugin.HookRenderedPayload{HTML: "<p>a</p>", FrontMatter: map[string]interface{}{}, URL: "/a/", Path: "content/a.md"},
+				plugin.HookRenderedPayload{HTML: "<p>b</p>", FrontMatter: map[string]interface{}{}, URL: "/b/", Path: "content/b.md"},
+			}
+			onProgress := func(int) {
+				plugin.StopInProcessPlugins()
+				panic(c.value)
+			}
+			Expect(func() { _, _ = rt.BatchCallHook("onPageRendered", payloads, onProgress) }).
+				To(PanicWith(c.value), "a panic from onProgress is not the plugin's stop")
+		})
+	}
+
+	// hooks() returns (0, 0), so the load asks last_error() why, and
+	// last_error() loops forever. A stop there leaves no message, but the
+	// load didn't finish, so it fails.
+	It("fails a .wasm load that the stop ends while it checks hooks()", func() {
+		wasm := "\x00asm\x01\x00\x00\x00" +
+			// types: (i32) -> i32, () -> i64
+			"\x01\x0a\x02\x60\x01\x7f\x01\x7f\x60\x00\x01\x7e" +
+			// funcs: alloc, hooks, last_error
+			"\x03\x04\x03\x00\x01\x01" +
+			"\x05\x03\x01\x00\x01" +
+			"\x07\x27\x04\x06memory\x02\x00\x05alloc\x00\x00\x05hooks\x00\x01\x0alast_error\x00\x02" +
+			// alloc returns 0; hooks returns 0; last_error loops forever
+			"\x0a\x15\x03\x04\x00\x41\x00\x0b\x04\x00\x42\x00\x0b\x09\x00\x03\x40\x0c\x00\x0b\x42\x00\x0b"
+		path := filepath.Join(GinkgoT().TempDir(), "lib.wasm")
+		Expect(os.WriteFile(path, []byte(wasm), 0o644)).To(Succeed())
+
+		rt := plugin.NewWASMRuntime()
+		DeferCleanup(rt.Close)
+		done := make(chan error, 1)
+		go func() { done <- rt.LoadModule(path) }()
+		Consistently(done, 500*time.Millisecond).ShouldNot(Receive(),
+			"sanity: the load is stuck in last_error()")
+
+		plugin.StopInProcessPlugins()
+		var err error
+		Eventually(done, 5*time.Second).Should(Receive(&err), "the stop ends the load")
+		Expect(err).To(HaveOccurred(), "a load the stop ended must fail, not count as loaded")
+	})
+})

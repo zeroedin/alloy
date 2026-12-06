@@ -87,3 +87,13 @@ func SetBeforeHookResult(f func(ctx context.Context, ch interface{})) func() {
 func (r *WASMRuntime) HoldsCompilationCache() bool {
 	return r.cache != nil
 }
+
+// ResetInProcessStop puts the in-process plugin stop back to how a process
+// starts: not enabled and not stopped, so one spec's stop doesn't reach the
+// next (issue #1474).
+func ResetInProcessStop() {
+	inProcessStop.Lock()
+	defer inProcessStop.Unlock()
+	inProcessStop.enabled = false
+	inProcessStop.ctx, inProcessStop.cancel = context.Background(), func() {}
+}

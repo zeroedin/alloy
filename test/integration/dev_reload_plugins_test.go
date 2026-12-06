@@ -442,6 +442,43 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		})
 	}
 
+	// Shutdown stops the in-process plugins a second after Ctrl-C. A hook
+	// that is still running then ends with "plugin stopped", and alloy dev
+	// exits cleanly, with no panic.
+	It("exits cleanly on Ctrl-C while a JS plugin's hook runs without Node for more than a second", func() {
+		root := newSite("---\ntitle: Home\n---\nv1\n")
+		// The hook spins for a minute on a page that says SLOW.
+		write(root, "plugins/slow.js", `export default function(alloy) {
+  alloy.hook("onPageRendered", {}, (page) => {
+    if (page.html.includes("SLOW")) { const end = Date.now() + 60000; while (Date.now() < end) {} }
+    return { html: page.html };
+  });
+}
+`)
+		r := dev(root)
+		DeferCleanup(r.session.Kill)
+
+		count := func(s string) int { return strings.Count(string(r.out.Contents()), s) }
+		Eventually(func() bool {
+			return count("rebuilding") == count("rebuild complete")+count("rebuild failed")
+		}, 30*time.Second, 100*time.Millisecond).Should(BeTrue(),
+			"sanity: the warm-up rebuilds finish:\n%s", r.out.Contents())
+		before := count("rebuilding")
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nSLOW\n")
+		Eventually(func() int { return count("rebuilding") }, 30*time.Second, 50*time.Millisecond).
+			Should(BeNumerically(">", before), "the page edit starts a rebuild:\n%s", r.out.Contents())
+		Consistently(func() int { return count("rebuild complete") + count("rebuild failed") }, 1500*time.Millisecond).
+			Should(Equal(before), "sanity: the hook is still running:\n%s", r.out.Contents())
+
+		r.session.Interrupt()
+		Eventually(r.session, 10*time.Second).Should(gexec.Exit(),
+			"Ctrl-C must end alloy dev while a hook runs:\n%s", r.out.Contents())
+		Expect(r.session.ExitCode()).To(Equal(0),
+			"stopping a running hook at exit is a clean exit, not a crash:\n%s", r.out.Contents())
+		Expect(string(r.out.Contents())).NotTo(ContainSubstring("panic"))
+	})
+
 	It("exits on Ctrl-C while the loads of two plugins in a full rebuild never finish", func() {
 		// Stopping the first stuck load lets the rebuild go on to the next
 		// plugin, whose load starts a new Node process and waits too. Ctrl-C
