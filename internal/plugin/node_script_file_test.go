@@ -43,15 +43,25 @@ var _ = Describe("Each Node bridge runs its own bridge script (issue #1450)", fu
 		plugin.ResetStalePIDCleanup(dir)
 	})
 
+	// cmdline reads a process's command line. Right after exec, Linux
+	// shows it empty for a moment, before the new program's arguments are
+	// set up, so a read straight after Start can find nothing.
+	cmdline := func(pid int) []string {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+		if err != nil || len(raw) == 0 {
+			return nil
+		}
+		return strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+	}
+
 	// scriptOf returns the script the Node process with this PID runs: the
-	// last argument of its command line.
+	// last argument of its command line, once Linux shows it.
 	scriptOf := func(pid int) string {
 		GinkgoHelper()
 		Expect(pid).To(BeNumerically(">", 0), "the bridge must be running")
-		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-		Expect(err).NotTo(HaveOccurred())
-		args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
-		Expect(len(args)).To(BeNumerically(">=", 2), "node's command line: %q", args)
+		var args []string
+		Eventually(func() int { args = cmdline(pid); return len(args) }, 5*time.Second, 10*time.Millisecond).
+			Should(BeNumerically(">=", 2), "node's command line: %q", args)
 		return args[len(args)-1]
 	}
 
@@ -92,20 +102,23 @@ export default function(alloy) { alloy.hook('onPageRendered', { pages: true }, (
 		// The main bridge and 2 workers: every node process running a
 		// script in this project's .alloy folder.
 		alloyDir := filepath.Join(dir, ".alloy") + string(filepath.Separator)
+		// A bridge that just started can show an empty command line for a
+		// moment, so look again until all three show theirs.
 		scripts := map[string]int{}
-		procs, err := filepath.Glob("/proc/[0-9]*/cmdline")
-		Expect(err).NotTo(HaveOccurred())
-		for _, p := range procs {
-			raw, err := os.ReadFile(p)
-			if err != nil {
-				continue // the process has exited
+		Eventually(func() map[string]int {
+			scripts = map[string]int{}
+			procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+			for _, p := range procs {
+				var pid int
+				if _, err := fmt.Sscanf(p, "/proc/%d/cmdline", &pid); err != nil {
+					continue
+				}
+				if args := cmdline(pid); len(args) > 0 && strings.HasPrefix(args[len(args)-1], alloyDir) {
+					scripts[args[len(args)-1]]++
+				}
 			}
-			args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
-			if last := args[len(args)-1]; strings.HasPrefix(last, alloyDir) {
-				scripts[last]++
-			}
-		}
-		Expect(scripts).To(HaveLen(3), "3 bridges, 3 script files: %v", scripts)
+			return scripts
+		}, 5*time.Second, 10*time.Millisecond).Should(HaveLen(3), "3 bridges, 3 script files: %v", scripts)
 	})
 
 	It("leaves a running bridge's script in place when another bridge stops", func() {
