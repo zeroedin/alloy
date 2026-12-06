@@ -88,21 +88,52 @@ var _ = Describe("Shortcodes next to raw, comment and doc (issue #1373)", func()
 			`<card [c]></card>{% endbox %}`),
 	)
 
-	// Three earlier versions of this step took time that grew with the
-	// square of the number of tags: from 3.4s to 36.6s on templates like
-	// these, which now parse in a few milliseconds. Each test parses a
-	// template and one with 4 times as many tags. Parse time that grows in
-	// step with the tags takes about 4 times as long; time that grows with
-	// the square takes about 16 times as long. Comparing the two parses
-	// gives the same answer on a fast machine, a slow one, and under the
-	// race detector.
-	Describe("parse time grows in step with the number of tags", func() {
-		const (
-			size = 500
-			// 4 is exact linear growth; measured 3.4 to 4.4. The slow
-			// versions measured 14 to 18.
-			maxGrowth = 8.0
-		)
+	// Three earlier versions of the step that closes inline shortcodes did
+	// work that grew with the square of the number of tags: from 3.4s to
+	// 36.6s on templates like these, which now parse in a few milliseconds.
+	// Each check runs a template and one with 4 times as many tags. Work
+	// that grows in step with the tags is about 4 times as much; work that
+	// grows with the square is about 16 times as much.
+	//
+	// The step count is the main guard. It is exact, so it can't fail by
+	// chance (issue #1483). The parse time is a backstop for work the count
+	// doesn't cover: a loop added later without a count, or liquidgo's own
+	// parse.
+	Describe("work grows in step with the number of tags", func() {
+		const size = 500
+
+		templates := []struct {
+			name  string
+			build func(n int) string
+		}{
+			{"raw tags, then one endraw", func(n int) string {
+				return strings.Repeat("{% raw %}", n) + `{% endraw %}{% box "a" %}`
+			}},
+			// Its slow versions (02868e1, 8656a97) took 23 times as long
+			// with no more allocations than normal: they only re-read text.
+			{"raw tags with no endraw", func(n int) string {
+				return strings.Repeat("{% raw %}", n) + `{% box "a" %}`
+			}},
+			{"a comment holding comment and raw pairs, then an endraw, then uses", func(n int) string {
+				return "{% comment %}" + strings.Repeat("{% comment %}{% raw %}", n) +
+					"{% endraw %}" + strings.Repeat(`{% box "a" %}`, n)
+			}},
+		}
+
+		// One step for each pass of any of the closer's loops, plus one for
+		// each byte of text its searches read. 4 is exact linear growth.
+		const maxStepGrowth = 6.0
+		for _, tc := range templates {
+			tc := tc
+			It("closes a template with 4 times the tags in under 6 times the steps: "+tc.name, func() {
+				small := template.CloseSteps(tc.build(size), "box", "card")
+				large := template.CloseSteps(tc.build(4*size), "box", "card")
+				Expect(small).To(BeNumerically(">", 0), "sanity: the closer's steps are counted")
+				Expect(float64(large)/float64(small)).To(BeNumerically("<", maxStepGrowth),
+					"%d tags: %d steps, %d tags: %d steps. A higher ratio means the work grows "+
+						"with the square of the number of tags", size, small, 4*size, large)
+			})
+		}
 
 		// parseTime returns how long one parse of src takes. Some of these
 		// templates don't parse: only the time matters.
@@ -113,15 +144,18 @@ var _ = Describe("Shortcodes next to raw, comment and doc (issue #1373)", func()
 			return time.Since(start)
 		}
 
+		// Normal growth measured 3.4 to 6.5; the slow versions 13 to 23. A
+		// busy -race runner measured 8.33 on today's code, so the limit
+		// leaves room for that and still catches the square's 16.
+		const maxTimeGrowth = 12.0
 		// The small and large templates are parsed in turn, five times each,
 		// so that a busy stretch on the machine falls on both sizes, not
 		// only one. The fastest parse of each size counts, so one slow parse
-		// of either size is dropped: it can neither fail parse time that
-		// grows in step with the tags nor hide parse time that grows with
-		// the square.
-		DescribeTable("a template with 4 times the tags takes at most 8 times as long",
-			func(build func(n int) string) {
-				small, large := build(size), build(4*size)
+		// of either size is dropped.
+		for _, tc := range templates {
+			tc := tc
+			It("parses a template with 4 times the tags in under 12 times as long: "+tc.name, func() {
+				small, large := tc.build(size), tc.build(4*size)
 				var bestSmall, bestLarge time.Duration
 				for range 5 {
 					if d := parseTime(small); bestSmall == 0 || d < bestSmall {
@@ -131,20 +165,10 @@ var _ = Describe("Shortcodes next to raw, comment and doc (issue #1373)", func()
 						bestLarge = d
 					}
 				}
-				Expect(float64(bestLarge)/float64(bestSmall)).To(BeNumerically("<", maxGrowth),
+				Expect(float64(bestLarge)/float64(bestSmall)).To(BeNumerically("<", maxTimeGrowth),
 					"%d tags: %v, %d tags: %v. A higher ratio means parse time grows "+
 						"with the square of the number of tags", size, bestSmall, 4*size, bestLarge)
-			},
-			Entry("raw tags, then one endraw", func(n int) string {
-				return strings.Repeat("{% raw %}", n) + `{% endraw %}{% box "a" %}`
-			}),
-			Entry("raw tags with no endraw", func(n int) string {
-				return strings.Repeat("{% raw %}", n) + `{% box "a" %}`
-			}),
-			Entry("a comment holding comment and raw pairs, then an endraw, then uses", func(n int) string {
-				return "{% comment %}" + strings.Repeat("{% comment %}{% raw %}", n) +
-					"{% endraw %}" + strings.Repeat(`{% box "a" %}`, n)
-			}),
-		)
+			})
+		}
 	})
 })
