@@ -159,7 +159,7 @@ func newDevCommand() *cobra.Command {
 			var rebuildMu sync.Mutex
 			devClosed := false
 			defer func() {
-				rebuildMu.Lock()
+				lockRebuildAtExit(&rebuildMu)
 				defer rebuildMu.Unlock()
 				devClosed = true
 				registry.Close()
@@ -397,10 +397,21 @@ func newDevCommand() *cobra.Command {
 						// Build loaded them, not the ones from startup: an
 						// edited plugin's new code, or a plugin that was broken
 						// and is fixed now (issue #1474).
-						if newRegistry, newHooks, newPS := reloadDevPlugins(cfg); newRegistry != nil {
-							registry.Close()
-							registry, hooks, ps = newRegistry, newHooks, newPS
+						newRegistry, newHooks, newPS, reloadErr := reloadDevPlugins(cfg)
+						if reloadErr != nil {
+							// A failed reload is a failed rebuild: the overlay
+							// shows why, and the next change runs a full rebuild
+							// that loads the plugins again (issue #1474).
+							fullBuildFailed = true
+							log.Printf("rebuild failed: %v", reloadErr)
+							srv.Overlay().SetErrors([]server.BuildError{
+								{Message: reloadErr.Error(), Stage: "rebuild"},
+							})
+							srv.BroadcastReload()
+							return
 						}
+						registry.Close()
+						registry, hooks, ps = newRegistry, newHooks, newPS
 						// The full Build rendered every page; drop any recovery
 						// still pending in the reused state. Whether the Build
 						// itself lacked folder data is in its cache (#1306, #1324).
@@ -656,12 +667,17 @@ func releaseClaim(claims []validation.OutputPathEntry, origins map[string]string
 // reloadDevPlugins loads the plugins again after a full rebuild and builds
 // a pipeline state with them, so alloy dev's incremental rebuilds use the
 // plugins as last loaded (issue #1474). The caller swaps them in and closes
-// the registry they replace, with its Node processes. If the state can't be
-// built, it closes the new registry and returns nil, and the caller keeps
-// the ones in use. The reloaded plugins get onDevServerStart, as at startup.
-func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState) {
+// the registry they replace, with its Node processes. The reloaded plugins
+// get onDevServerStart, as at startup. If a plugin fails to load or the
+// state can't be built, it closes the new registry and returns the error,
+// and the caller treats it as a failed rebuild.
+func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState, error) {
 	// The full Build that came before already logged these warnings.
 	newRegistry, newHooks, _ := pipeline.DiscoverPlugins(cfg)
+	if errs := newRegistry.LoadErrors(); len(errs) > 0 {
+		newRegistry.Close()
+		return nil, nil, nil, fmt.Errorf("reloading plugins: %w", errors.Join(errs...))
+	}
 	// Each copy of a plugin dev loads gets onDevServerStart once, so a
 	// reloaded plugin starts from the same state as at startup. It runs
 	// before the state is built, as at startup, so a filter or shortcode
@@ -671,9 +687,28 @@ func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistr
 	}
 	newPS, err := pipeline.InitPipelineState(cfg, newRegistry, newHooks)
 	if err != nil {
-		log.Printf("warning: reloading plugins: %v", err)
 		newRegistry.Close()
-		return nil, nil, nil
+		return nil, nil, nil, fmt.Errorf("reloading plugins: %w", err)
 	}
-	return newRegistry, newHooks, newPS
+	return newRegistry, newHooks, newPS, nil
+}
+
+// lockRebuildAtExit takes the rebuild lock when alloy dev exits. A rebuild
+// in progress holds it, and one stuck on a plugin load that never finishes
+// would hold it forever, so if the lock isn't free within a second, it
+// stops every Node bridge: the stuck load then returns an error, the
+// rebuild ends, and the lock frees (issue #1474).
+func lockRebuildAtExit(mu *sync.Mutex) {
+	locked := make(chan struct{})
+	go func() {
+		mu.Lock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+		return
+	case <-time.After(time.Second):
+	}
+	plugin.StopAllNodeBridges()
+	<-locked
 }
