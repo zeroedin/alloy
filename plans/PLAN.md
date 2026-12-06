@@ -1532,6 +1532,12 @@ Errors are treated differently depending on the mode. The core principle: **`all
 
 Incremental builds are exclusive to `alloy dev` (dev mode). `alloy build` and `alloy serve` always do a **full clean rebuild** — every page is rendered, every file is written. This ensures CI/CD and production preview produce deterministic, complete output.
 
+#### alloy dev rebuilds with the plugins as last loaded (issue #1474)
+
+`alloy dev` loads the plugins at startup into the state its incremental rebuilds reuse. A full rebuild (a plugin or component change, more than 10 changed files, or the rebuild after a failed one) loads them afresh. **After a full rebuild succeeds, incremental rebuilds use the plugins that full rebuild loaded, not the ones from startup.** That covers every plugin use in `alloy dev`: filters, shortcodes and hooks in rendering, and `onFileChanged` and the Node bridge restart in the watcher. The plugins that are replaced are closed, Node processes included, so editing a plugin again and again doesn't pile them up.
+
+Before #1474, a plugin edit showed the new plugin, and the next content edit brought back the startup one. A plugin that was broken at startup and fixed later vanished again on the next content edit, so its filters, shortcodes and hooks were gone, and a template that used one failed.
+
 #### Output cleaning order (issue #1255)
 
 `build.clean` (default true) empties the output directory before a build. The clean itself is correct and stays; **where it sits in the sequence** is what changes.

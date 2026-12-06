@@ -1,0 +1,220 @@
+package integration_test
+
+import (
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gbytes"
+	"github.com/onsi/gomega/gexec"
+)
+
+// ── alloy dev rebuilds with the plugins as last loaded (issue #1474) ───────
+// alloy dev loaded the plugins once, at startup, into the state its
+// incremental rebuilds reuse. A plugin edit runs a full rebuild, which loads
+// the plugins afresh, so the page shows the new plugin. But the next content
+// edit ran an incremental rebuild with the startup plugins, and the old
+// plugin came back. A plugin that was broken at startup was missing from
+// that state, so after it was fixed, the next content edit rendered without
+// it again.
+//
+// The rule: in alloy dev, every rebuild uses the plugins as they were last
+// loaded. After a full rebuild loads the plugins afresh, incremental
+// rebuilds use those, and the plugins they replace are closed, Node
+// processes included.
+//
+// This drives the real binary: the reused state lives in the alloy dev
+// command.
+//
+// See PLAN.md → "Incremental Builds — Dev Mode Only" → "alloy dev rebuilds
+// with the plugins as last loaded (issue #1474)".
+var _ = Describe("alloy dev after a plugin edit (issue #1474)", func() {
+	var binary string
+
+	BeforeEach(func() {
+		var err error
+		binary, err = gexec.Build("github.com/zeroedin/alloy")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(gexec.CleanupBuildArtifacts)
+	})
+
+	write := func(root, rel, body string) {
+		GinkgoHelper()
+		path := filepath.Join(root, rel)
+		Expect(os.MkdirAll(filepath.Dir(path), 0755)).To(Succeed())
+		Expect(os.WriteFile(path, []byte(body), 0644)).To(Succeed())
+	}
+
+	newSite := func(index string) string {
+		GinkgoHelper()
+		root := GinkgoT().TempDir()
+		write(root, "alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")
+		write(root, "layouts/default.liquid", "<html><body>{{ content }}</body></html>")
+		write(root, "content/index.md", index)
+		write(root, "content/other.md", "---\ntitle: Other\n---\nother\n")
+		write(root, "package.json", `{"type": "module"}`)
+		return root
+	}
+
+	freePort := func() int {
+		GinkgoHelper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		defer ln.Close()
+		return ln.Addr().(*net.TCPAddr).Port
+	}
+
+	get := func(url string) string {
+		resp, err := http.Get(url)
+		if err != nil {
+			return ""
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+
+	type running struct {
+		root string
+		base string
+		out  *gbytes.Buffer
+	}
+
+	// dev starts alloy dev, then waits until the watcher reports a change,
+	// so the writes under test aren't missed.
+	dev := func(root string) running {
+		GinkgoHelper()
+		out := gbytes.NewBuffer()
+		cmd := exec.Command(binary, "dev", "--port", fmt.Sprint(freePort()))
+		cmd.Dir = root
+		session, err := gexec.Start(cmd, out, out)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			session.Interrupt()
+			Eventually(session, 10*time.Second).Should(gexec.Exit())
+		})
+		Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+		port := regexp.MustCompile(`Serving at http://localhost:(\d+)`).FindSubmatch(out.Contents())[1]
+		r := running{root: root, base: "http://localhost:" + string(port), out: out}
+		Eventually(func() bool {
+			write(root, "content/other.md", "---\ntitle: Other\n---\nother\n")
+			return strings.Contains(string(out.Contents()), "rebuilding")
+		}, 15*time.Second, 250*time.Millisecond).Should(BeTrue(),
+			"the watcher must report a change before the test writes its input")
+		return r
+	}
+
+	// page waits until / contains want, writing nothing.
+	page := func(r running, want string) string {
+		GinkgoHelper()
+		var body string
+		Eventually(func() string { body = get(r.base + "/"); return body }, 30*time.Second, 200*time.Millisecond).
+			Should(ContainSubstring(want), "output so far:\n%s", r.out.Contents())
+		return body
+	}
+
+	mark := func(prefix string) string {
+		return `export default function(alloy) { alloy.filter("mark", (s) => "` + prefix + `-" + s); }` + "\n"
+	}
+
+	It("keeps an edited plugin's filter after a content edit", func() {
+		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | mark }}\n")
+		write(root, "plugins/mark.js", mark("OLD"))
+		r := dev(root)
+		page(r, "OLD-x")
+
+		write(root, "plugins/mark.js", mark("NEW"))
+		page(r, "NEW-x") // a plugin edit runs a full rebuild
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv2 {{ \"x\" | mark }}\n")
+		body := page(r, "v2") // a content edit runs an incremental rebuild
+		Expect(body).To(ContainSubstring("NEW-x"),
+			"an incremental rebuild must use the plugin as last loaded, not as at startup")
+	})
+
+	It("keeps a plugin that was broken at startup after it's fixed and a page is edited", func() {
+		hook := `export default function(alloy) {
+  alloy.hook("onPageRendered", {}, (page) => { page.html += "HOOKED"; return page; });
+}
+`
+		root := newSite("---\ntitle: Home\n---\nv1\n")
+		write(root, "plugins/hook.js", hook+"oops(\n")
+		r := dev(root)
+
+		write(root, "plugins/hook.js", hook)
+		page(r, "HOOKED") // fixed: the full rebuild loads it
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv2\n")
+		body := page(r, "v2")
+		Expect(body).To(ContainSubstring("HOOKED"),
+			"a plugin fixed after startup must stay loaded for incremental rebuilds")
+	})
+
+	It("keeps an unchanged plugin's output after a content edit (guard)", func() {
+		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | mark }}\n")
+		write(root, "plugins/mark.js", mark("SAME"))
+		r := dev(root)
+		page(r, "SAME-x")
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv2 {{ \"x\" | mark }}\n")
+		Expect(page(r, "v2")).To(ContainSubstring("SAME-x"))
+	})
+
+	It("leaves no Node processes behind when a Node plugin is edited (guard)", func() {
+		if runtime.GOOS != "linux" {
+			Skip("reads /proc")
+		}
+		if _, err := exec.LookPath("node"); err != nil {
+			Skip("node is not installed")
+		}
+		nodeMark := func(prefix string) string { return "export const runtime = \"node\";\n" + mark(prefix) }
+		root := newSite("---\ntitle: Home\n---\nv0 {{ \"x\" | mark }}\n")
+		write(root, "plugins/mark.js", nodeMark("N0"))
+
+		// bridges counts the Node processes running a bridge script in this
+		// project's .alloy folder.
+		alloyDir := filepath.Join(root, ".alloy") + string(filepath.Separator)
+		bridges := func() int {
+			n := 0
+			procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+			for _, p := range procs {
+				raw, err := os.ReadFile(p)
+				if err != nil {
+					continue
+				}
+				args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+				if strings.HasPrefix(args[len(args)-1], alloyDir) {
+					n++
+				}
+			}
+			return n
+		}
+
+		r := dev(root)
+		page(r, "N0-x")
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv1 {{ \"x\" | mark }}\n")
+		page(r, "v1")
+		Eventually(bridges, 10*time.Second, 200*time.Millisecond).Should(BeNumerically(">", 0))
+		time.Sleep(time.Second)
+		before := bridges()
+
+		for i := 1; i <= 3; i++ {
+			write(root, "plugins/mark.js", nodeMark(fmt.Sprintf("N%d", i)))
+			page(r, fmt.Sprintf("N%d-x", i))
+			write(root, "content/index.md", fmt.Sprintf("---\ntitle: Home\n---\nv%d {{ \"x\" | mark }}\n", i+1))
+			page(r, fmt.Sprintf("v%d", i+1))
+		}
+		Eventually(bridges, 10*time.Second, 200*time.Millisecond).Should(BeNumerically("<=", before),
+			"the plugins a reload replaces must be closed, Node processes included")
+	})
+})
