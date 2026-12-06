@@ -168,6 +168,10 @@ func newDevCommand() *cobra.Command {
 				lockRebuildAtExit(&rebuildMu)
 				defer rebuildMu.Unlock()
 				devClosed = true
+				// A hook that ran past its timeout can still be running,
+				// holding its runtime, after its rebuild ended; Close would
+				// wait on it forever (issue #1474).
+				plugin.StopInProcessPlugins()
 				registry.Close()
 			}()
 			for _, w := range pluginWarnings {
