@@ -124,6 +124,61 @@ var _ = Describe("Stopping in-process plugins at alloy dev's exit (issue #1474)"
 		})
 	}
 
+	// A .wasm filter or hook that loops forever is stopped like a QuickJS
+	// call. Before it loops, the function writes 1 at memory offset 65000, far
+	// past any input the call writes, so
+	// the spec stops the plugins only once the call is running.
+	//
+	// spinFilter exports memory, alloc and spin(ptr, len) -> i64.
+	// spinHook exports memory, alloc, hooks() naming onPageRendered, and
+	// hook(ptr, len) -> i64.
+	const (
+		spinFilter = "\x00\x61\x73\x6d\x01\x00\x00\x00\x01\x0c\x02\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\x01\x7e\x03\x03\x02\x00\x01\x05\x03\x01\x00\x01\x07\x19\x03\x06\x6d\x65\x6d\x6f\x72\x79\x02\x00\x05\x61\x6c\x6c\x6f\x63\x00\x00\x04\x73\x70\x69\x6e\x00\x01\x0a\x19\x02\x04\x00\x41\x00\x0b\x12\x00\x41\xe8\xfb\x03\x41\x01\x3a\x00\x00\x03\x40\x0c\x00\x0b\x42\x00\x0b"
+		spinHook   = "\x00\x61\x73\x6d\x01\x00\x00\x00\x01\x10\x03\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\x01\x7e\x60\x00\x01\x7e\x03\x04\x03\x00\x02\x01\x05\x03\x01\x00\x01\x07\x21\x04\x06\x6d\x65\x6d\x6f\x72\x79\x02\x00\x05\x61\x6c\x6c\x6f\x63\x00\x00\x05\x68\x6f\x6f\x6b\x73\x00\x01\x04\x68\x6f\x6f\x6b\x00\x02\x0a\x23\x03\x04\x00\x41\x00\x0b\x09\x00\x42\x92\x80\x80\x80\x80\x19\x0b\x12\x00\x41\xe8\xfb\x03\x41\x01\x3a\x00\x00\x03\x40\x0c\x00\x0b\x42\x00\x0b\x0b\x19\x01\x00\x41\xc8\x01\x0b\x12\x5b\x22\x6f\x6e\x50\x61\x67\x65\x52\x65\x6e\x64\x65\x72\x65\x64\x22\x5d"
+	)
+	for _, c := range []struct {
+		name, module string
+		call         func(rt *plugin.WASMRuntime) (interface{}, error)
+	}{
+		{"filter", spinFilter, func(rt *plugin.WASMRuntime) (interface{}, error) { return rt.CallFilter("spin", "x") }},
+		{"hook", spinHook, func(rt *plugin.WASMRuntime) (interface{}, error) {
+			return rt.CallHook("onPageRendered", plugin.HookRenderedPayload{
+				HTML: "<p>a</p>", FrontMatter: map[string]interface{}{}, URL: "/a/", Path: "content/a.md",
+			})
+		}},
+	} {
+		c := c
+		It("stops a running .wasm "+c.name+" call", func() {
+			path := filepath.Join(GinkgoT().TempDir(), "spin.wasm")
+			Expect(os.WriteFile(path, []byte(c.module), 0o644)).To(Succeed())
+			rt := plugin.NewWASMRuntime()
+			DeferCleanup(rt.Close)
+			Expect(rt.LoadModule(path)).To(Succeed())
+
+			type result struct {
+				err      error
+				panicked interface{}
+			}
+			done := make(chan result, 1)
+			go func() {
+				var res result
+				defer func() {
+					res.panicked = recover()
+					done <- res
+				}()
+				_, res.err = c.call(rt)
+			}()
+			Eventually(func() byte { return rt.MemoryByte(65000) }, 5*time.Second, 10*time.Millisecond).
+				Should(Equal(byte(1)), "sanity: the call is running")
+
+			plugin.StopInProcessPlugins()
+			var res result
+			Eventually(done, 5*time.Second).Should(Receive(&res), "the stop must end the running call")
+			Expect(res.panicked).To(BeNil(), "a call the stop ends must not panic")
+			Expect(res.err).To(MatchError(ContainSubstring("plugin stopped: alloy is exiting")))
+		})
+	}
+
 	// hooks() returns (0, 0), so the load asks last_error() why, and
 	// last_error() loops forever. A stop there leaves no message, but the
 	// load didn't finish, so it fails. The module has no imports, so it

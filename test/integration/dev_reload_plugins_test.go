@@ -486,6 +486,25 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		Expect(string(r.out.Contents())).NotTo(ContainSubstring("panic"))
 	})
 
+	// A .wasm filter that loops forever is stopped like a QuickJS one. The
+	// module exports memory, alloc and spin(ptr, len) -> i64, which loops.
+	// It can't print, so the spec waits for a rebuild stuck for a second.
+	It("exits cleanly on Ctrl-C while a .wasm plugin's filter call loops forever", func() {
+		const spinFilter = "\x00\x61\x73\x6d\x01\x00\x00\x00\x01\x0c\x02\x60\x01\x7f\x01\x7f\x60\x02\x7f\x7f\x01\x7e\x03\x03\x02\x00\x01\x05\x03\x01\x00\x01\x07\x19\x03\x06\x6d\x65\x6d\x6f\x72\x79\x02\x00\x05\x61\x6c\x6c\x6f\x63\x00\x00\x04\x73\x70\x69\x6e\x00\x01\x0a\x19\x02\x04\x00\x41\x00\x0b\x12\x00\x41\xe8\xfb\x03\x41\x01\x3a\x00\x00\x03\x40\x0c\x00\x0b\x42\x00\x0b"
+		root := newSite("---\ntitle: Home\n---\nv1\n")
+		write(root, "plugins/spin.wasm", spinFilter)
+		r := dev(root)
+		DeferCleanup(r.session.Kill)
+
+		write(root, "content/index.md", "---\ntitle: Home\n---\nv2 {{ \"x\" | spin }}\n")
+		waitStuck(r)
+
+		r.session.Interrupt()
+		Eventually(r.session, 10*time.Second).Should(gexec.Exit(0),
+			"Ctrl-C must end alloy dev cleanly while a .wasm filter call loops:\n%s", r.out.Contents())
+		Expect(string(r.out.Contents())).NotTo(ContainSubstring("panic"))
+	})
+
 	It("exits on Ctrl-C while the loads of two plugins in a full rebuild never finish", func() {
 		// Stopping the first stuck load lets the rebuild go on to the next
 		// plugin, whose load starts a new Node process and waits too. Ctrl-C

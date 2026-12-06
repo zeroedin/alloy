@@ -97,3 +97,14 @@ func ResetInProcessStop() {
 	inProcessStop.enabled = false
 	inProcessStop.ctx, inProcessStop.cancel = context.Background(), func() {}
 }
+
+// MemoryByte returns the byte at offset in the module's memory. A spec's
+// looping .wasm function writes there before it loops, so the spec knows the
+// call is running (issue #1474).
+func (r *WASMRuntime) MemoryByte(offset uint32) byte {
+	if r.mod == nil || r.mod.Memory() == nil {
+		return 0
+	}
+	b, _ := r.mod.Memory().ReadByte(offset)
+	return b
+}
