@@ -374,6 +374,74 @@ export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" 
 		})
 	}
 
+	// A plugin that runs inside alloy, a JS plugin without Node or a .wasm
+	// plugin, has no process to stop. Ctrl-C must still end alloy dev
+	// promptly when its load never finishes.
+	for _, c := range []struct {
+		kind, file   string
+		ok, loops    string
+		filterOutput string
+	}{
+		{
+			kind: "a JS plugin that runs without Node", file: "plugins/mark.js",
+			ok:           `export default function(alloy) { alloy.filter("mark", (s) => "Q1-" + s); }` + "\n",
+			loops:        "while (true) {}\n" + `export default function(alloy) { alloy.filter("mark", (s) => "Q2-" + s); }` + "\n",
+			filterOutput: "Q1-x",
+		},
+		{
+			kind: "a .wasm plugin", file: "plugins/lib.wasm",
+			// Exports memory and alloc(i32) -> i32.
+			ok: "\x00asm\x01\x00\x00\x00" +
+				"\x01\x06\x01\x60\x01\x7f\x01\x7f" +
+				"\x03\x02\x01\x00" +
+				"\x05\x03\x01\x00\x01" +
+				"\x07\x12\x02\x06memory\x02\x00\x05alloc\x00\x00" +
+				"\x0a\x06\x01\x04\x00\x41\x00\x0b",
+			// The same, plus a start function that loops forever.
+			loops: "\x00asm\x01\x00\x00\x00" +
+				"\x01\x09\x02\x60\x01\x7f\x01\x7f\x60\x00\x00" +
+				"\x03\x03\x02\x00\x01" +
+				"\x05\x03\x01\x00\x01" +
+				"\x07\x12\x02\x06memory\x02\x00\x05alloc\x00\x00" +
+				"\x08\x01\x01" +
+				"\x0a\x0e\x02\x04\x00\x41\x00\x0b\x07\x00\x03\x40\x0c\x00\x0b\x0b",
+		},
+	} {
+		c := c
+		It("exits on Ctrl-C while the load of "+c.kind+" in a full rebuild never finishes", func() {
+			index := "---\ntitle: Home\n---\nv1\n"
+			if c.filterOutput != "" {
+				index = "---\ntitle: Home\n---\nv1 {{ \"x\" | mark }}\n"
+			}
+			root := newSite(index)
+			write(root, c.file, c.ok)
+			r := dev(root)
+			if c.filterOutput != "" {
+				page(r, c.filterOutput)
+			}
+			DeferCleanup(r.session.Kill)
+
+			// Let the watcher's own rebuilds settle, so the next one that
+			// starts is the plugin edit's.
+			count := func(s string) int { return strings.Count(string(r.out.Contents()), s) }
+			Eventually(func() bool {
+				return count("rebuilding") == count("rebuild complete")+count("rebuild failed")
+			}, 30*time.Second, 100*time.Millisecond).Should(BeTrue(),
+				"sanity: the warm-up rebuilds finish:\n%s", r.out.Contents())
+			before := count("rebuilding")
+
+			write(root, c.file, c.loops)
+			Eventually(func() int { return count("rebuilding") }, 30*time.Second, 50*time.Millisecond).
+				Should(BeNumerically(">", before), "the plugin edit starts a rebuild:\n%s", r.out.Contents())
+			Consistently(func() int { return count("rebuild complete") + count("rebuild failed") }, time.Second).
+				Should(Equal(before), "sanity: the rebuild is stuck loading the plugin:\n%s", r.out.Contents())
+
+			r.session.Interrupt()
+			Eventually(r.session, 10*time.Second).Should(gexec.Exit(),
+				"Ctrl-C must end alloy dev even while an in-process plugin's load never finishes:\n%s", r.out.Contents())
+		})
+	}
+
 	It("exits on Ctrl-C while the loads of two plugins in a full rebuild never finish", func() {
 		// Stopping the first stuck load lets the rebuild go on to the next
 		// plugin, whose load starts a new Node process and waits too. Ctrl-C
