@@ -86,9 +86,10 @@ var _ = Describe("alloy dev after a plugin edit (issue #1474)", func() {
 	}
 
 	type running struct {
-		root string
-		base string
-		out  *gbytes.Buffer
+		root    string
+		base    string
+		out     *gbytes.Buffer
+		session *gexec.Session
 	}
 
 	// dev starts alloy dev, then waits until the watcher reports a change,
@@ -106,7 +107,7 @@ var _ = Describe("alloy dev after a plugin edit (issue #1474)", func() {
 		})
 		Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
 		port := regexp.MustCompile(`Serving at http://localhost:(\d+)`).FindSubmatch(out.Contents())[1]
-		r := running{root: root, base: "http://localhost:" + string(port), out: out}
+		r := running{root: root, base: "http://localhost:" + string(port), out: out, session: session}
 		Eventually(func() bool {
 			write(root, "content/other.md", "---\ntitle: Other\n---\nother\n")
 			return strings.Contains(string(out.Contents()), "rebuilding")
@@ -218,6 +219,79 @@ export default function(alloy) {
 
 		write(root, "content/index.md", "---\ntitle: Home\n---\nv2 {{ \"x\" | mark }}\n")
 		Expect(page(r, "v2")).To(ContainSubstring("SAME-x"))
+	})
+
+	It("leaves no Node process or bridge script behind when it exits during a reload", func() {
+		if runtime.GOOS != "linux" {
+			Skip("reads /proc")
+		}
+		if _, err := exec.LookPath("node"); err != nil {
+			Skip("node is not installed")
+		}
+		// While a file named hold exists, each load of this plugin leaves a
+		// mark in loads/, and a load past the number in hold waits until a
+		// file named release exists. That holds a reload open on demand.
+		holding := func(version string) string {
+			return `import fs from "node:fs";
+import path from "node:path";
+export const runtime = "node";
+const hold = path.join(process.cwd(), "hold");
+if (fs.existsSync(hold)) {
+  const loads = path.join(process.cwd(), "loads");
+  fs.mkdirSync(loads, { recursive: true });
+  fs.writeFileSync(path.join(loads, process.pid + "-" + Date.now() + "-" + Math.random()), "");
+  if (fs.readdirSync(loads).length > Number(fs.readFileSync(hold, "utf8"))) {
+    await new Promise((done) => {
+      const t = setInterval(() => {
+        if (fs.existsSync(path.join(process.cwd(), "release"))) { clearInterval(t); done(); }
+      }, 20);
+    });
+  }
+}
+export default function(alloy) { alloy.filter("mark", (s) => "` + version + `-" + s); }
+`
+		}
+		root := newSite("---\ntitle: Home\n---\nv1 {{ \"x\" | mark }}\n")
+		write(root, "plugins/mark.js", holding("H1"))
+		r := dev(root)
+		page(r, "H1-x")
+
+		// The plugin edit runs a full rebuild, whose load of the plugin goes
+		// through (1 allowed); the reload after it waits.
+		write(root, "hold", "1")
+		write(root, "plugins/mark.js", holding("H2"))
+		Eventually(func() int {
+			entries, _ := os.ReadDir(filepath.Join(root, "loads"))
+			return len(entries)
+		}, 30*time.Second, 50*time.Millisecond).Should(BeNumerically(">=", 2),
+			"the reload must start loading the plugin:\n%s", r.out.Contents())
+
+		r.session.Interrupt()
+		time.Sleep(200 * time.Millisecond)
+		write(root, "release", "")
+		Eventually(r.session, 30*time.Second).Should(gexec.Exit(), "alloy dev must exit")
+
+		alloyDir := filepath.Join(root, ".alloy")
+		Eventually(func() []string {
+			left, _ := filepath.Glob(filepath.Join(alloyDir, "bridge-*.mjs"))
+			return left
+		}, 10*time.Second, 100*time.Millisecond).Should(BeEmpty(),
+			"every registry is closed at exit, the one the reload made included")
+		Eventually(func() []string {
+			var left []string
+			procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+			for _, p := range procs {
+				raw, err := os.ReadFile(p)
+				if err != nil || len(raw) == 0 {
+					continue
+				}
+				args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+				if strings.HasPrefix(args[len(args)-1], alloyDir+string(filepath.Separator)) {
+					left = append(left, p)
+				}
+			}
+			return left
+		}, 10*time.Second, 100*time.Millisecond).Should(BeEmpty(), "no Node process is left running")
 	})
 
 	It("leaves no Node processes behind when a Node plugin is edited (guard)", func() {
