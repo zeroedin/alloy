@@ -359,65 +359,92 @@ func (r *NodeRuntime) EvalFile(path string) error {
 
 	// Parse discovered registrations from response
 	if resultMap, ok := resp.Result.(map[string]interface{}); ok {
-		if f, ok := resultMap["filters"].([]interface{}); ok {
-			for _, v := range f {
-				if s, ok := v.(string); ok {
-					r.filters = append(r.filters, s)
-				}
-			}
-		}
-		if s, ok := resultMap["shortcodes"].([]interface{}); ok {
-			for _, v := range s {
-				if str, ok := v.(string); ok {
-					r.shortcodes = append(r.shortcodes, str)
-				}
-			}
-		}
-		if h, ok := resultMap["hooks"].([]interface{}); ok {
-			for _, v := range h {
-				if s, ok := v.(string); ok {
-					r.hooks = append(r.hooks, s)
-				}
-			}
-		}
-		if hs, ok := resultMap["hookScopes"].(map[string]interface{}); ok {
-			if r.hookScopes == nil {
-				r.hookScopes = make(map[string]*HookScope)
-				r.hookPriorities = make(map[string]int)
-			}
-			for name, scopeVal := range hs {
-				scopeMap, ok := scopeVal.(map[string]interface{})
-				if !ok {
-					continue
-				}
-				if p, ok := scopeMap["priority"].(float64); ok {
-					r.hookPriorities[name] = int(p)
-				}
-				scope, err := parseScopeMap(scopeMap)
-				if err != nil {
-					log.Printf("warning: plugin hook %s: invalid scope map, using default scope: %v", name, err)
-					r.hookScopes[name] = &HookScope{Pages: PagesScope{Mode: PagesScopeAll}}
-					continue
-				}
-				r.hookScopes[name] = scope
-			}
-		}
-		if sr, ok := resultMap["sources"].([]interface{}); ok {
-			for _, v := range sr {
-				if s, ok := v.(string); ok {
-					r.sources = append(r.sources, s)
-				}
-			}
-		}
-		if ws, ok := resultMap["warnings"].([]interface{}); ok {
-			for _, w := range ws {
-				if s, ok := w.(string); ok {
-					r.evalWarnings = append(r.evalWarnings, s)
-				}
+		r.addRegistrations(resultMap)
+	}
+
+	return nil
+}
+
+// addRegistrations adds the filters, shortcodes, hooks, hook scopes, sources
+// and warnings a bridge response lists.
+func (r *NodeRuntime) addRegistrations(resultMap map[string]interface{}) {
+	if f, ok := resultMap["filters"].([]interface{}); ok {
+		for _, v := range f {
+			if s, ok := v.(string); ok {
+				r.filters = append(r.filters, s)
 			}
 		}
 	}
+	if s, ok := resultMap["shortcodes"].([]interface{}); ok {
+		for _, v := range s {
+			if str, ok := v.(string); ok {
+				r.shortcodes = append(r.shortcodes, str)
+			}
+		}
+	}
+	if h, ok := resultMap["hooks"].([]interface{}); ok {
+		for _, v := range h {
+			if s, ok := v.(string); ok {
+				r.hooks = append(r.hooks, s)
+			}
+		}
+	}
+	if hs, ok := resultMap["hookScopes"].(map[string]interface{}); ok {
+		if r.hookScopes == nil {
+			r.hookScopes = make(map[string]*HookScope)
+			r.hookPriorities = make(map[string]int)
+		}
+		for name, scopeVal := range hs {
+			scopeMap, ok := scopeVal.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if p, ok := scopeMap["priority"].(float64); ok {
+				r.hookPriorities[name] = int(p)
+			}
+			scope, err := parseScopeMap(scopeMap)
+			if err != nil {
+				log.Printf("warning: plugin hook %s: invalid scope map, using default scope: %v", name, err)
+				r.hookScopes[name] = &HookScope{Pages: PagesScope{Mode: PagesScopeAll}}
+				continue
+			}
+			r.hookScopes[name] = scope
+		}
+	}
+	if sr, ok := resultMap["sources"].([]interface{}); ok {
+		for _, v := range sr {
+			if s, ok := v.(string); ok {
+				r.sources = append(r.sources, s)
+			}
+		}
+	}
+	if ws, ok := resultMap["warnings"].([]interface{}); ok {
+		for _, w := range ws {
+			if s, ok := w.(string); ok {
+				r.evalWarnings = append(r.evalWarnings, s)
+			}
+		}
+	}
+}
 
+// RefreshRegistrations asks the bridge for everything the plugin has
+// registered so far, and replaces the names this runtime reports with it.
+// The plugin's onDevServerStart hook runs after its load and can register
+// more (issue #1474).
+func (r *NodeRuntime) RefreshRegistrations() error {
+	if r.bridge == nil {
+		return nil
+	}
+	resp, err := r.bridge.Send(&Message{Type: "registrations"})
+	if err != nil {
+		return err
+	}
+	resultMap, ok := resp.Result.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("unexpected registrations response: %T", resp.Result)
+	}
+	r.filters, r.shortcodes, r.hooks, r.sources = nil, nil, nil, nil
+	r.addRegistrations(resultMap)
 	return nil
 }
 

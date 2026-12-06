@@ -183,6 +183,9 @@ func newDevCommand() *cobra.Command {
 			if _, err := hooks.RunWithTimeout(plugin.OnDevServerStart, cfg); err != nil {
 				log.Printf("warning: plugin hook onDevServerStart: %v", err)
 			}
+			// The hook can register filters, shortcodes and hooks; wire
+			// them in before the state is built (issue #1474).
+			registry.AddDevStartRegistrations(hooks)
 
 			// Create cached pipeline state for incremental rebuilds —
 			// avoids re-discovering plugins and re-creating the engine on every file change
@@ -695,6 +698,7 @@ func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistr
 	if _, err := newHooks.RunWithTimeout(plugin.OnDevServerStart, cfg); err != nil {
 		log.Printf("warning: plugin hook onDevServerStart: %v", err)
 	}
+	newRegistry.AddDevStartRegistrations(newHooks)
 	newPS, err := pipeline.InitPipelineState(cfg, newRegistry, newHooks)
 	if err != nil {
 		newRegistry.Close()

@@ -91,6 +91,8 @@ type Registry struct {
 	wasmCacheDir   string                  // persistent compilation cache for WASM modules
 	wasmCache      wazero.CompilationCache // shared cache, closed in Close()
 	loadErrors     []error                 // plugins that failed to load (issue #1468)
+	runtimeNames   []string                // each runtime's plugin name, as runtimes
+	hookNames      []map[string]bool       // each runtime's hooks wired in so far, as runtimes
 }
 
 // NewRegistry creates a plugin registry for the given plugins directory.
@@ -229,6 +231,8 @@ func (r *Registry) Close() {
 		closeRuntime(rt)
 	}
 	r.runtimes = nil
+	r.runtimeNames = nil
+	r.hookNames = nil
 	for _, ip := range r.preInitialized {
 		closeRuntime(ip.runtime)
 	}
@@ -316,74 +320,7 @@ func (r *Registry) registerRuntime(rt PluginFilterRuntime, pluginName string, ho
 		}
 		r.RegisterFilter(fname, filepath.Join(source, pluginName))
 	}
-	if caller, ok := rt.(interface {
-		CallHook(string, interface{}) (interface{}, error)
-	}); ok {
-		batcher, hasBatch := rt.(interface {
-			BatchCallHook(string, []interface{}, func(int)) ([]interface{}, error)
-		})
-
-		if hd, ok := rt.(HookDetailer); ok {
-			for _, reg := range hd.RegisteredHookDetails() {
-				name := reg.Name
-				singleFn := func(ctx context.Context, payload interface{}) (interface{}, error) {
-					return caller.CallHook(name, payload)
-				}
-				if reg.Scope != nil {
-					// Own copy, as RegisterWithOptions took the scope by value:
-					// the hook must not alias the runtime's registration.
-					scope := *reg.Scope
-					if err := ValidateScope(HookName(name), scope); err != nil {
-						hooks.addWarning(fmt.Sprintf("plugin %s: hook %s: %v", pluginName, name, err))
-					}
-					if hasBatch {
-						batchFn := func(ctx context.Context, payloads []interface{}, onProgress BatchProgressFunc) ([]interface{}, error) {
-							var itemCb func(int)
-							if onProgress != nil {
-								itemCb = func(completed int) { onProgress(completed, len(payloads)) }
-							}
-							return batcher.BatchCallHook(name, payloads, itemCb)
-						}
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, &scope, reg.Priority)
-					} else {
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, &scope, reg.Priority)
-					}
-				} else {
-					if hasBatch {
-						batchFn := func(ctx context.Context, payloads []interface{}, onProgress BatchProgressFunc) ([]interface{}, error) {
-							var itemCb func(int)
-							if onProgress != nil {
-								itemCb = func(completed int) { onProgress(completed, len(payloads)) }
-							}
-							return batcher.BatchCallHook(name, payloads, itemCb)
-						}
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, nil, reg.Priority)
-					} else {
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, nil, reg.Priority)
-					}
-				}
-			}
-		} else {
-			for _, hookName := range rt.RegisteredHooks() {
-				name := hookName
-				singleFn := func(ctx context.Context, payload interface{}) (interface{}, error) {
-					return caller.CallHook(name, payload)
-				}
-				if hasBatch {
-					batchFn := func(ctx context.Context, payloads []interface{}, onProgress BatchProgressFunc) ([]interface{}, error) {
-						var itemCb func(int)
-						if onProgress != nil {
-							itemCb = func(completed int) { onProgress(completed, len(payloads)) }
-						}
-						return batcher.BatchCallHook(name, payloads, itemCb)
-					}
-					hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, nil, 50)
-				} else {
-					hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, nil, 50)
-				}
-			}
-		}
-	}
+	r.hookNames = append(r.hookNames, r.registerHooks(rt, pluginName, hooks, map[string]bool{}))
 	if warner, ok := rt.(EvalWarner); ok {
 		for _, w := range warner.EvalWarnings() {
 			hooks.addWarning(fmt.Sprintf("plugin %s: %s", pluginName, w))
@@ -401,6 +338,7 @@ func (r *Registry) registerRuntime(rt PluginFilterRuntime, pluginName string, ho
 		}
 	}
 	r.runtimes = append(r.runtimes, rt)
+	r.runtimeNames = append(r.runtimeNames, pluginName)
 }
 
 // closeRuntime closes a runtime if it implements Close().
@@ -664,4 +602,103 @@ func CheckNodeAvailable() error {
 		return fmt.Errorf("node not found in PATH: Tier 3 plugins require Node.js")
 	}
 	return nil
+}
+
+// registerHooks wires rt's hooks into hooks, each name once, skipping the
+// names in done, and returns done with the names it added.
+func (r *Registry) registerHooks(rt PluginFilterRuntime, pluginName string, hooks *HookRegistry, done map[string]bool) map[string]bool {
+	if caller, ok := rt.(interface {
+		CallHook(string, interface{}) (interface{}, error)
+	}); ok {
+		batcher, hasBatch := rt.(interface {
+			BatchCallHook(string, []interface{}, func(int)) ([]interface{}, error)
+		})
+
+		if hd, ok := rt.(HookDetailer); ok {
+			for _, reg := range hd.RegisteredHookDetails() {
+				name := reg.Name
+				if done[name] {
+					continue
+				}
+				done[name] = true
+				singleFn := func(ctx context.Context, payload interface{}) (interface{}, error) {
+					return caller.CallHook(name, payload)
+				}
+				if reg.Scope != nil {
+					// Own copy, as RegisterWithOptions took the scope by value:
+					// the hook must not alias the runtime's registration.
+					scope := *reg.Scope
+					if err := ValidateScope(HookName(name), scope); err != nil {
+						hooks.addWarning(fmt.Sprintf("plugin %s: hook %s: %v", pluginName, name, err))
+					}
+					if hasBatch {
+						batchFn := func(ctx context.Context, payloads []interface{}, onProgress BatchProgressFunc) ([]interface{}, error) {
+							var itemCb func(int)
+							if onProgress != nil {
+								itemCb = func(completed int) { onProgress(completed, len(payloads)) }
+							}
+							return batcher.BatchCallHook(name, payloads, itemCb)
+						}
+						hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, &scope, reg.Priority)
+					} else {
+						hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, &scope, reg.Priority)
+					}
+				} else {
+					if hasBatch {
+						batchFn := func(ctx context.Context, payloads []interface{}, onProgress BatchProgressFunc) ([]interface{}, error) {
+							var itemCb func(int)
+							if onProgress != nil {
+								itemCb = func(completed int) { onProgress(completed, len(payloads)) }
+							}
+							return batcher.BatchCallHook(name, payloads, itemCb)
+						}
+						hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, nil, reg.Priority)
+					} else {
+						hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, nil, reg.Priority)
+					}
+				}
+			}
+		} else {
+			for _, hookName := range rt.RegisteredHooks() {
+				name := hookName
+				if done[name] {
+					continue
+				}
+				done[name] = true
+				singleFn := func(ctx context.Context, payload interface{}) (interface{}, error) {
+					return caller.CallHook(name, payload)
+				}
+				if hasBatch {
+					batchFn := func(ctx context.Context, payloads []interface{}, onProgress BatchProgressFunc) ([]interface{}, error) {
+						var itemCb func(int)
+						if onProgress != nil {
+							itemCb = func(completed int) { onProgress(completed, len(payloads)) }
+						}
+						return batcher.BatchCallHook(name, payloads, itemCb)
+					}
+					hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, nil, 50)
+				} else {
+					hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, nil, 50)
+				}
+			}
+		}
+	}
+	return done
+}
+
+// AddDevStartRegistrations wires in what the plugins registered inside
+// onDevServerStart, which runs after they load: hooks for every runtime,
+// and for a Node plugin, its filters, shortcodes and hooks, which it reports
+// only when asked. alloy dev calls it after onDevServerStart, at startup and
+// after a reload (issue #1474).
+func (r *Registry) AddDevStartRegistrations(hooks *HookRegistry) {
+	for i, rt := range r.runtimes {
+		if nr, ok := rt.(*NodeRuntime); ok {
+			if err := nr.RefreshRegistrations(); err != nil {
+				hooks.addWarning(fmt.Sprintf("plugin %s: reading registrations after onDevServerStart: %v", r.runtimeNames[i], err))
+				continue
+			}
+		}
+		r.hookNames[i] = r.registerHooks(rt, r.runtimeNames[i], hooks, r.hookNames[i])
+	}
 }
