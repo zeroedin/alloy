@@ -537,7 +537,11 @@ alloy.hook("onFileChanged", {}, (events) => {
 
 `restart` must be a boolean. Non-boolean values are dropped with a warning.
 
-If the restart fails, `alloy dev` shows the error and skips the rebuild for that change. If it keeps failing on every change, restart `alloy dev`.
+Limits of `restart`:
+
+- **It takes effect only on a change that rebuilds.** On a change that is only copied, such as a passthrough, static or asset file, return it together with `invalidateByDependency`, which makes the change rebuild.
+- **A restart loads the plugin files again, but doesn't run `onDevServerStart`.** Anything the plugin registered there is gone until the next full rebuild, for example when you save a plugin file. Register when the plugin loads (see `onDevServerStart`).
+- **If the restart fails,** `alloy dev` shows the error and skips the rebuild for that change. The plugin is then left without a running Node process, and is skipped without further errors: its filters and shortcodes return their input unchanged, and its hooks, `onFileChanged` included, don't run. It comes back with the next full rebuild, for example when you save a plugin file.
 
 ### onBuildComplete
 

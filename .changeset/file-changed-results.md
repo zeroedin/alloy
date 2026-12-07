@@ -10,3 +10,5 @@ With a page hook that reads `elements/tag.txt` and declares it with `addDependen
 |---|---|---|
 | start, `elements/tag.txt` holds `one` | `TAG:one` | `TAG:one` |
 | change `elements/tag.txt` to `two` | `TAG:one` | `TAG:two` |
+
+`restart: true` has limits, now in the hooks docs under `onFileChanged`. It only takes effect on a change that rebuilds, so return it with `invalidateByDependency` for a passthrough file. A restart doesn't run `onDevServerStart` again. And if a restart fails, the plugin is skipped without further errors until the next full rebuild, for example when you save a plugin file.
