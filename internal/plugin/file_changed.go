@@ -1,6 +1,10 @@
 package plugin
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/zeroedin/alloy/internal/ordered"
+)
 
 // FileChangedResult holds the structured return value from an onFileChanged
 // hook. Nil when the plugin returns nil, non-map, or a map with no
@@ -17,6 +21,11 @@ type FileChangedResult struct {
 func ParseFileChangedResult(result interface{}) *FileChangedResult {
 	if result == nil {
 		return nil
+	}
+	// A JS plugin's result comes back as an *ordered.Map, with or without
+	// Node (issue #1374), so read it as a plain map (issue #1500).
+	if om, ok := result.(*ordered.Map); ok {
+		result = om.ToGoMap()
 	}
 	m, ok := result.(map[string]interface{})
 	if !ok {
