@@ -1699,6 +1699,8 @@ pageDependencies:
 
 **`restart: true` — Node bridge restart.** When dependency files are JS modules that were `import()`-ed by the plugin, Node's ESM module cache holds stale references. `restart: true` tells Alloy to restart the Node bridge subprocess before running the incremental rebuild, so the plugin re-imports fresh module code. This is only needed when the plugin executes dependency files as code (e.g., SSR importing component definitions). Plugins that read dependency files from disk via `fs.readFile()` (Sass, i18n, etc.) do not need restart — they get fresh content on the next invocation automatically.
 
+**A restart that fails skips that change's rebuild (known limit, issue #1492).** `alloy dev` shows the error in the overlay and doesn't rebuild. Even a full rebuild that was due waits. Alloy doesn't recover from a restart that fails on every change, for example after a failed plugin reload kept plugins that point at a deleted file: the full rebuild that would load the plugins fresh never runs, and `alloy dev` has to be restarted. Decided on #1492 to document it rather than change it; the hooks docs say so under `onFileChanged`.
+
 **Dependency tracking is independent of virtual page dependency tracking (issue #1058).** Virtual page dependencies are declared in `onPagesReady` via the `dependencies` field on virtual page objects and tracked via `TrackVirtualDependency`/`InvalidatedVirtualPages`. Content page dependencies are declared in per-page hooks via `addDependencies` and tracked via `TrackDependency`/`PagesForDependency`. Both use reverse maps in the cache but are stored separately and cleared independently.
 
 ### Memory Efficiency — BuildResult.RenderedContent (issue #1098)
