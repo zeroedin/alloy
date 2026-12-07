@@ -285,6 +285,53 @@ export default function(alloy) {
 		}
 	}
 
+	// Wiring in what onDevServerStart registered must not wire a plugin's
+	// load-time hooks in a second time: each still runs once per page.
+	for _, kind := range []struct {
+		name string
+		node bool
+	}{{"a JS plugin without Node", false}, {"a Node plugin", true}} {
+		for _, reload := range []bool{false, true} {
+			kind, reload := kind, reload
+			when := "after startup"
+			if reload {
+				when = "after a reload"
+			}
+			It("runs a hook "+kind.name+" registers when it loads once per page, "+when, func() {
+				if kind.node {
+					if _, err := exec.LookPath("node"); err != nil {
+						Skip("node is not installed")
+					}
+				}
+				once := func(version string) string {
+					src := `export default function(alloy) {
+  alloy.hook("onDevServerStart", {}, () => {});
+  alloy.hook("onPageRendered", {}, (page) => { page.html += "` + version + `-ONCE"; return page; });
+}
+`
+					if kind.node {
+						src = "export const runtime = \"node\";\n" + src
+					}
+					return src
+				}
+				root := newSite("---\ntitle: Home\n---\nv1\n")
+				write(root, "plugins/once.js", once("O1"))
+				r := dev(root)
+				version := "O1"
+				if reload {
+					version = "O2"
+					write(root, "plugins/once.js", once("O2"))
+					Eventually(r.out, 30*time.Second).Should(gbytes.Say(`rebuild complete\n`),
+						"the plugin edit runs a full rebuild")
+				}
+				write(root, "content/index.md", "---\ntitle: Home\n---\nedited\n")
+				body := page(r, "edited")
+				Expect(strings.Count(body, version+"-ONCE")).To(Equal(1),
+					"a hook the plugin registered when it loaded must run once per page, not once per wiring:\n%s", body)
+			})
+		}
+	}
+
 	// A hook that runs past the plugin timeout keeps running inside alloy,
 	// after the rebuild that called it has finished. Ctrl-C must still end
 	// alloy dev cleanly while it does.
