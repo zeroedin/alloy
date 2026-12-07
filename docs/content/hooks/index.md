@@ -568,6 +568,37 @@ alloy.hook("onDevServerStart", {}, (config) => {
 });
 ```
 
+#### Register when the plugin loads
+
+Register filters, shortcodes and hooks when the plugin loads, and use `onDevServerStart` only to prepare the data they use. Alloy waits for `onDevServerStart` up to the plugin timeout (`plugins.timeout`, 5 seconds by default), then reads what each plugin has registered. A hook that is still running after that, and registers something then, races Alloy reading those registrations, and can crash `alloy dev`.
+
+So instead of registering a filter after slow work:
+
+```javascript
+alloy.hook("onDevServerStart", {}, async () => {
+  const prices = await fetchPrices();          // slow
+  alloy.filter("price", (id) => prices[id]);   // registered late
+});
+```
+
+register it at once, and let the slow work fill in its data:
+
+```javascript
+export default function (alloy) {
+  let prices = {};
+
+  alloy.filter("price", (id) => prices[id] ?? "");
+
+  alloy.hook("onDevServerStart", {}, async () => {
+    prices = await fetchPrices();
+  });
+}
+```
+
+With a page that prints `Widget: {{ "widget" | price }}`, the first page `alloy dev` builds prints `Widget: `, since the data isn't there yet. After the next edit, it prints `Widget: $9.99`.
+
+`onDevServerStart` fires only under `alloy dev`, so `alloy build` never fills in data prepared there. Load data a build needs when the plugin loads, or in a build hook.
+
 ## Dependency Tracking
 
 Both `onContentTransformed` and `onPageRendered` accept `addDependencies` in their return values, which drives targeted incremental rebuilds during `alloy dev`:
