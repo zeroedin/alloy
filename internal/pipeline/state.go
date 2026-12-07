@@ -81,9 +81,9 @@ func DiscoverPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistry
 		registry.SetWASMCacheDir(resolveDir(cfg.ProjectRoot, ".alloy/wasm-cache"))
 	}
 	var warnings []string
-	if err := registry.DiscoverPlugins(); err != nil {
-		warnings = append(warnings, fmt.Sprintf("plugin discovery: %v", err))
-	}
+	// A plugins folder that can't be read is in registry.LoadErrors, which
+	// fails the build (issue #1487).
+	_ = registry.DiscoverPlugins()
 	for _, w := range registry.LoadPlugins(hooks) {
 		warnings = append(warnings, w)
 	}

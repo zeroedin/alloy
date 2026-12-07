@@ -91,6 +91,7 @@ type Registry struct {
 	wasmCacheDir   string                  // persistent compilation cache for WASM modules
 	wasmCache      wazero.CompilationCache // shared cache, closed in Close()
 	loadErrors     []error                 // plugins that failed to load (issue #1468)
+	discoverErr    error                   // the plugins folder couldn't be read (issue #1487)
 	runtimeNames   []string                // each runtime's plugin name, as runtimes
 	hookNames      []map[string]bool       // each runtime's hooks wired in so far, as runtimes
 }
@@ -138,12 +139,16 @@ var supportedExtensions = map[string]bool{
 
 // DiscoverPlugins scans the plugins directory and loads plugins by file extension.
 func (r *Registry) DiscoverPlugins() error {
+	r.discoverErr = nil
 	entries, err := os.ReadDir(r.pluginsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("reading plugins directory: %w", err)
+		// A plugins folder that exists but can't be read fails the build,
+		// as a plugin that fails to load does (issue #1487).
+		r.discoverErr = fmt.Errorf("reading plugins folder: %w", err)
+		return r.discoverErr
 	}
 
 	var discovered []PluginInfo
@@ -570,9 +575,14 @@ func evalQuickJS(rt *QuickJSRuntime, path string) error {
 
 // LoadErrors returns the plugins that failed to load in the last
 // InitRuntimes and LoadPlugins, one error each, naming the file and why
-// (issue #1468). A build fails on any of them.
+// (issue #1468). A plugins folder the last DiscoverPlugins couldn't read
+// comes first (issue #1487). A build fails on any of them.
 func (r *Registry) LoadErrors() []error {
-	return append([]error(nil), r.loadErrors...)
+	var errs []error
+	if r.discoverErr != nil {
+		errs = append(errs, r.discoverErr)
+	}
+	return append(errs, r.loadErrors...)
 }
 
 // loadFailure records a file in plugins/ that failed to load, and returns
