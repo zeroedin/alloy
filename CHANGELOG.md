@@ -1,3 +1,81 @@
+## v0.11.0 (2026-12-07)
+
+### Minor Changes
+
+- **Breaking:** A plugin that fails to load now fails the build, and the error names the file and why. Before, Alloy logged a warning, built the site without the plugin and exited 0, so every filter, shortcode and hook it registered was silently missing.
+
+  With `plugins/shout.js` holding a syntax error:
+
+  ```text
+  # before: exit 0
+  warning: plugin shout: eval failed: shout.js: SyntaxError: Unexpected token ';'
+      at shout.js:2:25
+  [alloy] Built 1 pages in 783ms
+
+  # now: exit 1
+  Error: plugin shout.js: eval failed: shout.js: SyntaxError: Unexpected token ';'
+      at shout.js:2:25
+  ```
+
+  This covers a plugin with a syntax error, a Node plugin when Node isn't installed or when an import fails, a `.wasm` file that isn't WebAssembly, and a `.wasm` plugin with an `alloc` export that fails to instantiate. `alloy build` exits 1. `alloy serve` stops with exit code 1, at startup or when an edit breaks a plugin. `alloy dev` shows the error in its overlay and loads the plugin once you save the fixed file.
+
+  Two kinds of file in `plugins/` aren't plugins, so they stay a warning and the build goes on: a `.js` or `.ts` file with no default export, and a valid `.wasm` file with no `alloc` export. The JavaScript engine decides what a default export is: one in a comment or a string doesn't count, and `export { plugin as default }` does. Alloy runs each file to find its default export, so a `.js` or `.ts` file fails the build when Alloy can't tell whether it's a plugin: it doesn't parse, it throws when it runs, or it runs on QuickJS (it has no `export const runtime = "node"`) and imports anything, even `node:fs` or a file next to it. A default export that isn't a function fails the build too. **Move helper files into a subfolder of `plugins/`,** such as `plugins/lib/`. Alloy never loads files in subfolders, and a plugin can still import them:
+
+  ```javascript
+  // plugins/tags.js
+  import { tag } from "./lib/util.js";
+  export const runtime = "node";
+  export default function (alloy) {
+    alloy.filter("tag", tag);
+  }
+  ```
+
+  A helper left directly in `plugins/` that runs cleanly, with no imports on QuickJS, builds as before, with a warning that names it:
+
+  ```text
+  warning: plugin util.js: not loaded, it has no default export (move a helper file into a subfolder of plugins/)
+  ```
+
+### Patch Changes
+
+- `alloy dev` now keeps an edited plugin after you edit a page. Saving a plugin rebuilt the site with the new code, but the next content edit rendered with the plugin as it was when `alloy dev` started. A plugin that was broken at startup and fixed later lost its filters, shortcodes and hooks again on the next content edit.
+
+  With `plugins/mark.js` registering a filter `mark` and a page rendering `{{ "x" | mark }}`:
+
+  | Step | Before | Now |
+  |---|---|---|
+  | start, the filter returns `"OLD-" + s` | `OLD-x` | `OLD-x` |
+  | edit the plugin to return `"NEW-" + s` | `NEW-x` | `NEW-x` |
+  | then edit the page | `OLD-x` | `NEW-x` |
+
+  After each full rebuild, `alloy dev` loads the plugins again, runs each one's `onDevServerStart` hook once, and closes the ones it replaces, Node processes included. A filter, shortcode or hook a plugin registers inside `onDevServerStart` now works, at startup and after a reload; before, such a hook never ran, and a Node plugin's filter or shortcode was never found. Still, register them when the plugin loads where you can, and use `onDevServerStart` only to prepare data, which a full build never runs: one registered after the plugin timeout can stall or crash `alloy dev` (see "Register when the plugin loads" in the hooks docs). If a reload fails, the error shows in the browser overlay and the next change rebuilds the site and loads the plugins again. Ctrl-C stops `alloy dev` promptly even while a plugin load never finishes, and leaves no Node process behind.
+
+  That includes a JS plugin running without Node or a `.wasm` plugin whose code loops forever. To make that possible, `alloy dev` runs those plugins in a mode where they can be stopped, which makes their code slower than in `alloy build`: in a measurement, a simple filter call took about twice as long, and a filter that loops heavily about eight times as long. Plugin loads took about the same time. Node plugins and `alloy build` are unchanged.
+- `alloy dev` now acts on what a JS plugin's `onFileChanged` hook returns, with or without Node. Before, it ignored the result, so `invalidateByDependency` never rebuilt the pages that depend on the changed files, and `restart: true` never restarted a Node plugin.
+
+  With a page hook that reads `elements/tag.txt` and declares it with `addDependencies`, and an `onFileChanged` hook that returns `{ invalidateByDependency: [...] }` for changes in `elements/`:
+
+  | Step | Before | Now |
+  |---|---|---|
+  | start, `elements/tag.txt` holds `one` | `TAG:one` | `TAG:one` |
+  | change `elements/tag.txt` to `two` | `TAG:one` | `TAG:two` |
+
+  `restart: true` has limits, now in the hooks docs under `onFileChanged`. It only takes effect on a change that rebuilds, so return it with `invalidateByDependency` for a passthrough file. A restart doesn't run `onDevServerStart` again. And if a restart fails, the plugin is skipped without further errors until a later restart succeeds or the next full rebuild, for example when you save a plugin file.
+- A plugins folder that exists but can't be read now fails the build, and the error names the folder and why. Before, Alloy logged a warning, built the site without its plugins and exited 0. This happened when `plugins` was a file instead of a folder, a symlink that loops, or a folder without read permission. A site with no plugins folder still builds as before.
+
+  With `plugins` a file instead of a folder:
+
+  ```text
+  # before: exit 0
+  warning: plugin discovery: reading plugins directory: open /my-site/plugins: not a directory
+  [alloy] Built 1 pages in 1ms
+
+  # now: exit 1
+  Error: reading plugins folder: open /my-site/plugins: not a directory
+  ```
+
+  `alloy serve` stops with exit code 1, and `alloy dev` shows the error in its overlay until the folder is fixed, as for a plugin that fails to load.
+
 ## v0.10.0 (2026-12-05)
 
 ### Minor Changes
