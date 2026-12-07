@@ -359,65 +359,92 @@ func (r *NodeRuntime) EvalFile(path string) error {
 
 	// Parse discovered registrations from response
 	if resultMap, ok := resp.Result.(map[string]interface{}); ok {
-		if f, ok := resultMap["filters"].([]interface{}); ok {
-			for _, v := range f {
-				if s, ok := v.(string); ok {
-					r.filters = append(r.filters, s)
-				}
-			}
-		}
-		if s, ok := resultMap["shortcodes"].([]interface{}); ok {
-			for _, v := range s {
-				if str, ok := v.(string); ok {
-					r.shortcodes = append(r.shortcodes, str)
-				}
-			}
-		}
-		if h, ok := resultMap["hooks"].([]interface{}); ok {
-			for _, v := range h {
-				if s, ok := v.(string); ok {
-					r.hooks = append(r.hooks, s)
-				}
-			}
-		}
-		if hs, ok := resultMap["hookScopes"].(map[string]interface{}); ok {
-			if r.hookScopes == nil {
-				r.hookScopes = make(map[string]*HookScope)
-				r.hookPriorities = make(map[string]int)
-			}
-			for name, scopeVal := range hs {
-				scopeMap, ok := scopeVal.(map[string]interface{})
-				if !ok {
-					continue
-				}
-				if p, ok := scopeMap["priority"].(float64); ok {
-					r.hookPriorities[name] = int(p)
-				}
-				scope, err := parseScopeMap(scopeMap)
-				if err != nil {
-					log.Printf("warning: plugin hook %s: invalid scope map, using default scope: %v", name, err)
-					r.hookScopes[name] = &HookScope{Pages: PagesScope{Mode: PagesScopeAll}}
-					continue
-				}
-				r.hookScopes[name] = scope
-			}
-		}
-		if sr, ok := resultMap["sources"].([]interface{}); ok {
-			for _, v := range sr {
-				if s, ok := v.(string); ok {
-					r.sources = append(r.sources, s)
-				}
-			}
-		}
-		if ws, ok := resultMap["warnings"].([]interface{}); ok {
-			for _, w := range ws {
-				if s, ok := w.(string); ok {
-					r.evalWarnings = append(r.evalWarnings, s)
-				}
+		r.addRegistrations(resultMap)
+	}
+
+	return nil
+}
+
+// addRegistrations adds the filters, shortcodes, hooks, hook scopes, sources
+// and warnings a bridge response lists.
+func (r *NodeRuntime) addRegistrations(resultMap map[string]interface{}) {
+	if f, ok := resultMap["filters"].([]interface{}); ok {
+		for _, v := range f {
+			if s, ok := v.(string); ok {
+				r.filters = append(r.filters, s)
 			}
 		}
 	}
+	if s, ok := resultMap["shortcodes"].([]interface{}); ok {
+		for _, v := range s {
+			if str, ok := v.(string); ok {
+				r.shortcodes = append(r.shortcodes, str)
+			}
+		}
+	}
+	if h, ok := resultMap["hooks"].([]interface{}); ok {
+		for _, v := range h {
+			if s, ok := v.(string); ok {
+				r.hooks = append(r.hooks, s)
+			}
+		}
+	}
+	if hs, ok := resultMap["hookScopes"].(map[string]interface{}); ok {
+		if r.hookScopes == nil {
+			r.hookScopes = make(map[string]*HookScope)
+			r.hookPriorities = make(map[string]int)
+		}
+		for name, scopeVal := range hs {
+			scopeMap, ok := scopeVal.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if p, ok := scopeMap["priority"].(float64); ok {
+				r.hookPriorities[name] = int(p)
+			}
+			scope, err := parseScopeMap(scopeMap)
+			if err != nil {
+				log.Printf("warning: plugin hook %s: invalid scope map, using default scope: %v", name, err)
+				r.hookScopes[name] = &HookScope{Pages: PagesScope{Mode: PagesScopeAll}}
+				continue
+			}
+			r.hookScopes[name] = scope
+		}
+	}
+	if sr, ok := resultMap["sources"].([]interface{}); ok {
+		for _, v := range sr {
+			if s, ok := v.(string); ok {
+				r.sources = append(r.sources, s)
+			}
+		}
+	}
+	if ws, ok := resultMap["warnings"].([]interface{}); ok {
+		for _, w := range ws {
+			if s, ok := w.(string); ok {
+				r.evalWarnings = append(r.evalWarnings, s)
+			}
+		}
+	}
+}
 
+// RefreshRegistrations asks the bridge for everything the plugin has
+// registered so far, and replaces the names this runtime reports with it.
+// The plugin's onDevServerStart hook runs after its load and can register
+// more (issue #1474).
+func (r *NodeRuntime) RefreshRegistrations() error {
+	if r.bridge == nil {
+		return nil
+	}
+	resp, err := r.bridge.Send(&Message{Type: "registrations"})
+	if err != nil {
+		return err
+	}
+	resultMap, ok := resp.Result.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("unexpected registrations response: %T", resp.Result)
+	}
+	r.filters, r.shortcodes, r.hooks, r.sources = nil, nil, nil, nil
+	r.addRegistrations(resultMap)
 	return nil
 }
 
@@ -786,6 +813,39 @@ type NodeBridge struct {
 	mu          sync.Mutex
 	nextID      int
 	scriptPath  string
+
+	// stopMu serializes Stop, which StopAllNodeBridges can call from
+	// another goroutine while a request holds mu (issue #1474).
+	stopMu sync.Mutex
+}
+
+// liveBridges holds every running Node bridge, so StopAllNodeBridges can
+// stop one whose request never returns (issue #1474).
+var liveBridges = struct {
+	sync.Mutex
+	set map[*NodeBridge]struct{}
+}{set: map[*NodeBridge]struct{}{}}
+
+// StopAllNodeBridges kills every running Node bridge, in parallel, without
+// waiting for its process to exit on its own. A request in progress on one
+// of them returns an error. alloy dev calls it at exit when a plugin load
+// never finishes (issue #1474).
+func StopAllNodeBridges() {
+	liveBridges.Lock()
+	bridges := make([]*NodeBridge, 0, len(liveBridges.set))
+	for b := range liveBridges.set {
+		bridges = append(bridges, b)
+	}
+	liveBridges.Unlock()
+	var wg sync.WaitGroup
+	for _, b := range bridges {
+		wg.Add(1)
+		go func(b *NodeBridge) {
+			defer wg.Done()
+			b.stop(0)
+		}(b)
+	}
+	wg.Wait()
 }
 
 func pidFilePath(projectRoot string) string {
@@ -879,6 +939,9 @@ func (b *NodeBridge) Start() error {
 	addPIDToFile(b.projectRoot, b.cmd.Process.Pid)
 
 	b.state = BridgeRunning
+	liveBridges.Lock()
+	liveBridges.set[b] = struct{}{}
+	liveBridges.Unlock()
 	return nil
 }
 
@@ -1054,12 +1117,23 @@ func (b *NodeBridge) Send(msg *Message) (*Message, error) {
 
 // Stop gracefully shuts down the Node subprocess and its process group.
 func (b *NodeBridge) Stop() error {
+	return b.stop(5 * time.Second)
+}
+
+// stop ends the bridge, giving the Node process up to grace to exit on its
+// own before it is killed.
+func (b *NodeBridge) stop(grace time.Duration) error {
+	b.stopMu.Lock()
+	defer b.stopMu.Unlock()
+	liveBridges.Lock()
+	delete(liveBridges.set, b)
+	liveBridges.Unlock()
 	if b.stdin != nil {
 		b.stdin.Close()
 	}
 	if b.cmd != nil && b.cmd.Process != nil {
 		pid := b.cmd.Process.Pid
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), grace)
 		defer cancel()
 		done := make(chan error, 1)
 		go func() { done <- b.cmd.Wait() }()
@@ -1079,6 +1153,7 @@ func (b *NodeBridge) Stop() error {
 	}
 	if b.scriptPath != "" {
 		os.Remove(b.scriptPath)
+		b.scriptPath = ""
 	}
 	b.state = BridgeStopped
 	return nil

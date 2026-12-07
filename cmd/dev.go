@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,12 @@ func newDevCommand() *cobra.Command {
 		Use:   "dev",
 		Short: "Start the development server",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// First, before any plugin loads, so Ctrl-C can stop a plugin
+			// that runs inside alloy (issue #1474). qjs compiles QuickJS
+			// once per process with the stop setting of the first runtime;
+			// calling this first keeps that to one compile, instead of a
+			// recompile when the setting changes.
+			plugin.EnableStoppablePlugins()
 			cfg, err := loadRequiredConfig(cmd)
 			if err != nil {
 				return err
@@ -149,7 +156,24 @@ func newDevCommand() *cobra.Command {
 			// Set up plugin hooks for dev server — uses the same init path as Build()
 			// so WASM cache, conflict detection, and path resolution are consistent.
 			registry, hooks, pluginWarnings := pipeline.DiscoverPlugins(cfg)
-			defer registry.Close()
+			// A full rebuild replaces the registry (issue #1474), so close
+			// the one in use at exit, not the one loaded here. Each rebuild
+			// holds rebuildMu, and closing the watcher doesn't wait for one
+			// in progress, so this waits for it first. A rebuild that starts
+			// after this close finds devClosed set and does nothing, so none
+			// uses the closed registry or swaps in a new one.
+			var rebuildMu sync.Mutex
+			devClosed := false
+			defer func() {
+				lockRebuildAtExit(&rebuildMu)
+				defer rebuildMu.Unlock()
+				devClosed = true
+				// A hook that ran past its timeout can still be running,
+				// holding its runtime, after its rebuild ended; Close would
+				// wait on it forever (issue #1474).
+				plugin.StopInProcessPlugins()
+				registry.Close()
+			}()
 			for _, w := range pluginWarnings {
 				log.Printf("warning: %s", w)
 			}
@@ -159,6 +183,9 @@ func newDevCommand() *cobra.Command {
 			if _, err := hooks.RunWithTimeout(plugin.OnDevServerStart, cfg); err != nil {
 				log.Printf("warning: plugin hook onDevServerStart: %v", err)
 			}
+			// The hook can register filters, shortcodes and hooks; wire
+			// them in before the state is built (issue #1474).
+			registry.AddDevStartRegistrations(hooks)
 
 			// Create cached pipeline state for incremental rebuilds —
 			// avoids re-discovering plugins and re-creating the engine on every file change
@@ -180,6 +207,11 @@ func newDevCommand() *cobra.Command {
 
 			// Set up file watcher for live rebuild
 			watcher := startWatcher(cfg, srv, func(events []server.ChangeEvent, rebuildScope server.RebuildScope) {
+				rebuildMu.Lock()
+				defer rebuildMu.Unlock()
+				if devClosed {
+					return
+				}
 				// Process onFileChanged return value for dependency-based
 				// invalidation and Node bridge restart (issue #1100).
 				var depInvalidPaths []string
@@ -374,6 +406,25 @@ func newDevCommand() *cobra.Command {
 								copyOrigins = map[string]string{}
 							}
 						}
+						// Later incremental rebuilds use the plugins as this
+						// Build loaded them, not the ones from startup: an
+						// edited plugin's new code, or a plugin that was broken
+						// and is fixed now (issue #1474).
+						newRegistry, newHooks, newPS, reloadErr := reloadDevPlugins(cfg)
+						if reloadErr != nil {
+							// A failed reload is a failed rebuild: the overlay
+							// shows why, and the next change runs a full rebuild
+							// that loads the plugins again (issue #1474).
+							fullBuildFailed = true
+							log.Printf("rebuild failed: %v", reloadErr)
+							srv.Overlay().SetErrors([]server.BuildError{
+								{Message: reloadErr.Error(), Stage: "rebuild"},
+							})
+							srv.BroadcastReload()
+							return
+						}
+						registry.Close()
+						registry, hooks, ps = newRegistry, newHooks, newPS
 						// The full Build rendered every page; drop any recovery
 						// still pending in the reused state. Whether the Build
 						// itself lacked folder data is in its cache (#1306, #1324).
@@ -624,4 +675,66 @@ func releaseClaim(claims []validation.OutputPathEntry, origins map[string]string
 		kept = append(kept, c)
 	}
 	return kept, origins
+}
+
+// reloadDevPlugins loads the plugins again after a full rebuild and builds
+// a pipeline state with them, so alloy dev's incremental rebuilds use the
+// plugins as last loaded (issue #1474). The caller swaps them in and closes
+// the registry they replace, with its Node processes. The reloaded plugins
+// get onDevServerStart, as at startup. If a plugin fails to load or the
+// state can't be built, it closes the new registry and returns the error,
+// and the caller treats it as a failed rebuild.
+func reloadDevPlugins(cfg *config.Config) (*plugin.Registry, *plugin.HookRegistry, *pipeline.PipelineState, error) {
+	// The full Build that came before already logged these warnings.
+	newRegistry, newHooks, _ := pipeline.DiscoverPlugins(cfg)
+	if errs := newRegistry.LoadErrors(); len(errs) > 0 {
+		newRegistry.Close()
+		return nil, nil, nil, fmt.Errorf("reloading plugins: %w", errors.Join(errs...))
+	}
+	// Each copy of a plugin dev loads gets onDevServerStart once, so a
+	// reloaded plugin starts from the same state as at startup. It runs
+	// before the state is built, as at startup, so a filter or shortcode
+	// the hook registers reaches the new template engine.
+	if _, err := newHooks.RunWithTimeout(plugin.OnDevServerStart, cfg); err != nil {
+		log.Printf("warning: plugin hook onDevServerStart: %v", err)
+	}
+	newRegistry.AddDevStartRegistrations(newHooks)
+	newPS, err := pipeline.InitPipelineState(cfg, newRegistry, newHooks)
+	if err != nil {
+		newRegistry.Close()
+		return nil, nil, nil, fmt.Errorf("reloading plugins: %w", err)
+	}
+	return newRegistry, newHooks, newPS, nil
+}
+
+// lockRebuildAtExit takes the rebuild lock when alloy dev exits. A rebuild
+// in progress holds it, and one stuck on a plugin load that never finishes
+// would hold it forever, so if the lock isn't free within a second, it
+// stops every plugin: it stops each Node bridge, and the plugin code
+// running inside alloy, on QuickJS or as a .wasm plugin. The stuck load
+// then returns an error. The rebuild goes on to the next plugin, whose load
+// can start a bridge and get stuck too, so it stops the bridges again every
+// 100ms until the rebuild ends and the lock frees (issue #1474).
+func lockRebuildAtExit(mu *sync.Mutex) {
+	locked := make(chan struct{})
+	go func() {
+		mu.Lock()
+		close(locked)
+	}()
+	select {
+	case <-locked:
+		return
+	case <-time.After(time.Second):
+	}
+	plugin.StopInProcessPlugins()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		plugin.StopAllNodeBridges()
+		select {
+		case <-locked:
+			return
+		case <-tick.C:
+		}
+	}
 }

@@ -87,3 +87,24 @@ func SetBeforeHookResult(f func(ctx context.Context, ch interface{})) func() {
 func (r *WASMRuntime) HoldsCompilationCache() bool {
 	return r.cache != nil
 }
+
+// ResetInProcessStop puts the in-process plugin stop back to how a process
+// starts: not enabled and not stopped, so one spec's stop doesn't reach the
+// next (issue #1474).
+func ResetInProcessStop() {
+	inProcessStop.Lock()
+	defer inProcessStop.Unlock()
+	inProcessStop.enabled = false
+	inProcessStop.ctx, inProcessStop.cancel = context.Background(), func() {}
+}
+
+// MemoryByte returns the byte at offset in the module's memory. A spec's
+// looping .wasm function writes there before it loops, so the spec knows the
+// call is running (issue #1474).
+func (r *WASMRuntime) MemoryByte(offset uint32) byte {
+	if r.mod == nil || r.mod.Memory() == nil {
+		return 0
+	}
+	b, _ := r.mod.Memory().ReadByte(offset)
+	return b
+}

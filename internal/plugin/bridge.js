@@ -176,6 +176,22 @@ async function handleMessage(msg) {
         });
         break;
       }
+      case 'registrations': {
+        // Everything registered so far, including inside onDevServerStart,
+        // which runs after the plugin loads (issue #1474).
+        sendMessage({
+          id: msg.id,
+          result: {
+            filters: Object.keys(filters),
+            shortcodes: Object.keys(shortcodes),
+            hooks: Object.keys(hooks),
+            hookScopes: hookScopes,
+            sources: Object.keys(sources),
+            warnings: warnings.splice(0),
+          },
+        });
+        break;
+      }
       case 'filter': {
         const fn = filters[msg.name];
         if (!fn) { sendMessage({ id: msg.id, error: `filter "${msg.name}" not found` }); return; }

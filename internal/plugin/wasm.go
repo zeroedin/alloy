@@ -69,9 +69,39 @@ func NewQuickJSRuntime() *QuickJSRuntime {
 	}
 }
 
+// qjsBuild records which stop setting qjs last compiled QuickJS with. qjs
+// compiles QuickJS once per process and gives every later runtime that
+// build, so a runtime made stoppable after a plain one was made would not
+// stop (issue #1474).
+var qjsBuild struct {
+	sync.Mutex
+	built, stoppable bool
+}
+
+// newQJSRuntime makes a qjs runtime that is stoppable when
+// EnableStoppablePlugins was called, recompiling QuickJS when the setting
+// differs from the last build.
+func newQJSRuntime() (*qjs.Runtime, error) {
+	ctx, stoppable := stopContext()
+	var opt qjs.Option
+	if stoppable {
+		opt.Context = ctx
+		opt.CloseOnContextDone = true
+	}
+	qjsBuild.Lock()
+	defer qjsBuild.Unlock()
+	opt.DisableBuildCache = qjsBuild.built && qjsBuild.stoppable != stoppable
+	rt, err := qjs.New(opt)
+	if err == nil {
+		qjsBuild.built, qjsBuild.stoppable = true, stoppable
+	}
+	return rt, err
+}
+
 // Init initializes the QuickJS instance via wazero.
-func (r *QuickJSRuntime) Init() error {
-	rt, err := qjs.New()
+func (r *QuickJSRuntime) Init() (err error) {
+	defer recoverStopped(&err)
+	rt, err := newQJSRuntime()
 	if err != nil {
 		return fmt.Errorf("initializing QuickJS runtime: %w", err)
 	}
@@ -239,9 +269,10 @@ func (r *QuickJSRuntime) Init() error {
 // SetSiteData makes site data available as alloy.data in the JS context.
 // Data is JSON-serialized from Go and parsed in JS. The resulting object
 // is frozen to prevent cross-plugin mutation.
-func (r *QuickJSRuntime) SetSiteData(data map[string]interface{}) error {
+func (r *QuickJSRuntime) SetSiteData(data map[string]interface{}) (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	if !r.initialized {
 		return fmt.Errorf("quickjs runtime not initialized — call Init() first")
 	}
@@ -281,9 +312,10 @@ func (r *QuickJSRuntime) IsInitialized() bool {
 // with no default export is still evaluated, without error, and
 // HasDefaultExport then reports false: the file isn't a plugin. A default
 // export that isn't a function is an error (issue #1468).
-func (r *QuickJSRuntime) EvalFile(path string) error {
+func (r *QuickJSRuntime) EvalFile(path string) (err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	name := filepath.Base(path)
 	if r.rt == nil {
 		return fmt.Errorf("%s: runtime is closed", name)
@@ -350,9 +382,10 @@ func (r *QuickJSRuntime) HasDefaultExport() bool {
 // CallFilter calls a registered filter function by name with an input value.
 // The filter function is invoked in the QuickJS VM and the result is
 // converted back to a Go value.
-func (r *QuickJSRuntime) CallFilter(name string, input interface{}, args ...interface{}) (interface{}, error) {
+func (r *QuickJSRuntime) CallFilter(name string, input interface{}, args ...interface{}) (_ interface{}, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	if r.rt == nil {
 		return input, nil
 	}
@@ -473,9 +506,10 @@ func jsValueToGo(v *qjs.Value) interface{} {
 
 // CallShortcode calls a registered shortcode function by name with args and inner content.
 // The shortcode function is invoked in the QuickJS VM with an array of string arguments.
-func (r *QuickJSRuntime) CallShortcode(name string, args []string, innerContent string) (string, error) {
+func (r *QuickJSRuntime) CallShortcode(name string, args []string, innerContent string) (_ string, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer recoverStopped(&err)
 	if r.rt == nil {
 		return innerContent, nil
 	}
@@ -520,6 +554,13 @@ func (r *QuickJSRuntime) CallShortcode(name string, args []string, innerContent 
 func (r *QuickJSRuntime) CallHook(name string, payload interface{}) (interface{}, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.callHookStoppable(name, payload)
+}
+
+// callHookStoppable runs callHookLocked, turning a stopped runtime's panic
+// into an error (issue #1474). The caller holds r.mu.
+func (r *QuickJSRuntime) callHookStoppable(name string, payload interface{}) (_ interface{}, err error) {
+	defer recoverStopped(&err)
 	return r.callHookLocked(name, payload)
 }
 
@@ -534,7 +575,9 @@ func (r *QuickJSRuntime) BatchCallHook(name string, payloads []interface{}, onPr
 	defer r.mu.Unlock()
 	results := make([]interface{}, len(payloads))
 	for i, p := range payloads {
-		result, err := r.callHookLocked(name, p)
+		// Only the hook call is recovered: a panic in onProgress is the
+		// caller's and goes on.
+		result, err := r.callHookStoppable(name, p)
 		if err != nil {
 			return nil, fmt.Errorf("item %d: %w", i, err)
 		}
@@ -1010,7 +1053,13 @@ func (r *QuickJSRuntime) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.rt != nil {
-		r.rt.Close()
+		// A stopped runtime can't run its own cleanup; its memory goes
+		// with it (issue #1474).
+		var err error
+		func() {
+			defer recoverStopped(&err)
+			r.rt.Close()
+		}()
 		r.rt = nil
 		r.ctx = nil
 		r.initialized = false
@@ -1077,9 +1126,9 @@ func (r *WASMRuntime) LoadModule(path string) error {
 	r.modulePath = path
 	r.moduleName = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 
-	ctx := context.Background()
+	ctx, stoppable := stopContext()
 
-	rtConfig := wazero.NewRuntimeConfig()
+	rtConfig := wazero.NewRuntimeConfig().WithCloseOnContextDone(stoppable)
 	if r.sharedCache != nil {
 		rtConfig = rtConfig.WithCompilationCache(r.sharedCache)
 	} else if r.cacheDir != "" {
@@ -1124,6 +1173,10 @@ func (r *WASMRuntime) LoadModule(path string) error {
 	if err != nil {
 		r.exports = make(map[string]bool)
 		r.Close()
+		// A start function the stop ended says so, as a call does (issue #1474).
+		if stoppedCall(ctx, err) {
+			err = errPluginStopped
+		}
 		return fmt.Errorf("instantiating WASM module %s: %w", filepath.Base(path), err)
 	}
 
@@ -1212,12 +1265,12 @@ func (r *WASMRuntime) validateExportSignatures() error {
 // readLastError calls the last_error() export, unpacks the packed i64 result,
 // and reads the error message from WASM memory. Returns ("", false) if
 // last_error is not exported or returns no message.
-func (r *WASMRuntime) readLastError() (string, bool) {
+func (r *WASMRuntime) readLastError(ctx context.Context) (string, bool) {
 	lastErrFn := r.mod.ExportedFunction("last_error")
 	if lastErrFn == nil {
 		return "", false
 	}
-	errResults, err := lastErrFn.Call(context.Background())
+	errResults, err := lastErrFn.Call(ctx)
 	if err != nil || len(errResults) < 1 {
 		return "", false
 	}
@@ -1313,9 +1366,16 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 		return nil, fmt.Errorf("wasm module missing alloc export — cannot allocate memory for input")
 	}
 
+	// In alloy dev the call runs with the stop context, so Ctrl-C ends a
+	// filter or hook that never returns (issue #1474).
+	ctx, _ := stopContext()
+
 	inputBytes := []byte(input)
-	allocResult, err := allocFn.Call(context.Background(), uint64(len(inputBytes)))
+	allocResult, err := allocFn.Call(ctx, uint64(len(inputBytes)))
 	if err != nil {
+		if stoppedCall(ctx, err) {
+			return nil, errPluginStopped
+		}
 		return nil, fmt.Errorf("wasm alloc(%d) failed: %w", len(inputBytes), err)
 	}
 	inputPtr := uint32(allocResult[0])
@@ -1324,8 +1384,11 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 		return nil, fmt.Errorf("wasm memory write failed: input (%d bytes) at offset %d exceeds memory", len(inputBytes), inputPtr)
 	}
 
-	results, err := fn.Call(context.Background(), uint64(inputPtr), uint64(len(inputBytes)))
+	results, err := fn.Call(ctx, uint64(inputPtr), uint64(len(inputBytes)))
 	if err != nil {
+		if stoppedCall(ctx, err) {
+			return nil, errPluginStopped
+		}
 		return nil, fmt.Errorf("wasm filter call: %w", err)
 	}
 
@@ -1336,8 +1399,11 @@ func (r *WASMRuntime) callStringFilter(fn api.Function, input string) (interface
 	resultPtr, resultLen := unpackI64(results[0])
 
 	if resultPtr == 0 && resultLen == 0 {
-		if msg, ok := r.readLastError(); ok {
+		if msg, ok := r.readLastError(ctx); ok {
 			return nil, fmt.Errorf("wasm filter error: %s", msg)
+		}
+		if ctx.Err() != nil {
+			return nil, errPluginStopped
 		}
 		return nil, fmt.Errorf("wasm filter returned (0, 0) — plugin execution error")
 	}
@@ -1363,8 +1429,12 @@ func (r *WASMRuntime) CallExportRaw(name string, ptr, length uint32) (string, er
 		return "", fmt.Errorf("export %q not found in %s.wasm", name, r.moduleName)
 	}
 
-	results, err := fn.Call(context.Background(), uint64(ptr), uint64(length))
+	ctx, _ := stopContext()
+	results, err := fn.Call(ctx, uint64(ptr), uint64(length))
 	if err != nil {
+		if stoppedCall(ctx, err) {
+			return "", errPluginStopped
+		}
 		return "", fmt.Errorf("wasm call %q: %w", name, err)
 	}
 
@@ -1375,8 +1445,11 @@ func (r *WASMRuntime) CallExportRaw(name string, ptr, length uint32) (string, er
 	resultPtr, resultLen := unpackI64(results[0])
 
 	if resultPtr == 0 && resultLen == 0 {
-		if msg, ok := r.readLastError(); ok {
+		if msg, ok := r.readLastError(ctx); ok {
 			return "", fmt.Errorf("wasm function %q error: %s", name, msg)
+		}
+		if ctx.Err() != nil {
+			return "", errPluginStopped
 		}
 		return "", fmt.Errorf("wasm function %q returned (0, 0) — plugin execution error", name)
 	}
@@ -1510,6 +1583,9 @@ func (r *WASMRuntime) discoverHooks(ctx context.Context) error {
 
 	results, err := hooksFn.Call(ctx)
 	if err != nil {
+		if stoppedCall(ctx, err) {
+			err = errPluginStopped
+		}
 		return fmt.Errorf("calling hooks() export: %w", err)
 	}
 	if len(results) < 1 {
@@ -1518,8 +1594,12 @@ func (r *WASMRuntime) discoverHooks(ctx context.Context) error {
 
 	ptr, length := unpackI64(results[0])
 	if ptr == 0 && length == 0 {
-		if msg, ok := r.readLastError(); ok {
+		if msg, ok := r.readLastError(ctx); ok {
 			return fmt.Errorf("hooks() export failed: %s", msg)
+		}
+		// A stop during last_error() leaves no message; the load failed.
+		if ctx.Err() != nil {
+			return fmt.Errorf("hooks() export interrupted: %w", errPluginStopped)
 		}
 		return nil
 	}

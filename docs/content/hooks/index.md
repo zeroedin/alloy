@@ -560,6 +560,8 @@ Plugins that need page output should read from the output directory on disk — 
 
 Fires when the dev server starts. Return values are ignored. The payload is the full site configuration object — there is no field with the server address.
 
+After a full rebuild, such as when you save a plugin file, `alloy dev` loads the plugins again, and each reloaded plugin gets `onDevServerStart` once too, so it starts from the same state as at startup. A full rebuild renders with its own copies of the plugins, which don't get the hook; the next content edit renders with the reloaded ones.
+
 ```javascript
 alloy.hook("onDevServerStart", {}, (config) => {
   console.log(`Dev server started for "${config.title}"`);
