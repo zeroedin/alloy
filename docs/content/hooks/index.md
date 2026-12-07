@@ -537,6 +537,8 @@ alloy.hook("onFileChanged", {}, (events) => {
 
 `restart` must be a boolean. Non-boolean values are dropped with a warning.
 
+If the restart fails, `alloy dev` shows the error and skips the rebuild for that change. If it keeps failing on every change, restart `alloy dev`.
+
 ### onBuildComplete
 
 Fires after the build finishes. Return values are ignored.
