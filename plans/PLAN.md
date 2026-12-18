@@ -3112,7 +3112,7 @@ X-Body-Field: html\r\n
   | The bridge doesn't send it | about 8.4s |
   | The same site with no global data | about 6.3s |
 
-  So about 6.3s is the rendering itself, in Node, and the rest is global data crossing the bridge. The output was identical again. #1508 reports 29.5s for a build of an 838-page site on v0.11.0, up from 17.3s on v0.8.0.
+  So about 6.3s is the rendering itself, in Node, and the rest is global data crossing the bridge. The output was identical again. With the fix as merged (#1511), that site builds in about 7.4s, with the same output. #1508 reports 29.5s for a build of an 838-page site on v0.11.0, up from 17.3s on v0.8.0.
 - **What this doesn't cover.** Alloy still sends the front matter to the hook for every page: nearly all of the 1.7s that remain on the first site, and about 2s of the 8.4s on the SSR site. #1508 lists ways to cut that. `.wasm` plugins aren't covered. A JS plugin without Node never made this round trip: with the same hook, the hook stage took about 0.7s on that site.
 
 Tests: `internal/plugin/node_hook_reply_test.go`. The reply-size specs read the bytes the bridge receives through `CountReplyBytes`, a test-only seam in `internal/plugin/export_test.go`.
