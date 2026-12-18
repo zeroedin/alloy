@@ -1625,7 +1625,7 @@ Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 - **Sources:** the values from the last fetch, which is the startup build or the last full rebuild. The rebuild doesn't fetch them again, so it makes no network calls and doesn't call any plugin source. A source's data changes only on a restart or a full rebuild.
 - A source whose `as` is a data file's key replaces that file's data, as in a full build, and counts as a source after a data hook (issue #1396).
 - `onDataFetched` runs again on the reloaded data, as in a full build. It gets each source's value as fetched, not the value the hook returned last time, so a hook that changes a source doesn't apply its change twice.
-- `alloy.data` in QuickJS plugins gets the same data as templates. Node and WASM plugins have no `alloy.data`.
+- `alloy.data` in JS plugins, with or without Node, gets the same data as templates (issue #1509 for Node). WASM plugins have no `alloy.data`.
 - If the data directory is deleted, the sources still stay.
 - The same holds when `alloy dev` starts on a site with no content pages yet, which takes an early return in `Build` (issue #1411).
 
@@ -2878,7 +2878,35 @@ export default function(alloy) {
 
 **Modifying data:** `alloy.data` is read-only — mutations within JS don't propagate back to Go or affect templates. To add or modify data that templates see, use hooks like `onDataFetched` or `onAfterValidation` which receive the data, let you modify it, and return it to the pipeline. See "Data mutation via hooks" in the Lifecycle Events section.
 
-For Node (Tier 3) plugins, `alloy.data` is sent as part of the bridge initialization message after data loading completes.
+**A Node plugin reads site data as `alloy.data` (issue #1509).** A Node plugin gets `alloy.data` too: the data templates read as `site.data`, as a plugin without Node gets it. Before #1509 it was `undefined` in a Node plugin, since `NodeRuntime.SetSiteData` did nothing.
+
+- **Where it works.** Inside filters, shortcodes and hooks, in every Node process Alloy runs the plugin in. A data source runs before the site data exists, so it doesn't see `alloy.data`, as without Node. A build runs `onPageRendered` on a pool of Node processes that start while the site loads, so a process that is ready after the data is set gets it too.
+- **What it holds.** What the pipeline last set: the data files and sources, with what `onDataFetched` hooks changed. A key the data doesn't have reads as `undefined`. While the plugin loads, `alloy.data` itself is `undefined`, as without Node.
+- **It stays current.** `alloy dev` sets the data again after a data file changes, and every Node process gets the new data. A restart asked for by `onFileChanged` (`restart: true`) starts a new Node process, which gets the data too.
+- **It is frozen at every level.** Adding a key, changing a nested value or adding to a nested list throws a `TypeError`, and the data stays as it was. A plugin runs in several Node processes, so a change that went through would show on some pages and not on others.
+
+Why `alloy.data` and not a call such as `alloy.getData("key")`, which #1509 first proposed: both were built as throwaway prototypes and measured, with 838 hook calls on 4 Node processes.
+
+| Site data | What the hook reads on every page | `alloy.data` | `getData` | `getData`, plugin keeps its own copy |
+|---|---|---|---|---|
+| 145 KB | nothing | 0.03s | 0.03s | |
+| 145 KB | a 15 KB key | 0.03s | 0.08s | |
+| 1 MB | a 15 KB key | 0.05s | 0.07s | |
+| 1 MB | a 500 KB key | 0.16s | 0.97s | 0.13s |
+| 10 MB | nothing | 0.81s | 0.03s | |
+| 10 MB | a 15 KB key | 0.71s | 0.08s | |
+| 10 MB | a 5 MB key | 2.4s | 22.3s | 1.7s |
+
+`alloy.data` costs a fixed amount set by the size of the data, and reads are free after that. `getData` costs nothing until it is called, and then by the size of the key on every call, unless the plugin keeps the result. Up to about 1 MB of data the difference is too small to decide it, and `alloy.data` is one way to read data for every kind of JS plugin, with no `await`. `getData` is better for very large data that a plugin reads little of, and it can be added later without breaking anything.
+
+Known limits, the same as without Node unless noted:
+- A change an `onAfterValidation` hook makes to the data isn't in `alloy.data`: the data is set before that hook runs.
+- Without Node, only the top level of `alloy.data` is frozen. A change to a nested value goes through there and later calls see it.
+- If setting the data fails, Alloy logs a warning and goes on, with and without Node. That happens when the data holds a value JSON can't carry, such as `.nan` or `.inf` from a YAML data file, or when a Node process dies before it gets the data. When the data can't be carried, plugins keep what they had: nothing in a build, the previous data in `alloy dev`. A plugin that then reads a key of `alloy.data` it doesn't have fails on that call, so the build still fails, with a less clear error. Failing the build at once would change every kind of plugin, so #1509 leaves it.
+- With 10 MB of data, each Node process holds about 45 MB more memory.
+- About two thirds of the 0.7s it takes to send 10 MB is the bridge's input buffering, which copies everything received so far each time more arrives. That is not specified here.
+
+Tests: `internal/plugin/node_site_data_test.go` and `test/integration/node_site_data_test.go`.
 
 #### WASM Plugins (Compiled)
 

@@ -224,6 +224,50 @@ export default function(alloy) {
 
 This fails silently — you get partial results, not an error. To collect data across all pages, write each page's contribution to disk as you go and merge the files in `onBuildComplete`.
 
+## Reading Site Data
+
+`alloy.data` holds the site's data, the same data templates read as `site.data`. It includes what `onDataFetched` hooks add.
+
+With `data/team.yaml`:
+
+```yaml
+- slug: ada
+  name: Ada Lovelace
+- slug: grace
+  name: Grace Hopper
+```
+
+```javascript
+// plugins/team.js
+export const runtime = "node";
+
+export default function (alloy) {
+  alloy.filter("teamMember", (slug) => {
+    const team = alloy.data.team || [];
+    const member = team.find((m) => m.slug === slug);
+    return member ? member.name : slug;
+  });
+}
+```
+
+A page with `Written by {{ "grace" | teamMember }}.` renders:
+
+```html
+<p>Written by Grace Hopper.</p>
+```
+
+- **Read it inside filters, shortcodes and hooks.** While the plugin's default export runs, `alloy.data` is `undefined`: the data is set after plugins load.
+- **Data sources don't see it.** A data source runs before the site data exists.
+- **Every Node process has it.** That includes the [worker pool](#worker-pool) that runs `onPageRendered`.
+- **It stays current in `alloy dev`.** After a data file changes, the plugin reads the new data.
+- **You can't change it.** `alloy.data` is frozen at every level, so a change throws a `TypeError`. For example, `alloy.data.team.push(...)` fails the build with:
+
+  ```text
+  Error: template rendering: liquid render error in index.md: filter "teamMember": node filter "teamMember": node error: Cannot add property 2, object is not extensible
+  ```
+
+  To change the data templates read, return it from a hook such as `onDataFetched` -- see [Lifecycle Events](/hooks/).
+
 ## Data Source Plugins
 
 The built-in `rest` and `graphql` source types handle simple, unauthenticated, single-request fetches. For anything beyond that — authentication, pagination, retries, multi-endpoint aggregation, database access — use `type: "plugin"`. The plugin owns the entire data acquisition lifecycle and returns the final dataset. Alloy caches the result and injects it into the data cascade. For a comparison table, see [Built-in types vs plugin sources](/content/data-files/#built-in-types-vs-plugin-sources).

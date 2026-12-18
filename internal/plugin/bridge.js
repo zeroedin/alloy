@@ -66,6 +66,22 @@ const replyWithoutFrontMatter = new Set(['onPageRendered', 'onContentTransformed
 // frontMatter key is left out of what's written. The result itself isn't
 // changed, and every value is still read from it, so getters on it or its
 // prototype, private fields included, work as before (issue #1508).
+// deepFreeze freezes value and everything in it, so a plugin can't change
+// alloy.data for later calls (issue #1509). Object.freeze alone freezes
+// only the top level. It walks with a stack, not recursion, so deeply
+// nested data can't overflow the call stack.
+function deepFreeze(value) {
+  const pending = [value];
+  while (pending.length > 0) {
+    const v = pending.pop();
+    if (v !== null && typeof v === 'object' && !Object.isFrozen(v)) {
+      Object.freeze(v);
+      for (const key of Object.keys(v)) pending.push(v[key]);
+    }
+  }
+  return value;
+}
+
 function sendMessage(msg, requestType, omitFrontMatter) {
   // For hook results with html or content string fields, use split-body framing
   // to avoid JSON-encoding the large string (issue #1181).
@@ -190,6 +206,16 @@ async function handleMessage(msg) {
             warnings: warnings.splice(0),
           },
         });
+        break;
+      }
+      case 'setData': {
+        // The site data, as plugins without Node get it: what templates
+        // read as site.data, after onDataFetched (issue #1509).
+        // Clear the old data first: if this update fails, the plugin reads
+        // undefined, not data from an earlier build.
+        alloy.data = undefined;
+        alloy.data = deepFreeze(msg.payload);
+        sendMessage({ id: msg.id, result: true });
         break;
       }
       case 'registrations': {
