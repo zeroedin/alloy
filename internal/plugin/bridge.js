@@ -57,6 +57,11 @@ const alloy = {
   },
 };
 
+// On these hooks a page's front matter is read-only context: Alloy never
+// reads it from the reply, and it holds all of the site's global data, so
+// the reply leaves it out (issue #1508).
+const replyWithoutFrontMatter = new Set(['onPageRendered', 'onContentTransformed', 'onFormatRendered']);
+
 function sendMessage(msg, requestType) {
   // For hook results with html or content string fields, use split-body framing
   // to avoid JSON-encoding the large string (issue #1181).
@@ -204,7 +209,13 @@ async function handleMessage(msg) {
       case 'hook': {
         const fn = hooks[msg.name];
         if (!fn) { sendMessage({ id: msg.id, error: `hook "${msg.name}" not found` }); return; }
-        const result = await fn(msg.payload);
+        let result = await fn(msg.payload);
+        if (replyWithoutFrontMatter.has(msg.name) && result !== null && typeof result === 'object' &&
+            !Array.isArray(result) && Object.hasOwn(result, 'frontMatter')) {
+          // A copy: the plugin may keep the object it returned.
+          const { frontMatter, ...rest } = result;
+          result = rest;
+        }
         sendMessage({ id: msg.id, result }, 'hook');
         break;
       }
