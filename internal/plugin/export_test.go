@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"sync/atomic"
 )
 
 var ParseScopeJSON = parseScopeJSON
@@ -107,4 +108,25 @@ func (r *WASMRuntime) MemoryByte(offset uint32) byte {
 	}
 	b, _ := r.mod.Memory().ReadByte(offset)
 	return b
+}
+
+// replyByteCounter counts the bytes read through it.
+type replyByteCounter struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *replyByteCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// CountReplyBytes makes a NodeRuntime's bridge count the bytes it reads
+// from Node from now on, and returns a func that gives the count so far.
+// The specs on what a hook's reply carries use it (issue #1508).
+func CountReplyBytes(r *NodeRuntime) func() int64 {
+	c := &replyByteCounter{r: r.bridge.stdout}
+	r.bridge.stdout = bufio.NewReader(c)
+	return func() int64 { return c.n.Load() }
 }
