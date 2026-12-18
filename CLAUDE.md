@@ -44,4 +44,6 @@ Commit messages and PR titles follow [Conventional Commits](https://www.conventi
 ## Changesets and docs
 - Every user-visible change has a changeset: `.changeset/<name>.md`, with `type: patch`,
   `minor` or `major`.
+- A changeset says what changes for the consumer and how they need to adapt. Leave out
+  how Alloy works inside and how the change was measured.
 - Examples in docs and changesets come from a real build.
