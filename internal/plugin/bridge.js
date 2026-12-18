@@ -62,7 +62,11 @@ const alloy = {
 // the reply leaves it out (issue #1508).
 const replyWithoutFrontMatter = new Set(['onPageRendered', 'onContentTransformed', 'onFormatRendered']);
 
-function sendMessage(msg, requestType) {
+// sendMessage writes msg to Alloy. With omitFrontMatter, a hook result's
+// frontMatter key is left out of what's written. The result itself isn't
+// changed, and every value is still read from it, so getters on it or its
+// prototype, private fields included, work as before (issue #1508).
+function sendMessage(msg, requestType, omitFrontMatter) {
   // For hook results with html or content string fields, use split-body framing
   // to avoid JSON-encoding the large string (issue #1181).
   if (requestType === 'hook' && msg.result && typeof msg.result === 'object') {
@@ -73,6 +77,7 @@ function sendMessage(msg, requestType) {
       const rawValue = msg.result[splitField];
       const clone = Object.assign({}, msg.result);
       delete clone[splitField];
+      if (omitFrontMatter) delete clone.frontMatter;
       const stripped = Object.assign({}, msg, { result: clone });
       const jsonBody = JSON.stringify(stripped);
       const jsonLen = Buffer.byteLength(jsonBody);
@@ -82,6 +87,12 @@ function sendMessage(msg, requestType) {
       realStdoutWrite(jsonBody);
       realStdoutWrite(rawValue);
       return;
+    }
+    // A result with its own toJSON says how to write itself; leave it be.
+    if (omitFrontMatter && typeof msg.result.toJSON !== 'function') {
+      const clone = Object.assign({}, msg.result);
+      delete clone.frontMatter;
+      msg = Object.assign({}, msg, { result: clone });
     }
   }
   const body = JSON.stringify(msg);
@@ -209,18 +220,10 @@ async function handleMessage(msg) {
       case 'hook': {
         const fn = hooks[msg.name];
         if (!fn) { sendMessage({ id: msg.id, error: `hook "${msg.name}" not found` }); return; }
-        let result = await fn(msg.payload);
-        if (replyWithoutFrontMatter.has(msg.name) && result !== null && typeof result === 'object' &&
-            !Array.isArray(result) && Object.hasOwn(result, 'frontMatter')) {
-          // A copy, since the plugin may keep the object it returned. It
-          // keeps the prototype, so an html getter there still counts.
-          const copy = Object.create(Object.getPrototypeOf(result));
-          for (const [key, desc] of Object.entries(Object.getOwnPropertyDescriptors(result))) {
-            if (key !== 'frontMatter') Object.defineProperty(copy, key, desc);
-          }
-          result = copy;
-        }
-        sendMessage({ id: msg.id, result }, 'hook');
+        const result = await fn(msg.payload);
+        const omitFrontMatter = replyWithoutFrontMatter.has(msg.name) && result !== null &&
+          typeof result === 'object' && !Array.isArray(result) && Object.hasOwn(result, 'frontMatter');
+        sendMessage({ id: msg.id, result }, 'hook', omitFrontMatter);
         break;
       }
       case 'shortcode': {
