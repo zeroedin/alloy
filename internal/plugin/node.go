@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -298,6 +299,13 @@ type NodeRuntime struct {
 	workerPool     []*NodeBridge         // additional bridges for parallel hook dispatch
 	evalWarnings   []string              // warnings from bridge eval (e.g., duplicate hooks)
 	sourceTimeout  time.Duration         // timeout for source handler calls (default 5s)
+
+	// dataMu guards siteData and workerPool. The worker pool starts in a
+	// goroutine while the site loads, so SetSiteData and PrepareWorkerPool
+	// can run at the same time; each holds dataMu while it sends, so no
+	// process ends up with older data (issue #1509).
+	dataMu   sync.Mutex
+	siteData json.RawMessage // the site data as JSON, as SetSiteData was last given it
 }
 
 // NewNodeRuntime creates a new Node.js plugin runtime with its own bridge.
@@ -668,12 +676,24 @@ func (r *NodeRuntime) PrepareWorkerPool(n int) error {
 		}
 		return fmt.Errorf("worker pool: %w", firstErr)
 	}
+	r.dataMu.Lock()
+	defer r.dataMu.Unlock()
+	for _, w := range workers {
+		if err := sendSiteData(w, r.siteData); err != nil {
+			for _, w := range workers {
+				w.Stop()
+			}
+			return fmt.Errorf("worker pool: %w", err)
+		}
+	}
 	r.workerPool = workers
 	return nil
 }
 
 // CloseWorkers shuts down all worker pool bridges.
 func (r *NodeRuntime) CloseWorkers() {
+	r.dataMu.Lock()
+	defer r.dataMu.Unlock()
 	for _, w := range r.workerPool {
 		if w != nil {
 			w.Stop()
@@ -690,11 +710,13 @@ func (r *NodeRuntime) BatchCallHook(name string, payloads []interface{}, onProgr
 	}
 
 	bridges := []*NodeBridge{r.bridge}
+	r.dataMu.Lock()
 	for _, w := range r.workerPool {
 		if w != nil {
 			bridges = append(bridges, w)
 		}
 	}
+	r.dataMu.Unlock()
 	numBridges := len(bridges)
 
 	results := make([]interface{}, len(payloads))
@@ -744,10 +766,55 @@ func (r *NodeRuntime) BatchCallHook(name string, payloads []interface{}, onProgr
 	return results, nil
 }
 
-// SetSiteData is a stub for the Node runtime. Site data injection over the
-// Node bridge is not yet implemented — returns nil (no-op) since Node plugins
-// receive data through hook payloads rather than a persistent alloy.data binding.
+// SetSiteData gives the plugin the site data as alloy.data, frozen at every
+// level, in every Node process it runs in: the primary bridge and each
+// worker. It marshals the data once and keeps the JSON, which
+// PrepareWorkerPool and Restart send to the processes they start
+// (issue #1509).
+//
+// It sends to every process even after one fails, and stops a worker
+// whose send failed and drops it from the pool, so no worker renders with
+// older data. It returns every error.
 func (r *NodeRuntime) SetSiteData(data map[string]interface{}) error {
+	if data == nil {
+		data = make(map[string]interface{})
+	}
+	jsonBytes, err := jsonCodec.Marshal(data)
+	if err != nil {
+		return fmt.Errorf("serializing site data: %w", err)
+	}
+	r.dataMu.Lock()
+	defer r.dataMu.Unlock()
+	r.siteData = jsonBytes
+	var errs []error
+	if err := sendSiteData(r.bridge, r.siteData); err != nil {
+		errs = append(errs, err)
+	}
+	kept := make([]*NodeBridge, 0, len(r.workerPool))
+	for _, w := range r.workerPool {
+		if w == nil {
+			continue
+		}
+		if err := sendSiteData(w, r.siteData); err != nil {
+			w.Stop()
+			errs = append(errs, fmt.Errorf("worker stopped: %w", err))
+			continue
+		}
+		kept = append(kept, w)
+	}
+	r.workerPool = kept
+	return errors.Join(errs...)
+}
+
+// sendSiteData sends data to one Node process as its alloy.data. A nil
+// bridge, or no data yet, sends nothing.
+func sendSiteData(b *NodeBridge, data json.RawMessage) error {
+	if b == nil || data == nil {
+		return nil
+	}
+	if _, err := b.Send(&Message{Type: "setData", Payload: data}); err != nil {
+		return fmt.Errorf("sending site data to Node: %w", err)
+	}
 	return nil
 }
 
@@ -790,6 +857,14 @@ func (r *NodeRuntime) Restart() error {
 			r.bridge = nil
 			return fmt.Errorf("restarting Node bridge: re-eval %s: %w", filepath.Base(path), err)
 		}
+	}
+	// The new process gets the site data the old one had (issue #1509).
+	r.dataMu.Lock()
+	defer r.dataMu.Unlock()
+	if err := sendSiteData(r.bridge, r.siteData); err != nil {
+		r.bridge.Stop()
+		r.bridge = nil
+		return fmt.Errorf("restarting Node bridge: %w", err)
 	}
 	return nil
 }
