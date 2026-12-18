@@ -3088,6 +3088,24 @@ X-Body-Field: html\r\n
 
 **Backward compatibility**: The multi-header parser handles both single-header and multi-header frames — messages without `X-Body-Length` parse identically to before. The malformed frame diagnostic (non-`Content-Length` data on the first line triggers the stdout pollution error) is unchanged.
 
+**A Node per-page hook's reply leaves front matter out (issue #1508).** On `onPageRendered`, `onContentTransformed` and `onFormatRendered`, the reply from Node carries every key of the hook's return except `frontMatter`. Front matter is read-only context on these hooks: Alloy never read it from a hook's return, and it hands the next hook in a chain the page's own front matter (issue #1216). The bridge sent it back all the same, and Alloy decoded it for every page.
+
+- **What stays the same.** The hook still gets the page's front matter. Everything else it returns comes back, with keys in order: `html` or `content`, `toc`, `addDependencies`, `url`, `path` and any key the hook adds. A return with only `html` still works. The next hook in a chain still gets the page's front matter. The site's output is the same, byte for byte.
+- **Only these three hooks.** On any other hook, a key named `frontMatter` is data like any other and comes back: `onContentLoaded` can change a page's front matter, and a data hook's object can have a key of that name.
+- **Why the bridge leaves it out, and Alloy doesn't just skip it.** A page's front matter holds all of the site's global data (the cascade's Global tier). Measured with throwaway code on a generated site with 838 pages, 145 KB of global data and one Node `onPageRendered` hook that returns the page, on 4 cores:
+
+  | | Build |
+  |---|---|
+  | Before | about 10s |
+  | Alloy skips decoding the front matter it is sent | about 2.3s |
+  | The bridge doesn't send it | about 1.7s |
+  | The same site with no plugin | about 0.09s |
+
+  Before, 54% of the build's CPU samples were in `ordered.UnmarshalJSONValue` reading replies, and most of the rest was garbage collection for it. The output was identical in all three builds. #1508 reports 29.5s for a build of an 838-page site on v0.11.0, up from 17.3s on v0.8.0.
+- **What this doesn't cover.** Alloy still sends the front matter to the hook for every page, which is nearly all of the 1.7s that remain on that site; #1508 lists ways to cut that. `.wasm` plugins aren't covered. A JS plugin without Node never made this round trip: with the same hook, the hook stage took about 0.7s on that site.
+
+Tests: `internal/plugin/node_hook_reply_test.go`. The reply-size specs read the bytes the bridge receives through `CountReplyBytes`, a test-only seam in `internal/plugin/export_test.go`.
+
 ### Lifecycle Events (all tiers)
 
 Hooks receive JSON-serializable payloads so they work across all plugin tiers (Go built-in, QuickJS, WASM, Node). Go struct pointers are not visible to JS or WASM — the pipeline must serialize before calling and deserialize the return value.
