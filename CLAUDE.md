@@ -47,3 +47,15 @@ Commit messages and PR titles follow [Conventional Commits](https://www.conventi
 - A changeset says what changes for the consumer and how they need to adapt. Leave out
   how Alloy works inside and how the change was measured.
 - Examples in docs and changesets come from a real build.
+
+## Releases
+- The release PR (`release/next`, "chore: prepare release vX.Y.Z") opens by itself when a
+  changeset is on `main`. Its own tests never run, so merge it only when `test` is green on
+  `main`.
+- After a release:
+  - Check that the GitHub release is published, and that the Homebrew tap
+    (`zeroedin/homebrew-alloy-ssg`) has the new version and its checksums.
+  - Add the release notes page, `docs/content/releases/vX.Y.Z.md`, with its own issue and PR:
+    the version's `CHANGELOG.md` section, `date` set to the GitHub release time, a one-line
+    `description`, and migration notes for any change that can fail a build that passed before.
+  - Check that the built docs site lists the new version first, marked "Latest".
