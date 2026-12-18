@@ -212,9 +212,13 @@ async function handleMessage(msg) {
         let result = await fn(msg.payload);
         if (replyWithoutFrontMatter.has(msg.name) && result !== null && typeof result === 'object' &&
             !Array.isArray(result) && Object.hasOwn(result, 'frontMatter')) {
-          // A copy: the plugin may keep the object it returned.
-          const { frontMatter, ...rest } = result;
-          result = rest;
+          // A copy, since the plugin may keep the object it returned. It
+          // keeps the prototype, so an html getter there still counts.
+          const copy = Object.create(Object.getPrototypeOf(result));
+          for (const [key, desc] of Object.entries(Object.getOwnPropertyDescriptors(result))) {
+            if (key !== 'frontMatter') Object.defineProperty(copy, key, desc);
+          }
+          result = copy;
         }
         sendMessage({ id: msg.id, result }, 'hook');
         break;
