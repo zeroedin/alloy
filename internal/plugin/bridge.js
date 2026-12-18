@@ -57,7 +57,16 @@ const alloy = {
   },
 };
 
-function sendMessage(msg, requestType) {
+// On these hooks a page's front matter is read-only context: Alloy never
+// reads it from the reply, and it holds all of the site's global data, so
+// the reply leaves it out (issue #1508).
+const replyWithoutFrontMatter = new Set(['onPageRendered', 'onContentTransformed', 'onFormatRendered']);
+
+// sendMessage writes msg to Alloy. With omitFrontMatter, a hook result's
+// frontMatter key is left out of what's written. The result itself isn't
+// changed, and every value is still read from it, so getters on it or its
+// prototype, private fields included, work as before (issue #1508).
+function sendMessage(msg, requestType, omitFrontMatter) {
   // For hook results with html or content string fields, use split-body framing
   // to avoid JSON-encoding the large string (issue #1181).
   if (requestType === 'hook' && msg.result && typeof msg.result === 'object') {
@@ -68,6 +77,7 @@ function sendMessage(msg, requestType) {
       const rawValue = msg.result[splitField];
       const clone = Object.assign({}, msg.result);
       delete clone[splitField];
+      if (omitFrontMatter) delete clone.frontMatter;
       const stripped = Object.assign({}, msg, { result: clone });
       const jsonBody = JSON.stringify(stripped);
       const jsonLen = Buffer.byteLength(jsonBody);
@@ -77,6 +87,12 @@ function sendMessage(msg, requestType) {
       realStdoutWrite(jsonBody);
       realStdoutWrite(rawValue);
       return;
+    }
+    // A result with its own toJSON says how to write itself; leave it be.
+    if (omitFrontMatter && typeof msg.result.toJSON !== 'function') {
+      const clone = Object.assign({}, msg.result);
+      delete clone.frontMatter;
+      msg = Object.assign({}, msg, { result: clone });
     }
   }
   const body = JSON.stringify(msg);
@@ -205,7 +221,9 @@ async function handleMessage(msg) {
         const fn = hooks[msg.name];
         if (!fn) { sendMessage({ id: msg.id, error: `hook "${msg.name}" not found` }); return; }
         const result = await fn(msg.payload);
-        sendMessage({ id: msg.id, result }, 'hook');
+        const omitFrontMatter = replyWithoutFrontMatter.has(msg.name) && result !== null &&
+          typeof result === 'object' && !Array.isArray(result) && Object.hasOwn(result, 'frontMatter');
+        sendMessage({ id: msg.id, result }, 'hook', omitFrontMatter);
         break;
       }
       case 'shortcode': {
