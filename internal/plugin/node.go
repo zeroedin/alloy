@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -770,6 +771,10 @@ func (r *NodeRuntime) BatchCallHook(name string, payloads []interface{}, onProgr
 // worker. It marshals the data once and keeps the JSON, which
 // PrepareWorkerPool and Restart send to the processes they start
 // (issue #1509).
+//
+// It sends to every process even after one fails, and stops a worker
+// whose send failed and drops it from the pool, so no worker renders with
+// older data. It returns every error.
 func (r *NodeRuntime) SetSiteData(data map[string]interface{}) error {
 	if data == nil {
 		data = make(map[string]interface{})
@@ -781,13 +786,24 @@ func (r *NodeRuntime) SetSiteData(data map[string]interface{}) error {
 	r.dataMu.Lock()
 	defer r.dataMu.Unlock()
 	r.siteData = jsonBytes
-	bridges := append([]*NodeBridge{r.bridge}, r.workerPool...)
-	for _, b := range bridges {
-		if err := sendSiteData(b, r.siteData); err != nil {
-			return err
-		}
+	var errs []error
+	if err := sendSiteData(r.bridge, r.siteData); err != nil {
+		errs = append(errs, err)
 	}
-	return nil
+	kept := make([]*NodeBridge, 0, len(r.workerPool))
+	for _, w := range r.workerPool {
+		if w == nil {
+			continue
+		}
+		if err := sendSiteData(w, r.siteData); err != nil {
+			w.Stop()
+			errs = append(errs, fmt.Errorf("worker stopped: %w", err))
+			continue
+		}
+		kept = append(kept, w)
+	}
+	r.workerPool = kept
+	return errors.Join(errs...)
 }
 
 // sendSiteData sends data to one Node process as its alloy.data. A nil

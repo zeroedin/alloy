@@ -2,7 +2,7 @@
 type: minor
 ---
 
-A Node plugin can now read the site's data as `alloy.data`, as a plugin without Node already could. It's the data templates read as `site.data`, after `onDataFetched`, in filters, shortcodes and hooks, and in every Node process Alloy runs the plugin in. In `alloy dev` it updates when a data file changes. Before, `alloy.data` was `undefined` in a Node plugin.
+A Node plugin can now read the site's data as `alloy.data`, as a plugin without Node already could. It's the data templates read as `site.data`, after `onDataFetched`, and it's there in filters, shortcodes and hooks. In `alloy dev` it updates when a data file changes. Before, `alloy.data` was `undefined` in a Node plugin.
 
 With `data/features.yaml` holding `flags: { beta: true }`, a page that prints `Beta: {{ "beta" | flag }}`, and this plugin:
 
