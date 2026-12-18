@@ -56,6 +56,8 @@ Commit messages and PR titles follow [Conventional Commits](https://www.conventi
   - Check that the GitHub release is published, and that the Homebrew tap
     (`zeroedin/homebrew-alloy-ssg`) has the new version and its checksums.
   - Add the release notes page, `docs/content/releases/vX.Y.Z.md`, with its own issue and PR:
-    the version's `CHANGELOG.md` section, `date` set to the GitHub release time, a one-line
-    `description`, and migration notes for any change that can fail a build that passed before.
+    front matter with `title` (the tag, `vX.Y.Z`), `date` (the GitHub release time), `type`
+    (`patch`, `minor` or `major`) and a one-line `description`; then the version's
+    `CHANGELOG.md` section, and migration notes for any change that can fail a build that
+    passed before.
   - Check that the built docs site lists the new version first, marked "Latest".
