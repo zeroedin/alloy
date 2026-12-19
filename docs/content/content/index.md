@@ -71,7 +71,7 @@ Alloy uses goldmark for Markdown rendering. Configure it in `alloy.config.yaml`:
 content:
   markdown:
     goldmark:
-      unsafe: true           # Allow raw HTML in Markdown (default: true; set false to escape it)
+      unsafe: true           # Allow raw HTML in Markdown (default: true; set false to leave it out)
       typographer: true      # Smart quotes and dashes (default: false)
       templateTags: true     # Treat {{ }} and {% %} as template syntax in Markdown (default: true; false = literal text)
       autoHeadingID: true    # Add id attributes to headings (default: true)
