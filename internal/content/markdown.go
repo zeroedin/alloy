@@ -637,10 +637,10 @@ func CreateGoldmark(opts MarkdownOptions, extraParserOpts ...parser.Option) gold
 	if len(opts.Hooks) > 0 {
 		noHookOpts := opts
 		noHookOpts.Hooks = nil
+		// The child renders markup.inner with the same options as the page,
+		// so the author's raw HTML follows opts.Unsafe as it does without a
+		// hook (issue #1524).
 		childMD := CreateGoldmark(noHookOpts, extraParserOpts...)
-		childMD.Renderer().AddOptions(
-			renderer.WithNodeRenderers(util.Prioritized(&escapingRawHTMLRenderer{}, 999)),
-		)
 		hookRenderer := newHookNodeRenderer(opts.Hooks, childMD.Renderer(), opts.HookRenderer)
 		rendererOpts = append(rendererOpts, renderer.WithNodeRenderers(util.Prioritized(hookRenderer, 100)))
 	}
