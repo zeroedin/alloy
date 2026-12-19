@@ -1276,6 +1276,15 @@
     }
   }
 
+  /* "Copied", or what to do when a copy is refused. The line is always there,
+     so the page doesn't jump when the words appear. */
+  .hero-install-status {
+    min-height: 1.5rem;
+    margin-top: var(--space-sm);
+    font-size: 0.84rem;
+    color: var(--color-text);
+  }
+
   .hero-terminal {
     position: relative;
     min-width: 0;

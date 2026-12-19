@@ -38,6 +38,7 @@ description: "A Go-powered static site generator built for speed and extensibili
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
         </button>
       </div>
+      <p class="hero-install-status" id="copy-status" role="status"></p>
     </div>
 
     <!-- Real output from `alloy init` and `alloy dev`. -->
@@ -175,24 +176,26 @@ description: "A Go-powered static site generator built for speed and extensibili
 (function () {
   var button = document.getElementById('copy-install');
   var command = document.getElementById('install-command');
-  if (!button || !command) return;
+  var status = document.getElementById('copy-status');
+  if (!button || !command || !status) return;
   if (!navigator.clipboard) { button.hidden = true; return; }
   button.addEventListener('click', function () {
     navigator.clipboard.writeText(command.textContent).then(function () {
-      button.setAttribute('aria-label', 'Copied');
+      status.textContent = 'Copied.';
       button.setAttribute('data-copied', '');
       setTimeout(function () {
-        button.setAttribute('aria-label', 'Copy the install command');
+        status.textContent = '';
         button.removeAttribute('data-copied');
-      }, 1500);
+      }, 2000);
     }, function () {
-      // The browser refused (permission denied): select the command so Ctrl/Cmd+C copies it.
+      // The browser refused (permission denied): select the command and say so, in
+      // words on the page, so Ctrl or Cmd and C still copies it.
       var range = document.createRange();
       range.selectNodeContents(command);
       var selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      button.setAttribute('aria-label', 'Copy failed. The command is selected: press Ctrl or Cmd and C.');
+      status.textContent = 'Copy failed. The command is selected: press Ctrl+C, or Cmd+C on a Mac.';
     });
   });
 })();
