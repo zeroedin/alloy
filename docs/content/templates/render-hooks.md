@@ -49,6 +49,39 @@ Each render hook template receives a `markup` object with properties specific to
 
 The `markup` object is the only context available inside a render hook -- `page.*` and `site.*` are not passed to hook templates. Hooks are pure element transformers.
 
+### HTML inside `markup.inner`
+
+In a heading, blockquote or table hook, `markup.inner` is the element's content as Alloy renders it without the hook. HTML you write inside the element is kept.
+
+With this table hook:
+
+```liquid
+<!-- layouts/_markup/render-table.liquid -->
+<div class="table-scroll">{{ markup.inner }}</div>
+```
+
+and this Markdown:
+
+```markdown
+| Key | Notes |
+|---|---|
+| Esc | one<br>two |
+```
+
+the cell renders with a line break:
+
+```html
+<td>one<br>two</td>
+```
+
+If your site sets `content.markdown.goldmark.unsafe: false`, Alloy leaves HTML out of Markdown, and out of `markup.inner` too:
+
+```html
+<td>one<!-- raw HTML omitted -->two</td>
+```
+
+The plain-text properties (`text`, `alt`, `title`, `destination`, `src`) are escaped, so you can print them in an attribute. A code block's `inner` is escaped to show as code between tags. Its quotes are kept as written, so don't print it in an attribute.
+
 ## Hook file extension
 
 Render hooks are `.liquid` files only. Unlike layouts, they have no bare-extension fallback: a `layouts/_markup/render-link.html` is not a hook, even when there is no `render-link.liquid`.

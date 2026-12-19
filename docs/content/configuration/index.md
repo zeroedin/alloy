@@ -80,7 +80,7 @@ content:
 |---|---|---|---|
 | `content.formats` | string[] | `["md", "html"]` | File extensions treated as content pages. Other files in `content/` are copied as passthrough. |
 | `content.markdown.toc` | boolean | `true` | Generate `page.toc` heading structure for Markdown pages. Set `false` to disable. |
-| `content.markdown.goldmark.unsafe` | boolean | `true` | Allow raw HTML in Markdown. Set `false` to escape all HTML tags. |
+| `content.markdown.goldmark.unsafe` | boolean | `true` | Allow raw HTML in Markdown. Set `false` to leave it out of the page. |
 | `content.markdown.goldmark.typographer` | boolean | `false` | Convert straight quotes to smart quotes, `--` to en-dash, `---` to em-dash. |
 | `content.markdown.goldmark.templateTags` | boolean | `true` | Treat `{{ }}` and `{% %}` in Markdown prose as template syntax. Set `false` to render them as literal text. |
 | `content.markdown.goldmark.autoHeadingID` | boolean | `true` | Add `id` attributes to headings. Also activates `{.class #id key=value}` block-level attribute syntax. |
