@@ -19,15 +19,55 @@ description: "A practical guide to building a component library from scratch."
 
 ## Supported formats
 
-Alloy detects the front matter format by its delimiter:
+Front matter can be YAML, TOML or JSON. Alloy tells them apart by the first line of the file. Each example below is a whole content file.
 
-| Delimiter | Format | Example |
-|---|---|---|
-| `---` | YAML | `---`<br>`title: "My Post"`<br>`---` |
-| `+++` | TOML | `+++`<br>`title = "My Post"`<br>`+++` |
-| `{` | JSON | `{ "title": "My Post" }` |
+<wa-tab-group>
+<wa-tab slot="nav" panel="fm-yaml" active>YAML</wa-tab>
+<wa-tab slot="nav" panel="fm-toml">TOML</wa-tab>
+<wa-tab slot="nav" panel="fm-json">JSON</wa-tab>
 
-YAML is the most common. All three parse into the same internal data structure, so the rest of the pipeline is format-agnostic.
+<wa-tab-panel name="fm-yaml" active>
+
+<p>Starts and ends with a line of three dashes, <code>---</code>.</p>
+
+<alloy-code language="yaml">---
+title: "My Post"
+tags: ["css", "design"]
+---
+
+Page content starts here.
+</alloy-code>
+
+</wa-tab-panel>
+<wa-tab-panel name="fm-toml">
+
+<p>Starts and ends with a line of three plus signs, <code>+++</code>.</p>
+
+<alloy-code language="toml">+++
+title = "My Post"
+tags = ["css", "design"]
++++
+
+Page content starts here.
+</alloy-code>
+
+</wa-tab-panel>
+<wa-tab-panel name="fm-json">
+
+<p>Starts with <code>{</code> and ends with the matching <code>}</code>.</p>
+
+<alloy-code language="json">{
+  "title": "My Post",
+  "tags": ["css", "design"]
+}
+
+Page content starts here.
+</alloy-code>
+
+</wa-tab-panel>
+</wa-tab-group>
+
+YAML is the most common, and the rest of this page uses it. All three give Alloy the same data.
 
 ## Required vs optional
 

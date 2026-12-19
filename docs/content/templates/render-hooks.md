@@ -30,7 +30,7 @@ If no render hook template exists for an element type, Goldmark's default render
 | `render-heading.liquid` | Headings (`#`, `##`, `###`, etc.) |
 | `render-image.liquid` | Images (`![alt](src)`) |
 | `render-link.liquid` | Links (`[text](url)`) |
-| `render-table.liquid` | Tables (`| ... |`) |
+| `render-table.liquid` | Tables (`\| ... \|`) |
 
 ## Template context
 
