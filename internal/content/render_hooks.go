@@ -299,49 +299,6 @@ func extractRawInline(node ast.Node, source []byte) string {
 	return buf.String()
 }
 
-// escapingRawHTMLRenderer overrides goldmark's default raw HTML inline
-// renderer to HTML-escape the content instead of passing it through.
-// This is registered on the child renderer used for markup.inner in
-// hooks, so goldmark's own formatting (<strong>, <em>) renders normally
-// but user-supplied raw HTML (<beta>, <script>) is escaped.
-type escapingRawHTMLRenderer struct{}
-
-func (r *escapingRawHTMLRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
-	reg.Register(ast.KindRawHTML, r.renderRawHTML)
-	reg.Register(ast.KindHTMLBlock, r.renderHTMLBlock)
-}
-
-func (r *escapingRawHTMLRenderer) renderRawHTML(
-	w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
-	if !entering {
-		return ast.WalkSkipChildren, nil
-	}
-	n := node.(*ast.RawHTML)
-	for i := 0; i < n.Segments.Len(); i++ {
-		seg := n.Segments.At(i)
-		_, _ = w.WriteString(html.EscapeString(string(seg.Value(source))))
-	}
-	return ast.WalkSkipChildren, nil
-}
-
-func (r *escapingRawHTMLRenderer) renderHTMLBlock(
-	w util.BufWriter, source []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
-	if !entering {
-		return ast.WalkSkipChildren, nil
-	}
-	n := node.(*ast.HTMLBlock)
-	lines := n.Lines()
-	for i := 0; i < lines.Len(); i++ {
-		line := lines.At(i)
-		_, _ = w.WriteString(html.EscapeString(string(line.Value(source))))
-	}
-	if n.HasClosure() {
-		closure := n.ClosureLine
-		_, _ = w.WriteString(html.EscapeString(string(closure.Value(source))))
-	}
-	return ast.WalkSkipChildren, nil
-}
-
 func renderChildrenToHTML(r renderer.Renderer, source []byte, parent ast.Node) (string, error) {
 	var buf bytes.Buffer
 	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
