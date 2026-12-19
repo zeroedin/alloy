@@ -89,7 +89,7 @@
     --color-text: light-dark(#101828, #e7e9ee);
     --color-text-heading: light-dark(#0b1220, #f4f5f7);
     --color-text-muted: light-dark(#5a6475, #99a2b1);
-    --color-text-faint: light-dark(#667085, #8690a0);
+    --color-text-faint: light-dark(#5f6b7e, #8690a0);
     --color-primary: light-dark(#2457e6, #7aa7ff);
     --color-primary-hover: light-dark(#1b45c2, #a3c2ff);
     --color-primary-subtle: light-dark(rgba(36, 87, 230, 0.25), rgba(122, 167, 255, 0.25));
@@ -104,22 +104,24 @@
     --color-card: light-dark(#ffffff, #10131a);
     --color-card-alt: light-dark(#f7f8fa, #0d1016);
     --color-code-bg: light-dark(#f1f3f7, #171b24);
-    --color-code-block-bg: light-dark(#f7f8fa, #10131a);
+    --color-code-block-bg: light-dark(#ffffff, #10131a);
     --color-blockquote: light-dark(#4b5563, #a1a1aa);
 
     /* alloy-code component theming */
-    --alloy-code-bg: light-dark(#f7f8fa, #10131a);
+    /* White in light mode: the syntax colours need it to reach 4.5:1. */
+    --alloy-code-bg: light-dark(#ffffff, #10131a);
     --alloy-code-color: light-dark(#1f2328, #dfe3ea);
-    --alloy-code-header-bg: light-dark(#fbfcfd, #0d1016);
+    --alloy-code-header-bg: light-dark(#f7f8fa, #0d1016);
     --alloy-code-border: var(--color-border);
 
-    /* The hero terminal is dark in both themes. */
-    --term-bg: light-dark(#0f1218, #0a0c11);
-    --term-text: #d7dbe3;
-    --term-dim: #8e97a6;
-    --term-line: rgba(255, 255, 255, 0.07);
-    --term-blue: #7aa7ff;
-    --term-ember: #ff9d5c;
+    /* The hero terminal follows the theme. */
+    --term-bg: light-dark(#ffffff, #0a0c11);
+    --term-text: light-dark(#101828, #d7dbe3);
+    --term-dim: light-dark(#5a6475, #8e97a6);
+    --term-line: light-dark(rgba(16, 24, 40, 0.08), rgba(255, 255, 255, 0.07));
+    --term-dot: light-dark(#d5d9e0, #2a303c);
+    --term-blue: light-dark(#2457e6, #7aa7ff);
+    --term-ember: light-dark(#c2410c, #ff9d5c);
   }
 }
 
@@ -158,6 +160,12 @@
     &:visited {
       color: var(--color-primary);
     }
+  }
+
+  /* One focus ring everywhere, visible in both themes (WCAG 2.4.7). */
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
   }
 
   img {
@@ -467,6 +475,28 @@
 /* ── Layer: components ───────────────────────────── */
 
 @layer components {
+  /* First stop for the keyboard: jump past the header and sidebar (WCAG 2.4.1). */
+  .skip-link {
+    position: absolute;
+    top: -100px;
+    left: var(--space-md);
+    z-index: 300;
+    padding: 0.6rem var(--space-md);
+    border-radius: var(--radius-md);
+    background: var(--color-text-heading);
+    color: var(--color-bg);
+    font-weight: 600;
+    text-decoration: none;
+
+    &:visited {
+      color: var(--color-bg);
+    }
+
+    &:focus {
+      top: var(--space-sm);
+    }
+  }
+
   .logo {
     display: inline-flex;
     align-items: center;
@@ -642,7 +672,11 @@
       box-shadow: none;
 
       & a {
-        display: inline;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 24px;
+        min-height: 24px;
         padding: 0;
         font-size: 0.9rem;
         font-weight: 500;
@@ -664,6 +698,9 @@
   .github-link {
     display: flex;
     align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
     gap: var(--space-xs);
     color: var(--color-text-muted);
     text-decoration: none;
@@ -826,6 +863,7 @@
     & a {
       display: flex;
       align-items: center;
+      min-height: 24px;
       gap: var(--space-sm);
       font-size: 0.83rem;
       color: var(--color-text-muted);
@@ -858,7 +896,11 @@
     font-weight: 550;
     color: var(--color-primary);
 
+    /* Links are at least 24px tall (WCAG 2.5.8). */
     & a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
       font-weight: 500;
       color: var(--color-text-faint);
       text-decoration: none;
@@ -1005,7 +1047,6 @@
     position: relative;
     overflow: hidden;
     isolation: isolate;
-    border-bottom: 1px solid var(--color-border);
   }
 
   /* Soft light behind the smoke: cool above the terminal, warm at the forge. */
@@ -1028,6 +1069,47 @@
     height: 100%;
     pointer-events: none;
     transition: opacity 0.6s ease;
+  }
+
+  /* Pause or play the smoke (WCAG 2.2.2). The script shows it when the smoke runs. */
+  .hero-motion {
+    position: absolute;
+    right: var(--space-md);
+    bottom: var(--space-md);
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--color-card) 80%, transparent);
+    color: var(--color-text-muted);
+    cursor: pointer;
+
+    &:hover {
+      border-color: var(--color-primary);
+      color: var(--color-text);
+    }
+
+    &[hidden] {
+      display: none;
+    }
+
+    & svg {
+      width: 14px;
+      height: 14px;
+      fill: currentColor;
+    }
+
+    /* Pressed means paused: show the play icon. */
+    & .icon-play,
+    &[aria-pressed="true"] .icon-pause {
+      display: none;
+    }
+
+    &[aria-pressed="true"] .icon-play {
+      display: block;
+    }
   }
 
   .hero-inner {
@@ -1111,11 +1193,13 @@
     }
   }
 
+  /* Full-strength text colour, not the muted one: this text sits straight on the
+     smoke, and has to keep a 4.5:1 contrast where the smoke is densest (WCAG 1.4.3). */
   .hero-subtitle {
     max-width: 31em;
     font-size: clamp(1.05rem, 2vw, 1.2rem);
     line-height: 1.6;
-    color: var(--color-text-muted);
+    color: var(--color-text);
   }
 
   .hero-actions {
@@ -1134,7 +1218,7 @@
     padding: 6px 6px 6px var(--space-md);
     border: 1px dashed var(--color-border-strong);
     border-radius: 11px;
-    background: color-mix(in srgb, var(--color-card) 72%, transparent);
+    background: color-mix(in srgb, var(--color-card) 92%, transparent);
     font-family: var(--font-mono);
     font-size: 0.84rem;
     color: var(--color-text-muted);
@@ -1203,7 +1287,7 @@
       inset: -1px;
       padding: 1px;
       border-radius: 17px;
-      background: linear-gradient(140deg, rgba(122, 167, 255, 0.9), rgba(255, 255, 255, 0.08) 40%, rgba(255, 157, 92, 0.8));
+      background: linear-gradient(140deg, light-dark(rgba(36, 87, 230, 0.55), rgba(122, 167, 255, 0.9)), light-dark(rgba(16, 24, 40, 0.1), rgba(255, 255, 255, 0.08)) 40%, light-dark(rgba(194, 65, 12, 0.55), rgba(255, 157, 92, 0.8)));
       mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
       mask-composite: exclude;
       -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -1217,7 +1301,7 @@
     border-radius: 16px;
     background: var(--term-bg);
     color: var(--term-text);
-    box-shadow: 0 40px 80px -30px light-dark(rgba(11, 18, 32, 0.5), rgba(0, 0, 0, 0.8));
+    box-shadow: 0 40px 80px -30px light-dark(rgba(11, 18, 32, 0.35), rgba(0, 0, 0, 0.8));
 
     & pre {
       margin: 0;
@@ -1268,7 +1352,8 @@
       height: 17px;
       vertical-align: -3px;
       background: var(--term-blue);
-      animation: cursorBlink 1.2s steps(2) infinite;
+      /* Four blinks, then it stays: under five seconds of blinking (WCAG 2.2.2). */
+      animation: cursorBlink 1.2s steps(2) 4;
     }
   }
 
@@ -1295,29 +1380,41 @@
     width: 11px;
     height: 11px;
     border-radius: 50%;
-    background: #2a303c;
+    background: var(--term-dot);
   }
 
-  .hero-strip {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem 1.4rem;
-    padding-bottom: 2.75rem;
-    list-style: none;
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--color-text-muted);
+  /* The names sit under the hero, on the plain page background. */
+  .built-on {
+    border-bottom: 1px solid var(--color-border);
 
-    & li:first-child {
+    & .landing-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem 1.4rem;
+      padding-block: 1.4rem;
+    }
+
+    & span {
       font-size: 0.74rem;
+      font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.1em;
       color: var(--color-text-faint);
     }
 
-    /* A dot between names, not before the label or the first name. */
-    & li + li + li::before {
+    & ul {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem 1.4rem;
+      list-style: none;
+      font-weight: 600;
+      color: var(--color-text-muted);
+    }
+
+    /* A dot between names. */
+    & li + li::before {
       content: "";
       display: inline-block;
       width: 4px;
@@ -1526,11 +1623,6 @@
       &:nth-child(1) {
         margin-top: 0;
         transform: translateX(-22px);
-        opacity: 0.7;
-      }
-
-      &:nth-child(2) {
-        opacity: 0.85;
       }
 
       &:nth-child(3) {
@@ -1570,7 +1662,7 @@
     padding-block: 2.5rem clamp(3.5rem, 9vw, 6rem);
   }
 
-  /* The closing band is dark in both themes, like the terminal. */
+  /* The closing band is dark in both themes. */
   .cta-band {
     position: relative;
     overflow: hidden;
@@ -1756,6 +1848,7 @@
   .release-github-link {
     display: inline-flex;
     align-items: center;
+    min-height: 24px;
     gap: 0.35em;
     font-size: var(--font-size-sm);
     margin-top: var(--space-xs);

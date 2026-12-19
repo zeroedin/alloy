@@ -7,7 +7,8 @@
 //
 // It draws on <canvas id="hero-smoke"> inside .hero. Without WebGL float targets
 // the canvas is hidden and the hero keeps its plain background. With
-// prefers-reduced-motion it draws one still frame.
+// prefers-reduced-motion it draws one still frame. The #smoke-toggle button pauses
+// and plays it.
 (function () {
   var canvas = document.getElementById('hero-smoke');
   if (!canvas) return;
@@ -258,6 +259,20 @@
 
   var still = window.matchMedia('(prefers-reduced-motion: reduce)');
   var raf = 0, visible = true, prev = 0;
+
+  // Pause and play (WCAG 2.2.2). The choice is remembered for the next visit.
+  var toggle = document.getElementById('smoke-toggle'), paused = false;
+  try { paused = window.localStorage.getItem('alloy-smoke') === 'paused'; } catch (e) { /* storage is off: start playing */ }
+  function syncToggle() {
+    if (!toggle) return;
+    toggle.hidden = !ready || still.matches;   // nothing to pause when nothing moves
+    toggle.setAttribute('aria-pressed', paused ? 'true' : 'false');
+  }
+  if (toggle) toggle.addEventListener('click', function () {
+    paused = !paused;
+    try { window.localStorage.setItem('alloy-smoke', paused ? 'paused' : 'playing'); } catch (e) { /* not remembered */ }
+    syncToggle(); kick();
+  });
   function frame(ts) {
     raf = 0;
     if (!ready) return;
@@ -270,18 +285,20 @@
       prev = 0;
     }
     var dt = prev ? Math.min((ts - prev) / 1000, 1 / 30) : 1 / 60; prev = ts;
-    if (!still.matches) {
+    var moving = !still.matches && !paused;
+    if (moving) {
       step(dt);
       pointer.vx *= 0.82; pointer.vy *= 0.82;   // the push fades once the pointer stops
     }
     draw();
-    if (!still.matches && visible) raf = requestAnimationFrame(frame);
+    syncToggle();
+    if (moving && visible) raf = requestAnimationFrame(frame);
   }
   function kick() { prev = 0; if (!raf) raf = requestAnimationFrame(frame); }
   new ResizeObserver(function () { build(); kick(); }).observe(canvas);
   build();
   new IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) kick(); }).observe(canvas);
-  still.addEventListener('change', kick);
+  still.addEventListener('change', function () { syncToggle(); kick(); });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', kick);
   new MutationObserver(kick).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   kick();

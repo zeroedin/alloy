@@ -61,15 +61,24 @@ description: "A Go-powered static site generator built for speed and extensibili
     </div>
   </div>
 
-  <ul class="landing-wrap hero-strip">
-    <li>Built on</li>
-    <li>Go</li>
-    <li>Liquid</li>
-    <li>Goldmark</li>
-    <li>QuickJS</li>
-    <li>WebAssembly</li>
-    <li>Node.js</li>
-  </ul>
+  <button type="button" class="hero-motion" id="smoke-toggle" aria-pressed="false" aria-label="Pause the smoke animation" hidden>
+    <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg>
+    <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.3v11.4a.6.6 0 0 0 .92.5l8.6-5.7a.6.6 0 0 0 0-1L5.42 1.8a.6.6 0 0 0-.92.5z"/></svg>
+  </button>
+</div>
+
+<div class="built-on">
+  <div class="landing-wrap">
+    <span id="built-on-label">Built on</span>
+    <ul aria-labelledby="built-on-label">
+      <li>Go</li>
+      <li>Liquid</li>
+      <li>Goldmark</li>
+      <li>QuickJS</li>
+      <li>WebAssembly</li>
+      <li>Node.js</li>
+    </ul>
+  </div>
 </div>
 
 <section class="landing-wrap features">

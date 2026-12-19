@@ -7,7 +7,7 @@ layout: base
     {% include "partials/sidebar" %}
   </aside>
   <div class="sidebar-backdrop"></div>
-  <main class="content">
+  <main class="content" id="main" tabindex="-1">
     <article>
       {% comment %} Breadcrumb: the sidebar section this page sits in. Release pages aren't in the sidebar, so they point back at the list. {% endcomment %}
       {% if page.nav_section %}
