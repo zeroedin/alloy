@@ -80,7 +80,7 @@ If your site sets `content.markdown.goldmark.unsafe: false`, Alloy leaves HTML o
 <td>one<!-- raw HTML omitted -->two</td>
 ```
 
-The plain-text properties (`text`, `alt`, `title`, `destination`, `src`) and a code block's `inner` are escaped, so you can print them in an attribute or as code.
+The plain-text properties (`text`, `alt`, `title`, `destination`, `src`) are escaped, so you can print them in an attribute. A code block's `inner` is escaped to show as code between tags. Its quotes are kept as written, so don't print it in an attribute.
 
 ## Hook file extension
 
