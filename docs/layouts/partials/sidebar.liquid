@@ -7,7 +7,7 @@
     <ul>
       {% for p in pages %}
         <li>
-          <a href="{{ p.url }}">{{ p.title }}</a>
+          <a href="{{ p.url }}"{% if p.url == page.url %} aria-current="page"{% endif %}>{{ p.title }}</a>
         </li>
       {% endfor %}
     </ul>
