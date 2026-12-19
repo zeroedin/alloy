@@ -39,7 +39,7 @@
     'float fbm3(vec2 p){float v=0.,a=.5;mat2 m=mat2(.8,.6,-.6,.8);for(int i=0;i<3;i++){v+=a*vn(p);p=m*p*2.0;a*=.5;}return v;}',
     // where smoke is fed in: a band along the bottom, in patches that wander and flicker
     'float emit(vec2 uv,float t,float asp){float x=uv.x*asp;',
-    '  float band=smoothstep(0.15,0.0,uv.y);',
+    '  float band=(1.0-smoothstep(0.0,0.15,uv.y));',
     '  float patch=smoothstep(0.42,0.72,fbm3(vec2(x*1.5,t*0.09)));',
     '  return band*patch*(0.55+0.45*fbm3(vec2(x*8.0,t*0.8)));}'
   ].join('\n');
@@ -70,7 +70,7 @@
     // a hand through smoke drags the air with it: pull the air toward the pointer's own speed
     'vec2 p=vUv-uPoint;p.x*=asp;float w=exp(-dot(p,p)/uRadius)*smoothstep(0.5,12.0,length(uPV));' +
     'v=mix(v,uPV,clamp(w,0.,1.)*0.85);' +
-    'float wall=smoothstep(0.0,2.0*texel.x,vUv.x)*smoothstep(1.0,1.0-2.0*texel.x,vUv.x);v.x*=wall;' +
+    'float wall=smoothstep(0.0,2.0*texel.x,vUv.x)*(1.0-smoothstep(1.0-2.0*texel.x,1.0,vUv.x));v.x*=wall;' +
     'if(vUv.y<1.5*texel.y)v.y=max(v.y,0.);' +
     'gl_FragColor=vec4(v,0.,1.);}';
 
@@ -121,12 +121,12 @@
     'float a=(1.0-exp(-d.x*uDens))*(0.62+0.76*f1);' +
     'float heat=clamp(d.y,0.,1.);col=mix(col,cEmber,heat*uEmberMix);' +
     'a=clamp(a*uAlpha,0.,1.);vec3 rgb=col*a+cEmber*heat*heat*uGlow*a;' +
-    'float top=smoothstep(1.0,0.86,vUv.y);gl_FragColor=vec4(rgb,a)*top;}';
+    'float top=(1.0-smoothstep(0.86,1.0,vUv.y));gl_FragColor=vec4(rgb,a)*top;}';
 
   var SPARK_VS = 'attribute vec2 a;uniform sampler2D uS;uniform float size;varying float vL;' +
-    'void main(){vec4 s=texture2D(uS,a);vL=sin(clamp(s.z,0.,1.)*3.14159)*smoothstep(0.80,0.20,s.y);gl_Position=vec4(s.xy*2.0-1.0,0.,1.);gl_PointSize=size*(0.45+0.9*s.w)*(0.5+0.5*vL);}';
+    'void main(){vec4 s=texture2D(uS,a);vL=sin(clamp(s.z,0.,1.)*3.14159)*(1.0-smoothstep(0.20,0.80,s.y));gl_Position=vec4(s.xy*2.0-1.0,0.,1.);gl_PointSize=size*(0.45+0.9*s.w)*(0.5+0.5*vL);}';
   var SPARK_FS = 'precision highp float;uniform vec3 color;uniform float amount;varying float vL;' +
-    'void main(){float r=length(gl_PointCoord-0.5)*2.0;float core=smoothstep(0.45,0.0,r);float halo=smoothstep(1.0,0.0,r);float a=(core*0.55+halo*halo*0.30)*vL*amount;gl_FragColor=vec4(color*a,a*0.9);}';
+    'void main(){float r=length(gl_PointCoord-0.5)*2.0;float core=(1.0-smoothstep(0.0,0.45,r));float halo=(1.0-smoothstep(0.0,1.0,r));float a=(core*0.55+halo*halo*0.30)*vL*amount;gl_FragColor=vec4(color*a,a*0.9);}';
 
   function sh(type, src) {
     var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -182,7 +182,7 @@
   function fill() { gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
 
   var vel, dye, prs, div, curl, sparks, sim = [0, 0], asp = 2, ready = false;
-  var simTime = 100, pointer = { x: 0.5, y: 0.5, vx: 0, vy: 0 };
+  var simTime = 100, warm = 0, pointer = { x: 0.5, y: 0.5, vx: 0, vy: 0 };
 
   function step(dt) {
     var tx = [1 / sim[0], 1 / sim[1]];
@@ -217,7 +217,10 @@
     simTime = 100; gl.disable(gl.BLEND);
     run(P.sparks, sparks.w, { uS: sparks.r, uVel: vel.r, texel: [1 / sw, 1 / shh], dt: 0, time: simTime, asp: asp, init: 1 }); fill(); sparks.swap();
     ready = true;
-    for (var i = 0; i < 260; i++) step(1 / 30);   // start with smoke already risen, not an empty hero
+    // Start with smoke already risen, not an empty hero: run the solver ahead, a few
+    // steps per frame so the page stays responsive, and keep the canvas clear until done.
+    warm = 260;
+    canvas.style.opacity = '0';
   }
 
   var LOOK = {
@@ -258,6 +261,14 @@
   function frame(ts) {
     raf = 0;
     if (!ready) return;
+    if (warm > 0) {
+      var n = Math.min(warm, 16);
+      for (var i = 0; i < n; i++) step(1 / 30);
+      warm -= n;
+      if (warm > 0) { raf = requestAnimationFrame(frame); return; }
+      canvas.style.opacity = '';
+      prev = 0;
+    }
     var dt = prev ? Math.min((ts - prev) / 1000, 1 / 30) : 1 / 60; prev = ts;
     if (!still.matches) {
       step(dt);

@@ -49,7 +49,7 @@ description: "A Go-powered static site generator built for speed and extensibili
           <i class="terminal-dot"></i>
           <span>my-site — alloy dev</span>
         </div>
-<pre><span class="prompt">$</span> alloy init my-site
+<pre tabindex="0" role="region" aria-label="Terminal: alloy init and alloy dev"><span class="prompt">$</span> alloy init my-site
 <span class="out">Created new Alloy project in my-site</span>
 <span class="prompt">$</span> cd my-site &amp;&amp; alloy dev
 <span class="banner" role="img" aria-label="alloy">   ▀▀  █    █    █▀▀█ █  █
@@ -176,6 +176,14 @@ description: "A Go-powered static site generator built for speed and extensibili
         button.setAttribute('aria-label', 'Copy the install command');
         button.removeAttribute('data-copied');
       }, 1500);
+    }, function () {
+      // The browser refused (permission denied): select the command so Ctrl/Cmd+C copies it.
+      var range = document.createRange();
+      range.selectNodeContents(command);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.setAttribute('aria-label', 'Copy failed. The command is selected: press Ctrl or Cmd and C.');
     });
   });
 })();
