@@ -9,7 +9,7 @@ import (
 )
 
 // Version is set at build time via ldflags.
-var Version = "0.12.0"
+var Version = "0.12.1"
 
 func newVersionCommand() *cobra.Command {
 	var check bool
