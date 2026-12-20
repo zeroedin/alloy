@@ -31,7 +31,12 @@ export default function(alloy) {
 
     await import('../elements/alloy-code.js');
     await import('../elements/alloy-search.js');
-    await import('@awesome.me/webawesome/dist/ssr/all.js');
+    // Only the components the site uses. Web Awesome's ssr/all.js also loads
+    // wa-random-content, which assigns document.adoptedStyleSheets when it loads;
+    // Lit's DOM shim has no setter for it, so the build fails.
+    await import('@awesome.me/webawesome/dist/components/tab-group/tab-group.js');
+    await import('@awesome.me/webawesome/dist/components/tab/tab.js');
+    await import('@awesome.me/webawesome/dist/components/tab-panel/tab-panel.js');
     await import('@awesome.me/webawesome/dist/components/copy-button/copy-button.js');
 
     const litMod = await import('@lit-labs/ssr');

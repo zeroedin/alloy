@@ -5,7 +5,7 @@
     "build:elements": "esbuild docs/elements/*.ts --outdir=docs/elements --format=esm"
   },
   "devDependencies": {
-    "@awesome.me/webawesome": "^3.6.0",
+    "@awesome.me/webawesome": "^3.16.0",
     "@lit-labs/ssr": "^4.1.0",
     "@lit-labs/ssr-client": "^1.1.8",
     "esbuild": "^0.28.1",
