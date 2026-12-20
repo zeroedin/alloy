@@ -1585,13 +1585,15 @@
     }
   }
 
-  /* Three layers of data, the last one on top. */
+  /* Three layers of data, stacked back to front: Global data at the back,
+     Front matter in front, as it wins. Each layer sits above the one before it. */
   .art-stack {
     display: grid;
     place-content: center;
     list-style: none;
 
     & li {
+      position: relative;
       width: min(210px, 60vw);
       margin-top: -8px;
       padding: 0.75rem var(--space-md);
@@ -1603,11 +1605,17 @@
       color: var(--color-text-muted);
 
       &:nth-child(1) {
+        z-index: 1;
         margin-top: 0;
         transform: translateX(-22px);
       }
 
+      &:nth-child(2) {
+        z-index: 2;
+      }
+
       &:nth-child(3) {
+        z-index: 3;
         transform: translateX(22px);
         border-color: var(--color-primary);
         color: var(--color-primary);
