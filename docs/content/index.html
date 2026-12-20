@@ -34,11 +34,9 @@ description: "A Go-powered static site generator built for speed and extensibili
       <div class="hero-install">
         <span class="prompt" aria-hidden="true">$</span>
         <code id="install-command">brew tap zeroedin/alloy-ssg &amp;&amp; brew install alloy-ssg</code>
-        <button type="button" id="copy-install" aria-label="Copy the install command">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
-        </button>
+        <!-- The same copy button as every code block on the site. -->
+        <wa-copy-button from="install-command" copy-label="Copy the install command" success-label="Copied" error-label="Couldn't copy"></wa-copy-button>
       </div>
-      <p class="hero-install-status" id="copy-status" role="status"></p>
     </div>
 
     <!-- Real output from `alloy init` and `alloy dev`. -->
@@ -172,39 +170,3 @@ description: "A Go-powered static site generator built for speed and extensibili
 </section>
 
 <script src="/js/hero-smoke.js" defer></script>
-<script>
-(function () {
-  var button = document.getElementById('copy-install');
-  var command = document.getElementById('install-command');
-  var status = document.getElementById('copy-status');
-  if (!button || !command || !status) return;
-  if (!navigator.clipboard) { button.hidden = true; return; }
-  var reset = 0, attempt = 0;
-  button.addEventListener('click', function () {
-    // Only the newest attempt may speak: it cancels the last one's clean-up, and an
-    // older attempt that settles late is ignored.
-    var mine = ++attempt;
-    clearTimeout(reset);
-    navigator.clipboard.writeText(command.textContent).then(function () {
-      if (mine !== attempt) return;
-      status.textContent = 'Copied.';
-      button.setAttribute('data-copied', '');
-      reset = setTimeout(function () {
-        status.textContent = '';
-        button.removeAttribute('data-copied');
-      }, 2000);
-    }, function () {
-      if (mine !== attempt) return;
-      // The browser refused (permission denied): select the command and say so, in
-      // words on the page, so Ctrl or Cmd and C still copies it.
-      var range = document.createRange();
-      range.selectNodeContents(command);
-      var selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      button.removeAttribute('data-copied');
-      status.textContent = 'Copy failed. The command is selected: press Ctrl+C, or Cmd+C on a Mac.';
-    });
-  });
-})();
-</script>
