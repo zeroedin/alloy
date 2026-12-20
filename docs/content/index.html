@@ -179,11 +179,14 @@ description: "A Go-powered static site generator built for speed and extensibili
   var status = document.getElementById('copy-status');
   if (!button || !command || !status) return;
   if (!navigator.clipboard) { button.hidden = true; return; }
-  var reset = 0;
+  var reset = 0, attempt = 0;
   button.addEventListener('click', function () {
-    // A new attempt cancels the last one's clean-up, so it can't wipe this one's message.
+    // Only the newest attempt may speak: it cancels the last one's clean-up, and an
+    // older attempt that settles late is ignored.
+    var mine = ++attempt;
     clearTimeout(reset);
     navigator.clipboard.writeText(command.textContent).then(function () {
+      if (mine !== attempt) return;
       status.textContent = 'Copied.';
       button.setAttribute('data-copied', '');
       reset = setTimeout(function () {
@@ -191,6 +194,7 @@ description: "A Go-powered static site generator built for speed and extensibili
         button.removeAttribute('data-copied');
       }, 2000);
     }, function () {
+      if (mine !== attempt) return;
       // The browser refused (permission denied): select the command and say so, in
       // words on the page, so Ctrl or Cmd and C still copies it.
       var range = document.createRange();
