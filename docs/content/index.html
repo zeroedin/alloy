@@ -179,11 +179,14 @@ description: "A Go-powered static site generator built for speed and extensibili
   var status = document.getElementById('copy-status');
   if (!button || !command || !status) return;
   if (!navigator.clipboard) { button.hidden = true; return; }
+  var reset = 0;
   button.addEventListener('click', function () {
+    // A new attempt cancels the last one's clean-up, so it can't wipe this one's message.
+    clearTimeout(reset);
     navigator.clipboard.writeText(command.textContent).then(function () {
       status.textContent = 'Copied.';
       button.setAttribute('data-copied', '');
-      setTimeout(function () {
+      reset = setTimeout(function () {
         status.textContent = '';
         button.removeAttribute('data-copied');
       }, 2000);
@@ -195,6 +198,7 @@ description: "A Go-powered static site generator built for speed and extensibili
       var selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
+      button.removeAttribute('data-copied');
       status.textContent = 'Copy failed. The command is selected: press Ctrl+C, or Cmd+C on a Mac.';
     });
   });
