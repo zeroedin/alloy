@@ -1238,51 +1238,24 @@
       color: var(--color-ember);
     }
 
-    & button {
+    & wa-copy-button {
       flex: none;
-      display: grid;
-      place-items: center;
-      width: 34px;
-      height: 34px;
-      border: 0;
-      border-radius: var(--radius-md);
-      background: transparent;
       color: var(--color-text-muted);
-      cursor: pointer;
 
-      &:hover {
+      /* Web Awesome's own hover fill is light grey in both themes. */
+      &::part(button) {
+        min-width: 34px;
+        min-height: 34px;
+        border-radius: var(--radius-md);
+        background: transparent;
+        color: inherit;
+      }
+
+      &::part(button):hover {
         background: var(--color-tint);
         color: var(--color-primary);
       }
-
-      &[data-copied] {
-        color: var(--color-primary);
-      }
-
-      /* `display: grid` above would otherwise show a button the script hid. */
-      &[hidden] {
-        display: none;
-      }
-
-      & svg {
-        width: 16px;
-        height: 16px;
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 1.8;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-      }
     }
-  }
-
-  /* "Copied", or what to do when a copy is refused. The line is always there,
-     so the page doesn't jump when the words appear. */
-  .hero-install-status {
-    min-height: 1.5rem;
-    margin-top: var(--space-sm);
-    font-size: 0.84rem;
-    color: var(--color-text);
   }
 
   .hero-terminal {
