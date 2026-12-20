@@ -123,9 +123,9 @@ Global data sits at the bottom of the cascade -- it provides site-wide defaults 
 
 ## Performance
 
-Global and directory data are loaded once and shared by pointer across all pages. Only front matter is per-page. Deep merging happens lazily -- only when a nested key exists at multiple cascade levels.
+Global and directory data are loaded once and shared across all pages. Each page gets its own map with one entry for every top-level key from global data, directory data and its front matter. Those entries point to the shared values; they are not copies. When a key holds an object at more than one level, the page gets a new object for that key with the levels merged.
 
-For a site with 3,000 pages and 50KB of shared data, memory usage is approximately 50KB (shared) + 1.5MB (front matter), not 150MB from deep copies.
+So memory grows with the number of top-level keys, not with the size of the data. Each file in `data/` adds one key, its file name. In a build of 3,000 pages, a 50KB `_data.yaml` with 42 top-level keys raised peak memory from about 40MB to about 51MB. The same data under one top-level key, or in a global data file, added nothing measurable.
 
 ## Plugin hooks
 
