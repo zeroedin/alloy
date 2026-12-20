@@ -73,10 +73,9 @@ pub extern "C" fn echo(ptr: i32, len: i32) -> u64 {
 crate-type = ["cdylib"]
 </alloy-code>
 
-```bash
-cargo build --target wasm32-unknown-unknown --release
+<alloy-code language="bash">cargo build --target wasm32-unknown-unknown --release
 cp target/wasm32-unknown-unknown/release/echo.wasm plugins/
-```
+</alloy-code>
 
 </wa-tab-panel>
 <wa-tab-panel name="first-tinygo">
@@ -102,9 +101,8 @@ func echo(ptr, length int32) uint64 {
 func main() {}
 </alloy-code>
 
-```bash
-tinygo build -o plugins/echo.wasm -target wasm-unknown .
-```
+<alloy-code language="bash">tinygo build -o plugins/echo.wasm -target wasm-unknown .
+</alloy-code>
 
 </wa-tab-panel>
 <wa-tab-panel name="first-assemblyscript">
@@ -118,9 +116,8 @@ export function echo(ptr: i32, len: i32): u64 {
 }
 </alloy-code>
 
-```bash
-asc src/echo.ts -o plugins/echo.wasm --runtime stub --use abort=
-```
+<alloy-code language="bash">asc src/echo.ts -o plugins/echo.wasm --runtime stub --use abort=
+</alloy-code>
 
 </wa-tab-panel>
 <wa-tab-panel name="first-wat">
@@ -153,9 +150,8 @@ asc src/echo.ts -o plugins/echo.wasm --runtime stub --use abort=
 )
 </alloy-code>
 
-```bash
-wat2wasm echo.wat -o plugins/echo.wasm
-```
+<alloy-code language="bash">wat2wasm echo.wat -o plugins/echo.wasm
+</alloy-code>
 
 </wa-tab-panel>
 </wa-tab-group>
