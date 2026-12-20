@@ -1,0 +1,40 @@
+{% comment %}
+  Previous and next page, in the sidebar's order: sections by nav_section_weight,
+  pages in a section by nav_weight. A page that isn't in the sidebar gets no pager.
+{% endcomment %}
+{% assign pager_pages = site.pages | where: "layout", "doc" | sort: "nav_section_weight" %}
+{% assign pager_sections = pager_pages | map: "nav_section" | uniq %}
+{% assign pager_state = "before" %}
+{% assign pager_prev_url = "" %}
+{% assign pager_prev_title = "" %}
+{% assign pager_next_url = "" %}
+{% assign pager_next_title = "" %}
+{% assign pager_last_url = "" %}
+{% assign pager_last_title = "" %}
+{% for section in pager_sections %}
+  {% assign section_pages = pager_pages | where: "nav_section", section | sort: "nav_weight" %}
+  {% for p in section_pages %}
+    {% if pager_state == "found" %}
+      {% assign pager_next_url = p.url %}
+      {% assign pager_next_title = p.title %}
+      {% assign pager_state = "done" %}
+    {% endif %}
+    {% if pager_state == "before" and p.url == page.url %}
+      {% assign pager_prev_url = pager_last_url %}
+      {% assign pager_prev_title = pager_last_title %}
+      {% assign pager_state = "found" %}
+    {% endif %}
+    {% assign pager_last_url = p.url %}
+    {% assign pager_last_title = p.title %}
+  {% endfor %}
+{% endfor %}
+{% if pager_prev_url != "" or pager_next_url != "" %}
+<nav class="pager" aria-label="Previous and next page">
+  {% if pager_prev_url != "" %}
+  <a class="pager-prev" href="{{ pager_prev_url }}" rel="prev"><small>Previous</small><span>{{ pager_prev_title }}</span></a>
+  {% endif %}
+  {% if pager_next_url != "" %}
+  <a class="pager-next" href="{{ pager_next_url }}" rel="next"><small>Next</small><span>{{ pager_next_title }}</span></a>
+  {% endif %}
+</nav>
+{% endif %}

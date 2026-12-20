@@ -6,117 +6,205 @@ meta_title: Alloy — Fast, Extensible Static Site Generator
 description: "A Go-powered static site generator built for speed and extensibility. Liquid templates, a flexible plugin system, and builds that finish in seconds."
 ---
 
+{% assign latest_release = collections.releases | first %}
 <div class="hero">
-  <!-- Background layers -->
-  <div class="hero-bg"></div>
-  <div class="hero-grid"></div>
-  <div class="hero-lines"></div>
-  <canvas id="hero-shader"></canvas>
+  <!-- Background: soft light, then the forge smoke. -->
+  <div class="hero-glow"></div>
+  <canvas id="hero-smoke" aria-hidden="true"></canvas>
 
-  <!-- Hero content -->
-  <div class="hero-inner">
-    <svg class="hero-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540.23 560">
-      <defs>
-        <linearGradient id="logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="var(--color-text-heading)" />
-          <stop offset="50%" stop-color="var(--color-primary)" />
-          <stop offset="100%" stop-color="var(--color-primary-light)" />
-        </linearGradient>
-      </defs>
-      <path fill="url(#logo-grad)" d="m442.3 204.86 79.34-39.34L272.78 42.13l-2.67-1.32L18.59 165.52l79.34 39.34-79.34 39.34 79.34 39.34-79.34 39.34 79.34 39.34-79.34 39.34 101.08 50.12L239 132.18h62.23l119.33 319.5 101.08-50.12-79.34-39.34 79.34-39.34-79.34-39.34 79.34-39.34zm52.33 39.34-117.07 58.05-20.57-55.08 71.81-35.6 65.83 32.64Zm-383.2-32.64 71.81 35.6-20.57 55.08L45.6 244.19l65.83-32.64Zm0 78.68 47.01 23.31-20.57 55.09-92.27-45.75 65.83-32.64Zm1.65 144.78L45.6 401.56l65.83-32.64 22.22 11.02zm117.59-314.84-43.21 115.68L45.6 165.52 270.11 54.2l224.51 111.32-141.86 70.34-43.21-115.68h-78.89Zm263.96 281.38-67.48 33.46-20.57-55.08 22.22-11.02zm0-78.68-92.27 45.75-20.57-55.09 47.01-23.31 65.83 32.64Z"/>
-      <path fill="url(#logo-grad)" d="m318.93 344.72-48.81-160.47-48.81 160.47 48.81 24.2zm-35.24-74.61-13.58 6.73-13.58-6.73 13.58-44.63zM253 281.75l17.12 8.49 17.12-8.49 17.26 56.73-34.37 17.04-34.37-17.04 17.26-56.73Zm17.11 152.45-66.07-32.76-24.34 80.01 90.4 44.83 90.4-44.83-24.34-80.01-66.07 32.76Zm0 78.68-75.96-37.67 17.26-56.73 58.71 29.11 58.71-29.11 17.26 56.73-75.96 37.67Z"/>
-    </svg>
+  <div class="landing-wrap hero-inner">
+    <div class="hero-copy">
+      {% if latest_release %}
+      <a class="hero-pill" href="{{ latest_release.url }}">
+        <b>{{ latest_release.title }}</b>
+        <span>Read the release notes</span>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+      </a>
+      {% endif %}
 
-    <div class="speed-badge">
-      <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M8.5 1.5L3 9h4.5l-1 5.5L13 7H8.5l1-5.5z"/></svg>
-      Builds in seconds, not minutes
+      <h1 class="hero-title">Forged for speed and <em>extensibility</em></h1>
+
+      <p class="hero-subtitle">Go-powered builds, Liquid templates, and a plugin system that speaks QuickJS, WASM, and Node.js.</p>
+
+      <div class="hero-actions">
+        <a href="/getting-started/" class="btn btn-primary">Get started <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+        <a href="https://github.com/zeroedin/alloy" class="btn btn-secondary" target="_blank" rel="noopener"><svg class="icon-github" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
+      </div>
+
+      <div class="hero-install">
+        <span class="prompt" aria-hidden="true">$</span>
+        <code id="install-command">brew tap zeroedin/alloy-ssg &amp;&amp; brew install alloy-ssg</code>
+        <button type="button" id="copy-install" aria-label="Copy the install command">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
+        </button>
+      </div>
+      <p class="hero-install-status" id="copy-status" role="status"></p>
     </div>
 
-    <h1 class="hero-title">Forged for Speed<br>and Extensibility</h1>
-
-    <p class="hero-subtitle">Go-powered builds, Liquid templates, and a plugin system that speaks QuickJS, WASM, and Node.js.</p>
-
-    <div class="hero-actions">
-      <a href="/getting-started/" class="btn btn-primary">Get Started</a>
-      <a href="https://github.com/zeroedin/alloy" class="btn btn-secondary" target="_blank" rel="noopener">View on GitHub</a>
+    <!-- Real output from `alloy init` and `alloy dev`. -->
+    <div class="hero-terminal">
+      <div class="terminal">
+        <div class="terminal-bar">
+          <i class="terminal-dot"></i>
+          <i class="terminal-dot"></i>
+          <i class="terminal-dot"></i>
+          <span>my-site — alloy dev</span>
+        </div>
+<pre tabindex="0" role="region" aria-label="Terminal: alloy init and alloy dev"><span class="prompt">$</span> alloy init my-site
+<span class="out">Created new Alloy project in my-site</span>
+<span class="prompt">$</span> cd my-site &amp;&amp; alloy dev
+<span class="banner" role="img" aria-label="alloy">   ▀▀  █    █    █▀▀█ █  █
+  █▀▀█ █    █    █  █ ▀▄▄█
+  ▀  ▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀  ▄▄▀</span>
+<span class="out">Serving at</span> <span class="url">http://localhost:3000</span>
+<span class="cursor"></span></pre>
+      </div>
     </div>
+  </div>
+
+  <button type="button" class="hero-motion" id="smoke-toggle" aria-pressed="false" aria-label="Pause the smoke animation" hidden>
+    <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg>
+    <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.3v11.4a.6.6 0 0 0 .92.5l8.6-5.7a.6.6 0 0 0 0-1L5.42 1.8a.6.6 0 0 0-.92.5z"/></svg>
+  </button>
+</div>
+
+<div class="built-on">
+  <div class="landing-wrap">
+    <span id="built-on-label">Built on</span>
+    <ul aria-labelledby="built-on-label">
+      <li>Go</li>
+      <li>Liquid</li>
+      <li>Goldmark</li>
+      <li>QuickJS</li>
+      <li>WebAssembly</li>
+      <li>Node.js</li>
+    </ul>
   </div>
 </div>
 
-<section class="features">
+<section class="landing-wrap features">
+  <p class="features-eyebrow">Why Alloy</p>
   <h2 class="features-heading">Everything you need to ship</h2>
   <p class="features-sub">No configuration fatigue. Just a fast, flexible build pipeline.</p>
 
-  <div class="features-grid">
-    <div class="feature-card">
-      <div class="feature-card-icon">
-        <svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+  <div class="bento">
+    <article class="bento-card span-7">
+      <div class="bento-art art-lanes" aria-hidden="true">
+        <i style="--w: 92%"></i>
+        <i style="--w: 64%"></i>
+        <i style="--w: 81%"></i>
+        <i style="--w: 47%"></i>
+        <i style="--w: 73%"></i>
+        <i style="--w: 58%"></i>
+        <span>parallel worker pool</span>
       </div>
-      <h3>Go-Speed Builds</h3>
+      <h3>Go-speed builds</h3>
       <p>Single binary, parallel worker pools. Thousands of pages render in seconds.</p>
-    </div>
+    </article>
 
-    <div class="feature-card">
-      <div class="feature-card-icon">
-        <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+    <article class="bento-card span-5">
+      <div class="bento-art art-code" aria-hidden="true">
+<pre><span class="comment">&lt;!-- layouts/_markup/render-link.liquid --&gt;</span>
+<span class="tag">&#123;%</span> <span class="keyword">if</span> markup.is_external <span class="tag">%&#125;</span>
+  &lt;<span class="element">a</span> <span class="attr">href</span>="<span class="tag">&#123;&#123;</span> markup.destination <span class="tag">&#125;&#125;</span>" <span class="attr">target</span>="_blank"&gt;
+    <span class="tag">&#123;&#123;</span> markup.text <span class="tag">&#125;&#125;</span>
+  &lt;/<span class="element">a</span>&gt;
+<span class="tag">&#123;%</span> <span class="keyword">endif</span> <span class="tag">%&#125;</span></pre>
       </div>
-      <h3>Liquid Templates</h3>
+      <h3>Liquid templates</h3>
       <p>Industry-standard template language with includes, filters, and whitespace control.</p>
-    </div>
+    </article>
 
-    <div class="feature-card">
-      <div class="feature-card-icon">
-        <svg viewBox="0 0 24 24"><path d="M12 2v6M12 18v4M4.93 4.93l4.24 4.24M14.83 14.83l4.24 4.24M2 12h6M18 12h4M4.93 19.07l4.24-4.24M14.83 9.17l4.24-4.24"/></svg>
-      </div>
-      <h3>Flexible Plugins</h3>
+    <article class="bento-card span-5">
+      <ul class="bento-art art-runtimes" aria-hidden="true">
+        <li><b>QuickJS</b>embedded, nothing to install</li>
+        <li><b>WASM</b>compiled and sandboxed</li>
+        <li><b>Node.js</b>the full npm ecosystem</li>
+      </ul>
+      <h3>Flexible plugins</h3>
       <p>Three approaches: embedded QuickJS, compiled WASM, and Node.js for full ecosystem access.</p>
-    </div>
+    </article>
 
-    <div class="feature-card">
-      <div class="feature-card-icon">
-        <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-      </div>
-      <h3>Output Formats</h3>
-      <p>Generate HTML, JSON, XML, or any text format from the same content source.</p>
-    </div>
-
-    <div class="feature-card">
-      <div class="feature-card-icon">
-        <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-      </div>
-      <h3>Data Cascade</h3>
+    <article class="bento-card span-4">
+      <ul class="bento-art art-stack" aria-hidden="true">
+        <li>Global data</li>
+        <li>Directory</li>
+        <li>Front matter</li>
+      </ul>
+      <h3>Data cascade</h3>
       <p>Global defaults, directory overrides, and per-page front matter merge predictably.</p>
-    </div>
+    </article>
 
-    <div class="feature-card">
-      <div class="feature-card-icon">
-        <svg viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-      </div>
-      <h3>Taxonomies</h3>
-      <p>Declare taxonomy keys and Alloy auto-generates index and per-term pages.</p>
+    <div class="bento-stack span-3">
+      <article class="bento-card small">
+        <ul class="chips" aria-hidden="true">
+          <li>HTML</li>
+          <li>JSON</li>
+          <li>XML</li>
+          <li>…</li>
+        </ul>
+        <h3>Output formats</h3>
+        <p>Generate HTML, JSON, XML, or any text format from the same content source.</p>
+      </article>
+
+      <article class="bento-card small">
+        <ul class="chips tags" aria-hidden="true">
+          <li>#go</li>
+          <li>#liquid</li>
+          <li>#plugins</li>
+        </ul>
+        <h3>Taxonomies</h3>
+        <p>Declare taxonomy keys and Alloy auto-generates index and per-term pages.</p>
+      </article>
     </div>
   </div>
 </section>
 
-<section class="install">
-  <h2>Get started in 30 seconds</h2>
-  <p class="install-sub">Install with Homebrew and scaffold a new project.</p>
-
-  <div class="terminal">
-    <div class="terminal-bar">
-      <span class="terminal-dot"></span>
-      <span class="terminal-dot"></span>
-      <span class="terminal-dot"></span>
+<section class="landing-wrap cta">
+  <div class="cta-band">
+    <h2>Start building in 30 seconds</h2>
+    <p>macOS, Linux, and Windows WSL. See the installation guide for other options.</p>
+    <div class="hero-actions">
+      <a href="/getting-started/" class="btn btn-primary">Read the installation guide <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+      <a href="/plugins/" class="btn btn-secondary">Explore plugins</a>
     </div>
-    <pre><code><span class="prompt">$</span> brew tap zeroedin/alloy-ssg
-<span class="prompt">$</span> brew install alloy-ssg
-<span class="prompt">$</span> alloy init my-site
-<span class="prompt">$</span> cd my-site && alloy dev</code></pre>
   </div>
-
-  <p class="install-links">
-    macOS, Linux, and Windows WSL. See the <a href="/getting-started/">installation guide</a> for other options.
-  </p>
 </section>
 
-<script src="/js/hero-shader.js" defer></script>
+<script src="/js/hero-smoke.js" defer></script>
+<script>
+(function () {
+  var button = document.getElementById('copy-install');
+  var command = document.getElementById('install-command');
+  var status = document.getElementById('copy-status');
+  if (!button || !command || !status) return;
+  if (!navigator.clipboard) { button.hidden = true; return; }
+  var reset = 0, attempt = 0;
+  button.addEventListener('click', function () {
+    // Only the newest attempt may speak: it cancels the last one's clean-up, and an
+    // older attempt that settles late is ignored.
+    var mine = ++attempt;
+    clearTimeout(reset);
+    navigator.clipboard.writeText(command.textContent).then(function () {
+      if (mine !== attempt) return;
+      status.textContent = 'Copied.';
+      button.setAttribute('data-copied', '');
+      reset = setTimeout(function () {
+        status.textContent = '';
+        button.removeAttribute('data-copied');
+      }, 2000);
+    }, function () {
+      if (mine !== attempt) return;
+      // The browser refused (permission denied): select the command and say so, in
+      // words on the page, so Ctrl or Cmd and C still copies it.
+      var range = document.createRange();
+      range.selectNodeContents(command);
+      var selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.removeAttribute('data-copied');
+      status.textContent = 'Copy failed. The command is selected: press Ctrl+C, or Cmd+C on a Mac.';
+    });
+  });
+})();
+</script>
