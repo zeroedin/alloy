@@ -125,7 +125,7 @@ Global data sits at the bottom of the cascade -- it provides site-wide defaults 
 
 Global and directory data are loaded once and shared across all pages. Each page gets its own map with one entry for every top-level key from global data, directory data and its front matter. Those entries point to the shared values; they are not copies. When a key holds an object at more than one level, the page gets a new object for that key with the levels merged.
 
-So memory grows with the number of top-level keys, not with the size of the data. Each file in `data/` adds one key, its file name. In a build of 3,000 pages, a 50KB `_data.yaml` with 42 top-level keys raised peak memory from about 40MB to about 51MB. The same data under one top-level key, or in a global data file, added nothing measurable.
+So memory grows with the number of top-level keys, not with the size of the data. Each file or folder directly in `data/` adds one key, named after it. Merged objects are the exception: a page that overrides part of a shared object gets its own copy of that object's entries, so a large object that many pages override costs memory on each of those pages. In a build of 3,000 pages, a 50KB `_data.yaml` with 42 top-level keys raised peak memory from about 40MB to about 51MB. The same data under one top-level key, or in a global data file, added nothing measurable. With that one key, when every page overrode a single value inside it, peak memory rose to about 65MB.
 
 ## Plugin hooks
 
