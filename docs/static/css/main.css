@@ -1270,10 +1270,12 @@
       padding: 1px;
       border-radius: 17px;
       background: linear-gradient(140deg, light-dark(rgba(36, 87, 230, 0.55), rgba(122, 167, 255, 0.9)), light-dark(rgba(16, 24, 40, 0.1), rgba(255, 255, 255, 0.08)) 40%, light-dark(rgba(194, 65, 12, 0.55), rgba(255, 157, 92, 0.8)));
-      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-      mask-composite: exclude;
+      /* Prefixed first: Firefox reads -webkit-mask as mask, which resets
+         mask-composite, and it ignores -webkit-mask-composite. */
       -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
       -webkit-mask-composite: xor;
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask-composite: exclude;
       pointer-events: none;
     }
   }
