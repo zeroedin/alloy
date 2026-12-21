@@ -224,17 +224,9 @@
     canvas.style.opacity = '0';
   }
 
-  var LOOK = {
-    dark:  { cBlue: [0.376, 0.647, 0.980], cSteel: [0.44, 0.50, 0.56], cCyan: [0.369, 0.720, 0.876], cEmber: [1.0, 0.52, 0.20], uAlpha: 0.29, uEmberMix: 0.55, uGlow: 0.50, spark: [1.0, 0.72, 0.36], sparkAmount: 0.75 },
-    light: { cBlue: [0.30, 0.43, 0.68], cSteel: [0.42, 0.47, 0.54], cCyan: [0.33, 0.55, 0.70], cEmber: [0.95, 0.47, 0.16], uAlpha: 0.36, uEmberMix: 0.45, uGlow: 0.22, spark: [0.56, 0.21, 0.05], sparkAmount: 0.8 }
-  };
-  function dark() {
-    var t = document.documentElement.getAttribute('data-theme');
-    if (t === 'dark' || t === 'light') return t === 'dark';
-    return window.matchMedia('(prefers-color-scheme: dark)').matches;
-  }
+  // The hero is dark in both color schemes (main.css), so the smoke has one look.
+  var L = { cBlue: [0.376, 0.647, 0.980], cSteel: [0.44, 0.50, 0.56], cCyan: [0.369, 0.720, 0.876], cEmber: [1.0, 0.52, 0.20], uAlpha: 0.29, uEmberMix: 0.55, uGlow: 0.50, spark: [1.0, 0.72, 0.36], sparkAmount: 0.75 };
   function draw() {
-    var L = dark() ? LOOK.dark : LOOK.light;
     gl.disable(gl.BLEND);
     run(P.draw, null, { uDye: dye.r, uVel: vel.r, texel: [1 / sim[0], 1 / sim[1]], time: simTime, asp: asp, uDens: 1.5, uAlpha: L.uAlpha, uEmberMix: L.uEmberMix, uGlow: L.uGlow, cBlue: L.cBlue, cSteel: L.cSteel, cCyan: L.cCyan, cEmber: L.cEmber });
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); fill();
@@ -299,7 +291,5 @@
   build();
   new IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) kick(); }).observe(canvas);
   still.addEventListener('change', function () { syncToggle(); kick(); });
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', kick);
-  new MutationObserver(kick).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   kick();
 })();
