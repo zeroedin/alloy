@@ -1,12 +1,6 @@
-import { LitElement, html, css, nothing } from 'lit';
+import { LitElement, html, css } from 'lit';
 
 export class AlloySearch extends LitElement {
-  static properties = {
-    site: { type: String },
-  };
-
-  declare site: string;
-
   private _fuse: any = null;
   private _selectedIndex = -1;
   private _debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -165,11 +159,6 @@ export class AlloySearch extends LitElement {
     }
   `;
 
-  constructor() {
-    super();
-    this.site = '';
-  }
-
   protected firstUpdated(): void {
     this._setupAccessibility();
     this._loadSearchData();
@@ -239,14 +228,13 @@ export class AlloySearch extends LitElement {
         threshold: 0.1,
       });
     } catch (error) {
-      console.warn('Search index could not be loaded, falling back to DuckDuckGo:', error);
+      console.warn('Search index could not be loaded:', error);
     }
   }
 
+  // The form never leaves the site: results come from the site's own index.
   private _onFormSubmit = (event: Event): void => {
-    if (this._fuse && this._searchInput?.value.trim()) {
-      event.preventDefault();
-    }
+    event.preventDefault();
   };
 
   private _onSearchInput = (event: Event): void => {
@@ -392,11 +380,7 @@ export class AlloySearch extends LitElement {
 
   protected render() {
     return html`
-      <form action="https://duckduckgo.com/"
-            method="get"
-            target="_blank"
-            @submit=${this._onFormSubmit}>
-        ${this.site ? html`<input type="hidden" name="sites" .value=${this.site}>` : nothing}
+      <form @submit=${this._onFormSubmit}>
         <search>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="11" cy="11" r="8" fill="none" stroke="currentColor" stroke-width="2"/>
