@@ -1043,10 +1043,14 @@
     }
   }
 
+  /* The hero is dark in both color schemes: the forge smoke needs a dark sky. */
   .hero {
     position: relative;
     overflow: hidden;
     isolation: isolate;
+    color-scheme: dark;
+    background-color: var(--color-bg);
+    color: var(--color-text);
   }
 
   /* Soft light behind the smoke: cool above the terminal, warm at the forge. */
