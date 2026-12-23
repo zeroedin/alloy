@@ -1416,6 +1416,16 @@ At this point, `alloy build` works end-to-end on test fixtures.
 
 - REST/GraphQL fetching, file-based caching, XML/CSV parsing, GraphQL data unwrapping
 - Plugin source handler registration, invocation, error propagation, reset/cleanup (issue #979)
+- **Source headers from environment variables (issue #1559)**: `headers` on `rest` and `graphql` sources, with `${NAME}` read from the environment when the request is made. Spec: PLAN.md → "Source headers from environment variables (issue #1559)". Tests: `test/integration/source_headers_test.go` (14 specs fail before the change, 3 pass and guard the change). They run the real binary against local stand-in servers that record the headers they get. Variables are named `ALLOY_TEST_*`, and the spec removes any from its environment first.
+  - Depends on #1560: two specs need its cache (the cache holds no value, and two sources with the same URL and different headers get separate entries). Merge `main` into this branch once #1560 is in.
+  - No throwaway was tried: the change spans the config, the fetch code, the pipeline and the output. What each needs:
+  - **Config:** `Headers map[string]string` on `SourceConfig` (`yaml/toml/json: "headers"`). `onConfig` gets the config as written, so plugins see `${NAME}`.
+  - **Fetching:** `FetchREST` uses `http.Get` and `FetchGraphQL` uses `graphQLClient.Post`. Both need `http.NewRequest` to set headers, and a client with a timeout and a `CheckRedirect` that removes the source's headers when the host changes.
+  - **Expanding:** replace `${NAME}` with `os.LookupEnv`, treat unset or empty as missing, and turn `$${` into `${`. Expand right before the request; nothing else holds the expanded value. A missing variable is its own error, returned before the fetch, and doesn't go through the "warning: fetching source" path in `build.go`. In `alloy dev` (`cfg.IncludeDrafts` marks the dev run today, or a CLI-only field), log a warning instead and leave the source's key out of `site.data`.
+  - **Plain HTTP:** before the request, refuse a header with a variable when the URL is `http://` and the host isn't `localhost` or a loopback IP.
+  - **The cache (#1560):** add each header's name and value as written, sorted by name, to the hash that names the entry.
+  - **The output check:** after the build writes the output (after `onPageRendered` and copying), walk the output directory and search each file for each expanded value of 8 characters or more. Return an error naming the file (relative to the output) and the variable. `alloy dev` runs it after each rebuild.
+  - A `minor` changeset.
 - Plugin source caching contract (issue #1044, 4 tests — cache round-trip preserves plugin source data, --refetch bypasses cache, cache populated after first fetch, failed fetch does not populate cache)
 
 #### Source pipeline wiring (issue #107)
