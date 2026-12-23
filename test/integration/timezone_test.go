@@ -162,7 +162,10 @@ var _ = Describe("The site's time zone (issue #1553)", func() {
 
 		It("uses the site's zone for the :year, :month and :day permalink tokens", func() {
 			root := newSite(zone, map[string]string{
-				"content/late.md": page("date: 2026-05-02T05:00:00Z\npermalink: \"/:year/:month/:day/:slug/\"\n", "Late"),
+				// Tokens are expanded in a _data.yaml pattern. A front matter
+				// permalink is used as written (PLAN.md → ResolveFromCascade).
+				"content/posts/_data.yaml": "permalink: \"/:year/:month/:day/:slug/\"\n",
+				"content/posts/late.md":    page("date: 2026-05-02T05:00:00Z\n", "Late"),
 			})
 			out, err := build(root)
 			Expect(err).NotTo(HaveOccurred(), out)
