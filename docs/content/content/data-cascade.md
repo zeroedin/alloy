@@ -131,7 +131,7 @@ So memory grows with the number of top-level keys, not with the size of the data
 
 Plugins can mutate page data at three points during the build. Unlike the cascade levels above, hooks do not deep-merge -- they replace the page's front matter with whatever the plugin returns. These are advanced use cases; most sites only need the three cascade levels.
 
-**`onPagesReady`**: Fires before taxonomy collection. Plugins can inject virtual pages or modify front matter. Data set here participates in taxonomy grouping.
+**`onPagesReady`**: Fires before taxonomy collection. Plugins can add virtual pages, and the front matter they give them takes part in taxonomy grouping. It can't change a page that's already there: to change a page's front matter from a plugin, use `onContentLoaded`.
 
 **`onContentTransformed`**: Fires after Markdown rendering, per-page. Plugins can modify a page's front matter, rendered HTML, and TOC data.
 
