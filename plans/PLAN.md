@@ -1046,11 +1046,25 @@ All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
 
+**Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
+
+- **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
+- **A source without `cache` is fetched on every build,** as all three types are in practice today, and nothing is written for it.
+- **An entry's identity** is a hash of the source's type, its URL or endpoint, its query, and its headers as written in the config (issue #1559): a header value such as `Bearer ${WEATHER_KEY}` counts with the variable's name, never its value, so no secret reaches the cache's file names or contents. So:
+  - two sources never share an entry by mistake: two `graphql` sources with the same endpoint and different queries, or (with #1559) the same URL and different headers, get separate entries;
+  - changing the address or query starts a new entry, so the old address's data isn't served;
+  - changing only an environment variable's value doesn't start a new entry. `--refetch` gets fresh data.
+- **The entry's file name** is that hash, made of letters, digits, `-`, `_` and `.` only, so it works on every platform whatever is in the URL (Windows allows no `:` or `?`) and never makes folders.
+- **`--refetch` skips the cache** for `rest`, `graphql` and plugin sources, and saves the fresh result. `alloy build` takes `--refetch` too, as `alloy dev` and `alloy serve` do.
+- **An entry that can't be saved** is a warning that names the source, and the build goes on with the fetched data, as it does for plugin sources.
+
+Upgrade: a site that already sets `cache` on a `rest` or `graphql` source starts using it, so its data can be up to that many seconds old. The `patch` changeset says so and mentions `--refetch`.
+
 ### Dev Mode Behavior
 
 - **Cache-first** — never refetch unless TTL has expired
 - **File changes don't trigger refetches** — only content/template rebuilds
-- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup
+- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup. `alloy build --refetch` does the same for a build (issue #1560).
 - **Expired TTL** — refetch happens on next rebuild, not proactively
 
 ### Combined with Virtual Pages
@@ -4165,7 +4179,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --quiet, -q        Suppress output
 --port, -p         Server port (default: 3000) — alloy dev and alloy serve
 --no-drafts        Hide draft content (alloy dev only, drafts visible by default)
---refetch          Bypass source cache TTL, fetch fresh data on startup — alloy dev and alloy serve
+--refetch          Bypass source cache TTL, fetch fresh data on startup — alloy build, alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
