@@ -1546,6 +1546,11 @@ Version update checking via the GitHub Releases API. Two modes: explicit (`alloy
 - **`CacheDir() string`**: Return `filepath.Join(xdgConfigHome, "alloy")` where `xdgConfigHome` is `$XDG_CONFIG_HOME` if set, otherwise `~/.config` (via `os.UserHomeDir()`).
 - Use `bytedance/sonic` for JSON (project convention — not `encoding/json`).
 
+- **`--no-update-check` (issue #1552)**: a persistent flag on the root command. With it, `alloy dev` and `alloy serve` skip `maybeNotifyUpdate`, whatever `updateCheck` says. `alloy version --check` isn't affected. Spec: PLAN.md → "`--no-update-check` (issue #1552)". Tests: `test/integration/no_update_check_test.go` (9 specs fail before the change, 4 guards pass). They run the real binary built with `-X cmd.Version=0.12.1`, with `XDG_CONFIG_HOME` pointing the update cache at a temporary folder, and `HTTPS_PROXY` pointing at a local stand-in that records each attempt to reach `api.github.com` and answers none. No spec needs a network.
+  - Where: `cmd/dev.go` and `cmd/serve.go` call `maybeNotifyUpdate` only when `!cfg.Quiet && cfg.UpdateCheckValue()`.
+  - One way that works, tried in a throwaway (not committed; the 13 specs passed, and so did `go test -race ./cmd/`): register `root.PersistentFlags().Bool("no-update-check", false, ...)` in `cmd/root.go`, and in both commands call `maybeNotifyUpdate` only when the flag isn't set. Reading it into a CLI-only `cfg` field, as `--refetch` is, works too.
+  - A `minor` changeset.
+
 ### 5D: `cmd/` + `main.go` — 15 tests
 **Files**: `main.go`, `root.go`, `build.go`, `serve.go`, `init.go`, `version.go`
 
