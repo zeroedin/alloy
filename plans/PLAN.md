@@ -4155,6 +4155,34 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 5. Print startup message.
 6. Block until interrupted (Ctrl+C).
 
+### `alloy.lock` (issue #1549)
+
+`alloy.lock` records the Alloy version that built the site. It's generated, sits at the project root next to the config file, and is meant to be committed, so a fresh clone, CI and any hosted build see the same version. `.alloy/` doesn't fit, because it's machine-local and gitignored.
+
+```yaml
+alloy: 0.13.0
+```
+
+That's the whole file: one key, no other content.
+
+- **No `alloy.lock`:** `alloy build` writes it with the running version, after a successful build. A failed build doesn't write it. `alloy dev` and `alloy serve` don't write a missing lock.
+- **The same version as the lock:** everything works as before.
+- **A different version, older or newer:** `alloy build`, `alloy dev` and `alloy serve` stop before building, with exit code 1. Nothing is written to the output, the last build's output stays, and the lock isn't changed. A pre-release (`0.13.0-rc1`) counts as different from its release. There's no prompt, with or without a terminal:
+
+  ```
+  This site was built with Alloy 0.12.1. You have 0.13.0.
+  To build it with 0.13.0, run again with --update-lock.
+  To use 0.12.1, see https://alloyproject.org/docs/upgrade/
+  ```
+- **`--update-lock`** on `alloy build`, `alloy dev` and `alloy serve` records the running version in `alloy.lock`, older or newer, and goes ahead. It's the only way the lock changes, other than writing a missing one.
+- **A version that isn't a release number,** such as a binary built from source with a version like `dev`, skips the check with a warning that names `alloy.lock`, and doesn't write the file.
+- **An Alloy from before this feature** doesn't read `alloy.lock`, so it neither stops nor updates anything. The lock only protects a site from versions that have this feature.
+- **`alloy init`** doesn't write it; the first `alloy build` does.
+
+Versions are compared with `Masterminds/semver` (`internal/update`), ignoring a leading `v`. The upgrade link is `update.UpgradeURL`.
+
+Docs: a page section on `alloy.lock` (what it records, committing it, and `--update-lock` in CI after an upgrade), the flag in `docs/content/cli/index.md`, and `alloy.lock` in `docs/content/getting-started/project-structure.md`. A `minor` changeset: existing sites get an `alloy.lock` on their next build and should commit it; after that, a build with a different Alloy stops until it's run with `--update-lock`. This ships last of the specs from #1552 to #1561, so sites don't need `--update-lock` for each of them.
+
 ### Flags
 
 ```
@@ -4168,6 +4196,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --refetch          Bypass source cache TTL, fetch fresh data on startup — alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
+--update-lock      Record the running Alloy version in alloy.lock and go ahead — alloy build, alloy dev and alloy serve (issue #1549)
 --check            Check for newer version — alloy version only
 ```
 

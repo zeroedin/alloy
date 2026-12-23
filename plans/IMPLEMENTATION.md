@@ -1546,6 +1546,18 @@ Version update checking via the GitHub Releases API. Two modes: explicit (`alloy
 - **`CacheDir() string`**: Return `filepath.Join(xdgConfigHome, "alloy")` where `xdgConfigHome` is `$XDG_CONFIG_HOME` if set, otherwise `~/.config` (via `os.UserHomeDir()`).
 - Use `bytedance/sonic` for JSON (project convention — not `encoding/json`).
 
+- **`alloy.lock` (issue #1549)**: `alloy build` writes `alloy.lock` (`alloy: <version>`) when it's missing. A different version stops `build`, `dev` and `serve` before building, unless `--update-lock` records the running version. Spec: PLAN.md → "`alloy.lock` (issue #1549)". Tests: `test/integration/alloy_lock_test.go` (11 fail before the change, 4 guards pass). They build the binary with `-ldflags -X github.com/zeroedin/alloy/cmd.Version=<v>` to run as 0.12.1, 0.13.0, 0.13.0-rc1 and `dev`. They cover:
+  - writing a missing lock;
+  - stopping on newer and older (no output touched, lock unchanged) and on a pre-release;
+  - `--update-lock` up and down;
+  - no lock after a failed build;
+  - a non-release version;
+  - `dev` and `serve` stopping and taking the flag.
+
+  The guards: the same version builds, a failed build writes nothing, and `dev` and `serve` don't write a missing lock.
+  - No throwaway was tried. Where to look: `cmd.Version` (`cmd/version.go`, set by ldflags in `.github/workflows/release.yml`). Compare with `semver.NewVersion` from `internal/update`; a version that doesn't parse skips the check. Check right after the config loads in `cmd/build.go`, `cmd/dev.go` and `cmd/serve.go` (the lock sits next to the config file, at `cfg.ProjectRoot`), before the lockfile check and the build. `alloy build` writes the lock after a successful build, through a temporary file and a rename.
+  - A `minor` changeset, with the upgrade note in PLAN.md.
+
 ### 5D: `cmd/` + `main.go` — 15 tests
 **Files**: `main.go`, `root.go`, `build.go`, `serve.go`, `init.go`, `version.go`
 
