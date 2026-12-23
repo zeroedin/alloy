@@ -331,6 +331,14 @@ Implement all 50+ filter functions and `ApplyFilter` dispatch table. **Package-l
 
 ## Phase 3: Mid-Level Packages (~79 tests)
 
+- **`alloy dev --datetime` (issue #1554)**: `alloy dev` filters pages against a given moment instead of `time.Now()`, and templates see it as `"now"`. A page is now expired from its `expiryDate` onward. Spec: PLAN.md → "`alloy dev --datetime` (issue #1554)". Tests:
+  - `internal/content/lifecycle_swap_test.go`: the swap moment (2 specs fail before the change, 2 guards pass). One way that works, tried in a throwaway (not committed; the 4 specs passed, and so did `go test -race` on `internal/content`, `internal/collection` and `internal/pipeline`): in `shouldInclude` (`internal/content/lifecycle.go`), leave a page out when `!page.ExpiryDate.After(now)` instead of `page.ExpiryDate.Before(now)`.
+  - `test/integration/dev_datetime_test.go`: runs `alloy dev` (11 specs fail before the change, 1 guard passes). It checks pages, collections, the swap, `"now"`, the startup line, the moment across an incremental rebuild, an invalid value, and drafts. One spec needs `timezone` from #1553: merge `main` into this branch once #1553 is in.
+  - Where: `FilterByLifecycle` already takes the time. It gets `time.Now()` in `internal/pipeline/build.go`, `internal/pipeline/incremental.go` (`lifecycleNow`) and `internal/collection/collection.go`. All three need the same moment, held on `Config` as a CLI-only field (`json:"-"`, like `IncludeDrafts`).
+  - `"now"` comes from liquidgo's `ToDate` (`liquid/utils.go` in the fork), which calls `time.Now()`. #1553 already has to change where `"now"` comes from, so this can use the same place.
+  - Parsing: `parseDate` returns the zero time for a value it can't read, so the option needs its own check to report the error. Read offset-less values in the site's zone, as #1553 does.
+  - A `minor` changeset.
+
 ### 3A: `internal/permalink` — 44 tests
 **File**: `internal/permalink/permalink.go`
 
