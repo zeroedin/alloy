@@ -89,7 +89,7 @@ permalink: "/about/"
 ---
 ```
 
-A front matter permalink is used as written: tokens such as `:year` and `:slug` aren't expanded there, only in a `_data.yaml` pattern. For a URL built from the page's own data, use a [template permalink](#template-permalinks).
+A front matter permalink is used as written: tokens such as `:year` and `:slug` aren't expanded there. They're expanded in a `_data.yaml` pattern, and `:slug` in a taxonomy's `permalink` in the site config. For a URL built from the page's own data, use a [template permalink](#template-permalinks).
 
 ### Template permalinks
 
