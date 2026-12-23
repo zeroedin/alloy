@@ -1542,12 +1542,9 @@ Key points:
 - the front matter fields;
 - an unknown argument.
 
-A ninth spec runs Ajv through Node. It skips without Node or `node_modules/ajv`, except in CI (`CI` set), where it fails, so CI must run it.
-
-No throwaway was tried. I ran the Ajv script against a throwaway Ajv 8.17.1 and a small hand-written schema, and it gave the expected results. Where to look:
+A ninth spec compiles both schemas with `santhosh-tekuri/jsonschema/v6` (v6.0.3, a test-only dependency already in `go.mod`) and validates the docs site's own config, a typo, and front matter samples. It runs in every `go test`, with no Node. I ran the same steps against a small hand-written schema, and they gave the expected results. No throwaway was tried. Where to look:
 - **Generating:** walk `config.Config` by its `yaml` tags, as the test does. Keep the descriptions, defaults and forms in one Go table keyed by path (or in struct tags), so a new field without a description fails the test. Defaults come from `ApplyDefaults`.
 - **Several forms:** `PluginsConfig.Workers` is `interface{}`; `SitemapConfig` and `TaxonomyConfig` have custom unmarshalers. Their entries need `oneOf`. The test looks for properties inside `oneOf`/`anyOf` branches.
-- **Ajv in CI:** add `ajv` (8.x) to `devDependencies`, and in `.github/workflows/ci.yml`'s test job set up Node and run `npm ci` before `go test -race ./...`.
 - **The docs check:** if a key from #1553, #1559 or #1561 isn't on the configuration page yet when this is built, the test names it. I'll have written those docs once each of them merges.
 - A `minor` changeset.
 

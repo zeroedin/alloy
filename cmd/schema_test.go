@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
 
 	"github.com/zeroedin/alloy/cmd"
@@ -29,7 +29,7 @@ import (
 //     plugins.timout. Experimental features carry x-alloy-experimental.
 //   - The front matter schema describes the built-in fields and allows any
 //     other field.
-//   - CI checks both with Ajv, a validator outside Go.
+//   - A standard draft 2020-12 validator reads both, in every go test.
 //
 // See PLAN.md → "JSON Schema for the config and front matter (issue #1548)".
 
@@ -199,23 +199,31 @@ var _ = Describe("alloy schema (issue #1548)", func() {
 		Expect(out + err.Error()).To(ContainSubstring("front-matter"))
 	})
 
-	// Ajv is a JSON Schema validator outside Go, as editors and tools use.
-	// It needs Node and the repo's node_modules (npm ci). Without them the
-	// spec skips, except in CI, which must run it.
-	It("passes Ajv, which accepts a real config and rejects a typo", func() {
-		_, nodeErr := exec.LookPath("node")
-		_, ajvErr := os.Stat(filepath.Join("..", "node_modules", "ajv", "dist", "2020.js"))
-		if nodeErr != nil || ajvErr != nil {
-			if os.Getenv("CI") != "" {
-				Fail("CI must check the schemas with Ajv: install Node and run npm ci before go test")
-			}
-			Skip("needs Node and node_modules/ajv (npm ci)")
+	// A standard draft 2020-12 validator reads both schemas, accepts a real
+	// config and front matter, and rejects a typo.
+	It("passes a draft 2020-12 validator, which accepts a real config and rejects a typo", func() {
+		compile := func(which string) *jsonschema.Schema {
+			GinkgoHelper()
+			out, err := run("schema", which)
+			Expect(err).NotTo(HaveOccurred())
+			doc, err := jsonschema.UnmarshalJSON(strings.NewReader(out))
+			Expect(err).NotTo(HaveOccurred())
+			id, _ := obj(doc)["$id"].(string)
+			c := jsonschema.NewCompiler()
+			c.DefaultDraft(jsonschema.Draft2020)
+			Expect(c.AddResource(id, doc)).To(Succeed())
+			sch, err := c.Compile(id)
+			Expect(err).NotTo(HaveOccurred(), "the %s schema must compile as draft 2020-12", which)
+			return sch
 		}
-
-		cfgOut, err := run("schema", "config")
-		Expect(err).NotTo(HaveOccurred())
-		fmOut, err := run("schema", "front-matter")
-		Expect(err).NotTo(HaveOccurred())
+		instance := func(body string) interface{} {
+			GinkgoHelper()
+			v, err := jsonschema.UnmarshalJSON(strings.NewReader(body))
+			Expect(err).NotTo(HaveOccurred())
+			return v
+		}
+		configSchema := compile("config")
+		pageSchema := compile("front-matter")
 
 		// The repo's own config, as JSON.
 		raw, err := os.ReadFile(filepath.Join("..", "alloy.config.yaml"))
@@ -225,42 +233,12 @@ var _ = Describe("alloy schema (issue #1548)", func() {
 		siteJSON, err := json.Marshal(site)
 		Expect(err).NotTo(HaveOccurred())
 
-		dir := GinkgoT().TempDir()
-		files := map[string]string{
-			"config.json":       cfgOut,
-			"front-matter.json": fmOut,
-			"site.json":         string(siteJSON),
-			"typo.json":         `{"title": "X", "baseURL": "https://example.com", "plugins": {"timout": 5000}}`,
-			"page.json":         `{"title": "Hi", "date": "2026-05-01", "tags": ["a"], "pagination": {"data": "collections.blog", "perPage": 10, "as": "posts"}, "anything": 1}`,
-			"bad-page.json":     `{"title": "Hi", "tags": 5}`,
-		}
-		for name, body := range files {
-			Expect(os.WriteFile(filepath.Join(dir, name), []byte(body), 0644)).To(Succeed())
-		}
-		script := `
-const Ajv2020 = require(process.argv[1] + "/node_modules/ajv/dist/2020").default;
-const fs = require("fs"), path = require("path");
-const read = (n) => JSON.parse(fs.readFileSync(path.join(process.argv[2], n), "utf8"));
-const ajv = new Ajv2020({ strict: true, allErrors: true });
-ajv.addKeyword("x-alloy-experimental");
-const config = ajv.compile(read("config.json"));
-const page = ajv.compile(read("front-matter.json"));
-console.log(JSON.stringify({
-  site: config(read("site.json")) || config.errors,
-  typo: config(read("typo.json")),
-  page: page(read("page.json")) || page.errors,
-  badPage: page(read("bad-page.json")),
-}));`
-		repo, err := filepath.Abs("..")
-		Expect(err).NotTo(HaveOccurred())
-		out, err := exec.Command("node", "-e", script, repo, dir).CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "Ajv must compile both schemas in strict mode:\n%s", out)
-
-		var result map[string]interface{}
-		Expect(json.Unmarshal(out, &result)).To(Succeed(), string(out))
-		Expect(result["site"]).To(Equal(true), "the docs site's own alloy.config.yaml is valid: %v", result["site"])
-		Expect(result["typo"]).To(Equal(false), "plugins.timout is flagged")
-		Expect(result["page"]).To(Equal(true), "built-in and custom fields are valid: %v", result["page"])
-		Expect(result["badPage"]).To(Equal(false), "tags must be a list")
+		Expect(configSchema.Validate(instance(string(siteJSON)))).To(Succeed(),
+			"the docs site's own alloy.config.yaml is valid")
+		Expect(configSchema.Validate(instance(`{"title": "X", "baseURL": "https://example.com", "plugins": {"timout": 5000}}`))).NotTo(Succeed(),
+			"plugins.timout is flagged")
+		Expect(pageSchema.Validate(instance(`{"title": "Hi", "date": "2026-05-01", "tags": ["a"], "pagination": {"data": "collections.blog", "perPage": 10, "as": "posts"}, "anything": 1}`))).To(Succeed(),
+			"built-in and custom fields are valid")
+		Expect(pageSchema.Validate(instance(`{"title": "Hi", "tags": 5}`))).NotTo(Succeed(), "tags must be a list")
 	})
 })

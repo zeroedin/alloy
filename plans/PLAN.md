@@ -4190,7 +4190,7 @@ Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the
 
 **The front matter schema:** the built-in fields (`title`, `date`, `layout`, `permalink`, `slug`, `description`, `summary`, `tags`, `draft`, `publishDate`, `expiryDate`, `aliases`, `outputs`, `sitemap`, `pagination`), each with a description. Written by hand, since front matter has no single struct. Custom fields stay allowed.
 
-**Checked outside Go:** CI compiles both schemas with Ajv's draft 2020-12 validator in strict mode, and checks that the docs site's own `alloy.config.yaml` is valid, a typo isn't, and a page with built-in and custom fields is valid.
+**Checked with a standard validator:** every `go test` compiles both schemas with `santhosh-tekuri/jsonschema` (v6, which passes the official JSON Schema test suite for draft 2020-12), and checks that the docs site's own `alloy.config.yaml` is valid, a typo isn't, and a page with built-in and custom fields is valid. It's a test-only dependency, so no Node is needed anywhere: editors read the schema themselves, and Alloy checks the config in Go as before.
 
 Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
 

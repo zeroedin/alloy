@@ -21,6 +21,8 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 )
 
+require github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+
 require (
 	github.com/Notifuse/liquidgo/v5 v5.14.5
 	github.com/bytedance/gopkg v0.1.3 // indirect
