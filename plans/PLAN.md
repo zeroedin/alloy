@@ -4030,7 +4030,7 @@ After each build, and after each rebuild in `alloy dev`, Alloy writes `.alloy/pa
   "version": 1,
   "pages": [
     { "url": "/post/", "source": "content/post.md", "aliases": ["/old/"], "outputs": ["/post/index.json"] },
-    { "url": "/tags/news/", "source": null },
+    { "url": "/tags/news/", "source": "layouts/term.liquid" },
     { "url": "/team/", "source": "content/team.md" },
     { "url": "/team/page/2/", "source": "content/team.md" }
   ]
@@ -4039,7 +4039,12 @@ After each build, and after each rebuild in `alloy dev`, Alloy writes `.alloy/pa
 
 - **`version`** is `1`. The format is stable: a change that could break a reader raises it.
 - **`url`** is the page's final URL, the same as `page.url`. Every entry has one: a page with `permalink: false` makes no output, so it isn't listed.
-- **`source`** is the source file's path from the project root, with forward slashes. It's `null` when no file made the page: a taxonomy page, or a page a plugin added in `onPagesReady` (its `path` names no file).
+- **`source`** is always the file to edit to change the page, from the project root with forward slashes:
+  - a page from a content file: that file, such as `content/team.md`, for each page pagination makes from it too;
+  - a taxonomy's own pages, such as `/tags/`, `/tags/news/` and `/tags/news/page/2/`: the layout that renders them, as layout resolution found it (`layouts/taxonomies/tags.liquid` or `layouts/tags.liquid`, and `layouts/taxonomies/term.liquid` or `layouts/term.liquid`);
+  - a page a plugin added in `onPagesReady`: that plugin's file, such as `plugins/inject.js`. Its `path` names no file.
+
+  It's never `null`.
 - **`aliases`** lists the page's aliases, and **`outputs`** the URLs of its other formats, such as `/post/index.json`. Each is left out when the page has none.
 - **`lang`** is the page's language, on multilingual sites only.
 - **The pages are the ones that build made,** so drafts are listed in `alloy dev` and not in `alloy build`. An incremental rebuild writes the whole list, including pages it didn't render again, and drops deleted pages.

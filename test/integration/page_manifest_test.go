@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -26,8 +25,9 @@ import (
 //
 //	{"version": 1, "pages": [{"url": "/team/ann/", "source": "content/team.md"}, ...]}
 //
-//   - source is the path from the project root with forward slashes, or null
-//     when no file made the page (a taxonomy page, a page a plugin added)
+//   - source is always the file to edit, from the project root with
+//     forward slashes: the content file; for a taxonomy page, the layout
+//     that renders it; for a page a plugin added, the plugin's file
 //   - aliases and outputs (the page's other formats) appear when there are any
 //   - lang appears on multilingual sites
 //   - a page with permalink: false makes no page, so it isn't listed
@@ -39,7 +39,7 @@ import (
 
 type manifestPage struct {
 	URL     string   `json:"url"`
-	Source  *string  `json:"source"`
+	Source  string   `json:"source"`
 	Aliases []string `json:"aliases"`
 	Outputs []string `json:"outputs"`
 	Lang    string   `json:"lang"`
@@ -118,12 +118,7 @@ var _ = Describe(".alloy/page-manifest.json lists each page with its URL and sou
 		return manifestPage{}
 	}
 
-	sourceOf := func(p manifestPage) interface{} {
-		if p.Source == nil {
-			return nil
-		}
-		return *p.Source
-	}
+	sourceOf := func(p manifestPage) string { return p.Source }
 
 	It("lists each page with its URL and source file, sorted by URL", func() {
 		root := newSite("")
@@ -186,7 +181,7 @@ var _ = Describe(".alloy/page-manifest.json lists each page with its URL and sou
 		Expect(byURL(m, "/about/").Aliases).To(BeNil(), "aliases is left out when a page has none")
 	})
 
-	It("gives no source for taxonomy pages and pages a plugin added", func() {
+	It("gives the layout for taxonomy pages and the plugin for a page a plugin added", func() {
 		root := newSite("taxonomies:\n  tags:\n")
 		write(root, "layouts/tags.liquid", "Tags")
 		write(root, "layouts/term.liquid", "Term")
@@ -199,16 +194,13 @@ var _ = Describe(".alloy/page-manifest.json lists each page with its URL and sou
 }`)
 		m := built(root)
 
-		Expect(sourceOf(byURL(m, "/demos/button/"))).To(BeNil(), "no file made the plugin's page")
-		var taxonomy []manifestPage
+		Expect(sourceOf(byURL(m, "/demos/button/"))).To(Equal("plugins/inject.js"),
+			"the plugin that added the page is the file to edit")
+		Expect(sourceOf(byURL(m, "/tags/"))).To(Equal("layouts/tags.liquid"),
+			"no content file makes the taxonomy's page: its layout does")
+		Expect(sourceOf(byURL(m, "/tags/news/"))).To(Equal("layouts/term.liquid"))
 		for _, p := range m.Pages {
-			if strings.Contains(p.URL, "news") {
-				taxonomy = append(taxonomy, p)
-			}
-		}
-		Expect(taxonomy).NotTo(BeEmpty(), "the tag page is listed")
-		for _, p := range taxonomy {
-			Expect(sourceOf(p)).To(BeNil())
+			Expect(p.Source).NotTo(BeEmpty(), "every page has a file to edit: %+v", p)
 		}
 	})
 
