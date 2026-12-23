@@ -88,6 +88,7 @@ my-site/
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
+timezone: "America/Los_Angeles"   # Zone for dates without an offset (default: UTC, issue #1553)
 
 build:
   output: "_site"              # Output directory
@@ -824,6 +825,32 @@ expiryDate: 2026-12-31        # Removed from output after this date
   - **Future `publishDate`**: excluded from `collections.*` in build, serve, and dev
   - **Past `expiryDate`**: excluded from `collections.*` in build, serve, and dev
   - **Pagination** always operates on the post-filtered collection. Lifecycle filtering happens first, then pagination chunks the remaining items. A paginated list of 47 articles with 3 drafts produces 5 pages of 10 in build/serve mode (44 items) but may produce different page counts in dev mode (47 items, drafts included).
+
+### The site's time zone (issue #1553)
+
+A site sets its time zone with a top-level key that takes an IANA zone name:
+
+```yaml
+timezone: America/Los_Angeles
+```
+
+Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
+
+- **Read in the zone:** a date without an offset, such as `2026-05-01` (midnight) or `2026-05-01 09:00:00`, means that wall-clock time in the site's zone. This covers:
+  - front matter, built-in fields (`date`, `publishDate`, `expiryDate`) and custom ones alike, in YAML, TOML (local dates and date-times) and JSON (date strings in the built-in fields);
+  - data files, in `data/` and in each folder's `_data.yaml`;
+  - a date string given to the `date` filter;
+  - `content.ParseDate`, used for a date a plugin hook returns.
+- **Kept exact:** a date with an offset, such as `2026-05-01T09:00:00-07:00` or `...Z`, keeps that moment. It's still shown in the site's zone.
+- **Shown in the zone:** the `date` filter, `"now"`, and the `:year`, `:month` and `:day` permalink tokens. A page dated `2026-05-02T05:00:00Z` on a site in Pacific/Honolulu shows May 1, 19:00, and its `:day` is `01`.
+- **Going live:** `publishDate` and `expiryDate` are compared with the current moment, so once they're read in the zone, a page goes live at midnight in the site's zone.
+- **No `timezone`:** dates are read and shown in UTC, as before, so existing sites build the same.
+- **An unknown zone** fails the build with a message naming the key and the value, such as `timezone: unknown time zone "Mars/Olympus_Mons"`.
+- **Alloy carries its own time zone database** (`time/tzdata`), so a build doesn't depend on the machine having one. It adds about 450 KB to the binary.
+
+A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
+
+Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, UTC by default; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
 
 ### Content Summaries
 

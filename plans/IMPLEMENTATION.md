@@ -331,6 +331,17 @@ Implement all 50+ filter functions and `ApplyFilter` dispatch table. **Package-l
 
 ## Phase 3: Mid-Level Packages (~79 tests)
 
+- **The site's time zone (issue #1553)**: a top-level `timezone` key (IANA name). Every date without an offset is read in that zone, and every date is shown in it. Spec: PLAN.md → "The site's time zone (issue #1553)". Tests: `test/integration/timezone_test.go` (12 specs fail before the change, 3 guards pass). They run the real binary with `timezone: Pacific/Honolulu` (UTC-10 all year, no daylight saving) and check: YAML, TOML and JSON front matter dates, a date with no time, a date with an offset, a custom front matter date, `data/` and `_data.yaml` dates, a string given to the `date` filter, `"now"`, the `:day` permalink token, `publishDate` without an offset, an unknown zone, and that `time/tzdata` is in the binary. Each date is printed with `%z`, so the offset shows which zone it was read in. Today they print `+0000`.
+  - No throwaway was tried for this one: the change touches several readers. What each needs:
+  - **Config:** a `Timezone string` field (`yaml/toml/json: "timezone"`). `Validate` (or the load) calls `time.LoadLocation` and fails with the key and the value. Hold the `*time.Location` somewhere the readers can reach; `UTC` when the key isn't set.
+  - **YAML** (front matter, `data/`, `_data.yaml`): yaml.v3 decodes an unquoted timestamp to a `time.Time` in UTC, so `2026-05-01` and `2026-05-01T00:00:00Z` look the same afterwards. The walk in `internal/data/keyorder.go` already goes through `yaml.Node`: a `!!timestamp` scalar whose raw text has no offset gets its wall-clock fields re-read in the site's zone (`time.Date(..., loc)`).
+  - **TOML:** BurntSushi/toml decodes local dates and date-times into `time.Time` values whose location is one of its local-time zones (`toml.LocalDate`, `toml.LocalDatetime`). Those are offset-less: re-read the wall clock in the site's zone.
+  - **JSON and strings:** `parseDate` (`internal/content/frontmatter.go`) uses `time.Parse` for offset-less layouts; use `time.ParseInLocation` with the site's zone. `ParseDate` (used by `internal/pipeline/hooks.go` for a date a plugin returns) goes through the same code.
+  - **Showing:** Liquid's `date` filter is liquidgo's `StandardFilters.Date`, and `"now"` comes from `ToDate` (`liquid/utils.go` in the `zeroedin/liquidgo` fork), which uses `time.Now()`, the process's local zone. Strings are parsed there too. Either Alloy overrides `date` with its own (`DateFormat` in `internal/template/filters.go` is close) or the fork takes a location. Converting every time to the site's zone with `.In(loc)` before formatting covers values that came in with an offset. Permalink tokens use `page.Date.Year()`, `Month()` and `Day()` (`internal/permalink/permalink.go`), so they follow once `page.Date` is in the site's zone.
+  - **Going live:** `FilterByLifecycle` compares moments with `time.Now()`, so it needs no change once the dates are read right.
+  - **tzdata:** `import _ "time/tzdata"` in `main.go`.
+  - A `minor` changeset.
+
 ### 3A: `internal/permalink` — 44 tests
 **File**: `internal/permalink/permalink.go`
 
