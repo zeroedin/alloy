@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
 // PermalinkRenderer renders a template permalink string with a page context.
@@ -38,22 +39,24 @@ func Resolve(pattern string, page *content.Page, renderers ...PermalinkRenderer)
 // ResolveTokens performs fast token replacement on a permalink pattern.
 func ResolveTokens(pattern string, page *content.Page) string {
 	result := pattern
+	// The date tokens show the page's date in the site's zone (issue #1553).
+	date := sitetime.In(page.Date)
 
 	// :year - 4-digit year from page date
 	if strings.Contains(result, ":year") {
-		year := fmt.Sprintf("%04d", page.Date.Year())
+		year := fmt.Sprintf("%04d", date.Year())
 		result = strings.ReplaceAll(result, ":year", year)
 	}
 
 	// :month - 2-digit month
 	if strings.Contains(result, ":month") {
-		month := fmt.Sprintf("%02d", int(page.Date.Month()))
+		month := fmt.Sprintf("%02d", int(date.Month()))
 		result = strings.ReplaceAll(result, ":month", month)
 	}
 
 	// :day - 2-digit day
 	if strings.Contains(result, ":day") {
-		day := fmt.Sprintf("%02d", page.Date.Day())
+		day := fmt.Sprintf("%02d", date.Day())
 		result = strings.ReplaceAll(result, ":day", day)
 	}
 

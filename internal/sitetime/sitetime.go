@@ -1,0 +1,176 @@
+// Package sitetime holds the site's time zone, set by the top-level
+// `timezone` config key (issue #1553). A date written without an offset is
+// read in that zone, and every date is shown in it. Without the key the
+// zone is UTC, and every reader keeps the behavior it had before.
+//
+// Alloy builds one site per process, so the zone is held here rather than
+// passed to each reader: front matter, data files, the date filter and
+// permalink tokens. pipeline.Build sets it at the start of every build.
+package sitetime
+
+import (
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+var current atomic.Pointer[time.Location]
+
+// Set makes loc the site's zone. nil means UTC.
+func Set(loc *time.Location) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	current.Store(loc)
+}
+
+// Location returns the site's zone: UTC until Set is called.
+func Location() *time.Location {
+	if loc := current.Load(); loc != nil {
+		return loc
+	}
+	return time.UTC
+}
+
+// Zoned reports whether the site sets a zone other than UTC. Readers leave
+// their values as they were when it's false.
+func Zoned() bool {
+	return Location() != time.UTC
+}
+
+// In returns t shown in the site's zone: the same moment.
+func In(t time.Time) time.Time {
+	if !Zoned() || t.IsZero() {
+		return t
+	}
+	return t.In(Location())
+}
+
+// WallClock returns the wall-clock date and time of t, read in the site's
+// zone. It's for a date that was written without an offset and decoded as
+// UTC or as a "local" zone.
+func WallClock(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), Location())
+}
+
+// HasOffset reports whether a YAML timestamp, as written, gives its zone:
+// a Z or a numeric offset after the date. "2026-05-01" and
+// "2026-05-01 09:00:00" have none.
+func HasOffset(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if len(raw) <= len("2006-01-02") {
+		return false
+	}
+	return strings.ContainsAny(raw[len("2006-01-02"):], "Zz+-")
+}
+
+// FromYAML returns a YAML timestamp in the site's zone. raw is the scalar
+// as written and t is what yaml.v3 decoded it to: in UTC whether or not it
+// had an offset.
+func FromYAML(raw string, t time.Time) time.Time {
+	if !Zoned() {
+		return t
+	}
+	if HasOffset(raw) {
+		return t.In(Location())
+	}
+	return WallClock(t)
+}
+
+// RelocateYAML rewrites, in place, each timestamp scalar under n that has
+// no offset, so that it decodes to the same wall-clock time in the site's
+// zone. Decode the node afterwards, then pass the result to InZone to
+// show every date in the zone. It does nothing without a zone.
+func RelocateYAML(n *yaml.Node) {
+	if !Zoned() || n == nil {
+		return
+	}
+	relocateYAML(n, map[*yaml.Node]bool{})
+}
+
+func relocateYAML(n *yaml.Node, seen map[*yaml.Node]bool) {
+	if seen[n] {
+		return
+	}
+	seen[n] = true
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!timestamp" && !HasOffset(n.Value) {
+		var t time.Time
+		if err := n.Decode(&t); err == nil {
+			n.Value = WallClock(t).Format(time.RFC3339Nano)
+		}
+		return
+	}
+	for _, c := range n.Content {
+		relocateYAML(c, seen)
+	}
+}
+
+// UnmarshalYAML is yaml.Unmarshal, with each timestamp that has no offset
+// read in the site's zone. Without a zone it is yaml.Unmarshal. Pass the
+// result to InZone to show every date in the zone.
+func UnmarshalYAML(b []byte, out interface{}) error {
+	if !Zoned() {
+		return yaml.Unmarshal(b, out)
+	}
+	var node yaml.Node
+	if err := yaml.Unmarshal(b, &node); err != nil {
+		return err
+	}
+	// A document with nothing in it (only comments, say): yaml.Unmarshal
+	// leaves out as it was, and so does this.
+	if node.Kind == 0 {
+		return nil
+	}
+	RelocateYAML(&node)
+	return node.Decode(out)
+}
+
+// InZone returns v with every time.Time in it, in maps and slices at any
+// depth, shown in the site's zone. A TOML local date or date-time, which
+// has no offset, is read in the zone. Maps and slices are changed in
+// place. It does nothing without a zone.
+func InZone(v interface{}) interface{} {
+	if !Zoned() {
+		return v
+	}
+	return inZone(v)
+}
+
+func inZone(v interface{}) interface{} {
+	switch val := v.(type) {
+	case time.Time:
+		return fromDecoded(val)
+	case map[string]interface{}:
+		for k, item := range val {
+			val[k] = inZone(item)
+		}
+		return val
+	case []interface{}:
+		for i, item := range val {
+			val[i] = inZone(item)
+		}
+		return val
+	case []map[string]interface{}:
+		for _, m := range val {
+			inZone(m)
+		}
+		return val
+	}
+	return v
+}
+
+// fromDecoded returns a decoded date in the site's zone. BurntSushi/toml
+// marks a local date or date-time, written without an offset, with a zone
+// of its own by name; its wall clock is read in the site's zone. A local
+// time of day has no date, so it's left as it is.
+func fromDecoded(t time.Time) time.Time {
+	switch t.Location().String() {
+	case "datetime-local", "date-local":
+		return WallClock(t)
+	case "time-local":
+		return t
+	}
+	return In(t)
+}

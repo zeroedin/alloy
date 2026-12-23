@@ -26,6 +26,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/static"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -151,6 +152,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	reporter := options.Reporter
 
 	config.ApplyDefaults(cfg)
+
+	// The site's time zone, for every date this build reads and shows
+	// (issue #1553). It's set on every build, so a site without the key
+	// gets UTC even after one with it.
+	loc, err := cfg.TimezoneLocation()
+	if err != nil {
+		return nil, fmt.Errorf("validation error: %w", err)
+	}
+	sitetime.Set(loc)
 
 	// Intentional mutation: downstream code (resolveDir, layout resolution,
 	// output writing, cache persistence) reads cfg.ProjectRoot pervasively.

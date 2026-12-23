@@ -3,9 +3,11 @@ package data
 import (
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/zeroedin/alloy/internal/ordered"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"gopkg.in/yaml.v3"
 )
 
@@ -135,6 +137,11 @@ func (w *yamlWalker) value(n *yaml.Node) (interface{}, error) {
 		var v interface{}
 		if err := n.Decode(&v); err != nil {
 			return nil, err
+		}
+		// A timestamp without an offset is read in the site's zone, and
+		// every one is shown in it (issue #1553).
+		if t, ok := v.(time.Time); ok {
+			return sitetime.FromYAML(n.Value, t), nil
 		}
 		return v, nil
 	}
@@ -328,6 +335,9 @@ func decodeTOMLOrdered(b []byte) (interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
+	// TOML local dates and date-times are read in the site's zone (issue
+	// #1553).
+	sitetime.InZone(decoded)
 	return applyTOMLOrder(decoded, buildTOMLOrder(md)), nil
 }
 
