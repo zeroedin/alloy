@@ -1742,6 +1742,33 @@ Simplified from 11ty's model. **3 levels, last wins:**
 
 Plugin hooks (onPagesReady, onContentTransformed, onContentLoaded) mutate page data imperatively through hook chaining — each plugin sees cumulative state from prior hooks. They are not cascade levels.
 
+### Where a failing value came from (issue #1543)
+
+A page's data is merged from global data files, each folder's `_data.yaml`, its front matter, pagination's `as:` variable and plugin hooks. After the merge nothing records which layer a value came from, so when a template fails on a value, the author has to search the cascade for the file to fix. Now a failed build names it.
+
+- **Which values:** Alloy reads the failing line (`markup` from #1542) and names the source of each `page.…` and `site.…` path on it, and of the pagination variable (`member.…` for `as: member`). A line with two or three such values names two or three sources. No change to Liquid is needed.
+- **Which source:** only the layer whose value the page used. A value in front matter that's also in `_data.yaml` names the front matter.
+- **What it names:**
+  - a data file, `_data.yaml` or front matter: the file, from the project root, and the line, where it's known. YAML files carry lines (`yaml.Node`). TOML and JSON data files name only the file.
+  - a value a plugin hook set or changed: the plugin's file and the hook, such as `plugins/zero.js` and `onContentLoaded`.
+  - a pagination variable: the data it came from, such as `data/team.yaml`, line 2.
+- **Names** use dots and list indexes: `page.count`, `site.data.settings.count`, `site.data.team[1].count`, `member.count`.
+- **Where it shows:** in `.alloy/build-errors.json` as `values`, a list of `{name, file, line}` or `{name, plugin, hook}`; in the terminal and the `alloy dev` overlay as one line per value:
+
+  ```
+  Error: …: Liquid error: divided by 0
+    file:   layouts/default.liquid:3
+    page:   content/blog/post.md
+    markup: {{ 10 | divided_by: page.count }}
+    page.count came from content/blog/_data.yaml, line 2
+  ```
+
+  A value a hook set reads `page.count was set by plugins/zero.js in onContentLoaded`.
+- **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
+- **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
+
+Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
+
 ### Directory Data Cascading
 
 `_data.yaml` cascades down into **all descendant directories**, not just those with their own `_data.yaml`. A child directory's `_data.yaml` can override parent values:
