@@ -549,6 +549,26 @@ Three developer steps, each its own PR into `feature/remove-gotemplate`. D3 can 
 - `copyDirConcurrent(src, dst string, excludes []string)` — add `excludes` parameter; during `filepath.Walk`, compute each file's relative path from `src` and skip if `matchExclude(excludes, relPath)` returns true. Callers without excludes pass `nil`.
 - `RecopyPassthroughFile` in `internal/server/watcher.go` — check exclude patterns before recopying; if `from` is a glob, also verify the changed file matches the `from` glob. Return error (or skip indicator) for excluded/non-matching files.
 
+### 4D-2: Structured build errors (issue #1542)
+
+A build error keeps its file, line, page, markup and stage up through the pipeline, prints them in the terminal and the `alloy dev` overlay, and is written to `.alloy/build-errors.json` after every build and rebuild. Spec: PLAN.md → "Structured build errors (issue #1542)". Tests: `test/integration/build_errors_test.go` (all 8 fail before the change, since the file isn't written). They run the real binary and cover:
+- a render error and a syntax error in a layout (file, line 3, page, markup);
+- a content file's line counted from the top of the file;
+- bad front matter (line 4), a bad data file (line 2) and a plugin hook error;
+- an empty list on success;
+- `alloy dev`'s overlay and the file emptied after a fix.
+
+I checked today's messages for each failure: each already has the fact, but flattened with absolute paths, and render errors have no line.
+
+No throwaway was tried. Where to look:
+- **Liquid:** `internal/template/liquid.go` wraps parse and render errors with `fmt.Errorf("...: %s", err.Error())`, and `RenderTemplate` with `"%s: %s"`, which loses the `*liquid.Error`. Keep it with `%w`, or build the new type there. `liquid.Error` has `TemplateName`, `LineNumber` and `MarkupContext`. The fork's `Context` sets `LineNumber` on render errors (`liquid/context.go`). Check it's set for a template parsed with line numbers; if it isn't, the fork (`zeroedin/liquidgo`) can change.
+- **The page:** `renderPages` (`internal/pipeline/render.go`) knows `page.RelPath` when a layout fails, and layouts are read and parsed there (`reading layout`, `parsing layout`).
+- **Content lines:** markdown already renders with `page.BodyLine`. Add the same offset to a line from the content's Liquid.
+- **Front matter and data:** yaml.v3 errors carry `line N`. Front matter adds 1 for the opening `---`. The front matter parse is in content discovery, and the data files are in `internal/data/loader.go`.
+- **Hooks:** `plugin hook onPagesReady: hook "onPagesReady": Error: boom` comes from the hook runner, which knows the plugin's file.
+- **Output:** `cmd/build.go`, `cmd/serve.go` and `cmd/dev.go` print the extra lines. `cmd/dev.go` fills `server.BuildError` (and a page field for the overlay). Write `.alloy/build-errors.json` from the pipeline or the commands after each build, through a temporary file and a rename.
+- A `minor` changeset.
+
 ### 4D: `internal/pipeline` — 38 tests
 **File**: `internal/pipeline/build.go`
 
