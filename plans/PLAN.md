@@ -537,6 +537,8 @@ A missing field renders as an empty string, following Liquid's default.
 
 `:filename` has no direct template equivalent — use `{{ page.slug }}` or a custom front matter field instead.
 
+**`page.slug` (issue #1569).** `page.slug` gives the same value as the `:slug` token: the front matter `slug`, else the slugified title, else the file name without its extension. It holds wherever `page.slug` is read: a template permalink, a layout, and each page in a collection (`collections.*`). Before #1569, `page.slug` was empty unless front matter set `slug`, so `"/articles/{{ page.slug }}/"` built `/articles/` and a layout printed nothing. A layout that used `{% if page.slug %}` to see whether front matter set a slug now always sees one. A `patch` changeset: a template permalink with `{{ page.slug }}` on a page without `slug:` now has the slug in its URL, so that URL changes.
+
 **Template context** contains `page.*` — all front matter fields plus `date`, `slug`, `collection`, and `summary`. `page.url` is **not** available (it is the value being computed). `site.*` and `collections.*` are not available — permalink resolution runs before the full site context is built.
 
 **Static front matter overrides** are also token-free fast path:
