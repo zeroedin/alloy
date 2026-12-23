@@ -1546,6 +1546,12 @@ Version update checking via the GitHub Releases API. Two modes: explicit (`alloy
 - **`CacheDir() string`**: Return `filepath.Join(xdgConfigHome, "alloy")` where `xdgConfigHome` is `$XDG_CONFIG_HOME` if set, otherwise `~/.config` (via `os.UserHomeDir()`).
 - Use `bytedance/sonic` for JSON (project convention — not `encoding/json`).
 
+- **`--base-url` (issue #1555)**: a flag on `alloy build`, `alloy dev` and `alloy serve` that replaces `cfg.BaseURL` for one run. Spec: PLAN.md → "`--base-url` (issue #1555)". Tests: `test/integration/base_url_flag_test.go` (8 specs fail before the change, 1 guard passes). They run the real binary: `site.baseURL`, `absolute_url` and the sitemap with the option, a build with `--base-url X` byte-for-byte equal to one with `baseURL: X` (path included), the config file unchanged, a QuickJS plugin's `onConfig` seeing the value, an invalid value, a config without `baseURL`, and `alloy dev` and `alloy serve` serving the value.
+  - Where: `Config.BaseURL` is the one source. `RegisterURLFilters` (from `internal/pipeline/state.go`), `site.baseURL` (`internal/pipeline/render.go`) and `GenerateSitemap` (from `internal/pipeline/build.go`) all read it, and so does `onConfig`. Setting the field once, before `pipeline.Build`, reaches them all.
+  - Order: each command calls `config.Validate(cfg)` after `MergeFlags`. Validate first, then apply the option, so a config without `baseURL` still fails.
+  - One way that works, tried in a throwaway (not committed; the 9 specs passed, and so did `go test -race ./cmd/`): register `cmd.Flags().String("base-url", ...)` on the three commands, and right after `config.Validate(cfg)` call a shared helper that, when the flag is set, rejects a value without `http://` or `https://` (`invalid --base-url "<value>": must start with http:// or https://`) and sets `cfg.BaseURL`.
+  - A `minor` changeset.
+
 ### 5D: `cmd/` + `main.go` — 15 tests
 **Files**: `main.go`, `root.go`, `build.go`, `serve.go`, `init.go`, `version.go`
 
