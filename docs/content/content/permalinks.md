@@ -89,6 +89,8 @@ permalink: "/about/"
 ---
 ```
 
+A front matter permalink is used as written: tokens such as `:year` and `:slug` aren't expanded there, only in a `_data.yaml` pattern. For a URL built from the page's own data, use a [template permalink](#template-permalinks).
+
 ### Template permalinks
 
 Permalinks containing `{{ }}` are rendered as Liquid template expressions. Template permalinks work on both regular pages and [pagination](/content/pagination/) virtual pages.

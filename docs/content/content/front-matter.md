@@ -121,9 +121,16 @@ The output URL for this page. Overrides the automatic URL computed from the file
 
 ```yaml
 permalink: "/about/"
-permalink: "/blog/:year/:month/:slug/"
 permalink: "/team/{{ member.slug }}/"
 ```
+
+A front matter permalink is used as written, so tokens such as `:year` and `:slug` aren't expanded here. They work in a `_data.yaml` permalink pattern. To build a page's URL from its own data in front matter, use a template:
+
+```yaml
+permalink: "/blog/{{ page.date | date: '%Y/%m' }}/{{ page.title | slugify }}/"
+```
+
+For "My Post", dated 2026-04-10, that's `/blog/2026/04/my-post/`.
 
 Set `permalink: false` to process the page (include it in collections) without writing an output file. See [Permalinks](/content/permalinks/) for the full token reference.
 
