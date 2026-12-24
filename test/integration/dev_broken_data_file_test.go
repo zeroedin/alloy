@@ -58,6 +58,7 @@ var _ = Describe("alloy dev shows a broken data file (issue #1608)", func() {
 		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")
 		write("layouts/default.liquid", "<html><body>TEAM[{{ site.data.team.name }}]{{ content }}</body></html>")
 		write("data/team.yaml", "name: one\n")
+		write("plugins/p.js", "export default function(alloy) {}\n")
 		write("content/index.md", page("start"))
 
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -117,5 +118,39 @@ var _ = Describe("alloy dev shows a broken data file (issue #1608)", func() {
 			ContainSubstring("<html>"),
 			Not(ContainSubstring("team.yaml")),
 		))
+	})
+
+	It("shows a broken plugin and the broken data file together, until each is fixed", func() {
+		write("plugins/p.js", "export default function(alloy) { throw new Error(\"plugin trouble\"); }\n")
+		Eventually(get, 15*time.Second, 200*time.Millisecond).Should(And(
+			ContainSubstring("plugin trouble"),
+			ContainSubstring("team.yaml"),
+		))
+
+		write("data/team.yaml", "name: two\n")
+		Eventually(get, 15*time.Second, 200*time.Millisecond).Should(And(
+			ContainSubstring("plugin trouble"),
+			Not(ContainSubstring("team.yaml")),
+		))
+
+		write("plugins/p.js", "export default function(alloy) {}\n")
+		Eventually(get, 15*time.Second, 200*time.Millisecond).Should(And(
+			ContainSubstring("TEAM[two]"),
+			Not(ContainSubstring("plugin trouble")),
+		))
+	})
+
+	It("lists the file in .alloy/build-errors.json, though the rebuild passed", func() {
+		errors := func() string {
+			b, _ := os.ReadFile(filepath.Join(root, ".alloy", "build-errors.json"))
+			return string(b)
+		}
+		Eventually(errors, 5*time.Second, 200*time.Millisecond).Should(And(
+			MatchRegexp(`"stage": *"data"`),
+			MatchRegexp(`"file": *"data/team.yaml"`),
+		))
+
+		write("data/team.yaml", "name: two\n")
+		Eventually(errors, 15*time.Second, 200*time.Millisecond).Should(MatchRegexp(`"errors": *\[\]`))
 	})
 })
