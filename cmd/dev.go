@@ -406,7 +406,11 @@ func newDevCommand() *cobra.Command {
 					}
 				}
 
-				if fullBuildFailed || hasFullRebuildChange || rebuildScope == server.RebuildFull {
+				// An incremental rebuild doesn't know the site's languages: it
+				// would write pages to the wrong URLs (issue #1625).
+				multilingual := len(cfg.Languages) > 0
+
+				if fullBuildFailed || hasFullRebuildChange || multilingual || rebuildScope == server.RebuildFull {
 					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter}); err != nil {
 						fullBuildFailed = true
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))

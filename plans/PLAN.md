@@ -717,6 +717,7 @@ For a team member `{name: "Alice", slug: "alice"}`, the virtual page gets:
 - Only string-valued front matter fields are interpolated. Non-string values (numbers, booleans, arrays, maps) are left unchanged.
 - Only fields containing `{{ }}` or `{% %}` markers are rendered through the template engine. Fields without markers skip the renderer entirely — no performance cost.
 - Interpolation uses the same template engine and renderer as permalink processing. Full Liquid syntax is supported, including filters.
+- **Unknown filters in partials (issue #1607).** An unknown filter fails the build wherever it's used: in a layout, in content, and in a partial, whether it's used with `{% include %}` or `{% render %}`, for each item of a list, or from another partial. Before #1607, a partial used with `{% render %}` printed the value unfiltered and the build passed, since the context `{% render %}` makes for it didn't get the strict filter setting. A `minor` changeset with a migration note: a build that passed with a misspelled filter in a rendered partial now fails.
 - **A field that fails to parse or render fails the build (issue #1294).** For example, an unknown filter (`{{ member.name | upcse }}`) or an unclosed tag (`{{ member.name `). `Build` and `BuildIncremental` return the error, and in `alloy dev` it shows in the error overlay. The error reads `front matter interpolation for <page> field "<field>": <Liquid error>`, where `<page>` is the source content file (e.g., `team.md`). Before #1294, Alloy logged a warning and kept the raw template text, so every generated page shipped with it.
 - The template context contains only the `as:` variable (e.g., `{member: item}`). `site.*`, `page.*`, and `collections.*` are not available during front matter interpolation — this runs at pagination time, before the full template context is built.
 - Skipped fields: `permalink` (already processed), `layout`, `pagination`, and any key starting with `_` (internal transport keys such as `_paginationCtx`, `_paginationAs`, `_paginationData`).
@@ -1682,6 +1683,16 @@ Docs: the error output and `.alloy/build-errors.json` in the CLI docs, and a row
 ### Incremental Builds — Dev Mode Only
 
 Incremental builds are exclusive to `alloy dev` (dev mode). `alloy build` and `alloy serve` always do a **full clean rebuild** — every page is rendered, every file is written. This ensures CI/CD and production preview produce deterministic, complete output.
+
+#### Rebuilds on a multilingual site (issue #1625)
+
+**On a site with a `languages` key, every rebuild in `alloy dev` is a full one,** whatever changed. After an edit, the site is what `alloy build` makes from the same files: each page at its language's URL, with its `page.lang`, `site.language`, `page.translations` and collections, and the same `.alloy/page-manifest.json`.
+
+`Build` works through one language at a time, and an incremental rebuild doesn't. Before #1625, it wrote `content/en/about.md` to `/en/about/` though `en` was the root language, wrote a French post over the English one when a `_data.yaml` set the permalink, and left `page.lang` empty. Making the incremental rebuild work by language would mean keeping a second copy of all that. A full rebuild of 2,000 small pages in two languages takes about a quarter of a second, so it isn't worth it.
+
+The cost: as on any full rebuild, the plugins are loaded again, and a source without `cache` is fetched again, after each edit. Changing only static, asset or passthrough files still just copies them.
+
+A `patch` changeset, which says so.
 
 #### alloy dev rebuilds with the plugins as last loaded (issue #1474)
 
