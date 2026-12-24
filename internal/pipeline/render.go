@@ -80,6 +80,7 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 		ext := filepath.Ext(page.RelPath)
 		var html []byte
 		var err error
+		var markdown func([]byte) ([]byte, error) // for contentError
 		switch ext {
 		case ".md":
 			var toc []content.TOCEntry
@@ -95,11 +96,15 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 			html = body
 		}
 		if err != nil {
-			return nil, contentError(page, nil, fmt.Errorf("content transformation: %s: %w", page.RelPath, err))
+			return nil, contentError(page, nil, nil, fmt.Errorf("content transformation: %s: %w", page.RelPath, err))
 		}
 
 		if ext == ".md" {
 			html = escapeTemplateTagsInCode(html)
+			markdown = func(body []byte) ([]byte, error) {
+				html, _, err := content.RenderMarkdownAt(body, md, page.BodyLine)
+				return escapeTemplateTagsInCode(html), err
+			}
 		}
 
 		if hasTemplateSyntax(html) {
@@ -114,17 +119,17 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 			if rc.Engine != nil {
 				tpl, err := rc.Engine.Parse(page.RelPath, html)
 				if err != nil {
-					return nil, contentError(page, html, fmt.Errorf("template rendering: %w", err))
+					return nil, contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
 				}
 				rendered, err := tpl.Render(ctx)
 				if err != nil {
-					return nil, contentError(page, html, fmt.Errorf("template rendering: %w", err))
+					return nil, contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
 				}
 				html = rendered
 			} else {
 				result, err := tmpl.RenderTemplate(string(html), page.RelPath, ctx)
 				if err != nil {
-					return nil, contentError(page, html, fmt.Errorf("template rendering: %w", err))
+					return nil, contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
 				}
 				html = []byte(result)
 			}

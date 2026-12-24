@@ -3,11 +3,13 @@ package pipeline
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"html"
 	"log"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/zeroedin/alloy/internal/builderr"
@@ -92,8 +94,9 @@ func layoutError(page *content.Page, path string, err error) error {
 
 // contentError adds to err the page whose body failed to render as Liquid.
 // rendered is the text Liquid was given: the body after its format's own
-// rendering.
-func contentError(page *content.Page, rendered []byte, err error) error {
+// rendering. markdown does that rendering for a Markdown page, and is nil for
+// other formats.
+func contentError(page *content.Page, rendered []byte, markdown func([]byte) ([]byte, error), err error) error {
 	file := pageFile(page)
 	e := &builderr.Error{Stage: builderr.StageRender, File: file, Page: file, Err: err}
 	var te *tmpl.Error
@@ -107,146 +110,99 @@ func contentError(page *content.Page, rendered []byte, err error) error {
 	if file == "" || te.Line == 0 {
 		return e
 	}
-	raw, readErr := os.ReadFile(file)
-	if readErr != nil {
-		return e
+	line := te.Line // every format but Markdown keeps the body's lines
+	if markdown != nil {
+		line, e.Markup = sourceLine(page.Body, rendered, te.Line, markdown)
 	}
-	bodyLine := max(page.BodyLine, 1)
-	if filepath.Ext(page.RelPath) != ".md" && bytes.HasSuffix(raw, page.Body) {
-		// Every format but Markdown keeps the body's lines.
-		e.Line = bodyLine + te.Line - 1
-		return e
+	if line > 0 {
+		e.Line = max(page.BodyLine, 1) + line - 1
 	}
-	e.Line, e.Markup = sourceLine(raw, bodyLine, rendered, te.Line)
 	return e
 }
 
 var liquidMarkup = regexp.MustCompile(`(?s)\{\{.*?\}\}|\{%.*?%\}`)
 
-// sourceLine returns the line in raw, a content file whose body starts at
-// bodyLine, of the Liquid tag that ends on the given line of rendered, the
-// body as HTML. Markdown moves the lines but writes a tag as it is, so the
-// tag is matched by its text: the second {{ x }} in the HTML is the second
-// in the file. That holds only when both have as many, since the HTML leaves
-// out a raw HTML block when unsafe is off and a render hook can repeat text,
-// and when nothing moves: a footnote goes to the end, and a link's title goes
-// before its text. Without one clear match it returns 0, and the tag itself
-// when there's only one on that line.
-func sourceLine(raw []byte, bodyLine int, rendered []byte, line int) (int, string) {
-	// Tags in code samples are escaped in the HTML and attribute values can
-	// be, so both sides are compared unescaped.
-	source := unescapeLines(string(raw))
-	text := unescapeLines(string(rendered))
-	body := 0
-	for i := 1; i < bodyLine; i++ {
-		next := strings.IndexByte(source[body:], '\n')
-		if next < 0 {
-			return 0, ""
-		}
-		body += next + 1
-	}
-
-	// A footnote or a link defined apart from its text: [^1]: or [ref]:.
-	defined := strings.Contains(source[body:], "]:")
-	outside := unescapeLines(outsideTags(rendered))
-
-	found, markup := 0, ""
-	for _, span := range liquidMarkup.FindAllIndex(rendered, -1) {
-		if 1+bytes.Count(rendered[:span[1]], []byte("\n")) != line {
+// sourceLine returns the line of body, a page's Markdown, that the Liquid tag
+// on the given line of rendered, its HTML, comes from. Markdown and the render
+// hooks can move, repeat or leave out a tag, so its text and its place say
+// little: markdown renders body once more with a number in each tag, and the
+// number tells. When the line has tags from different lines, or the numbers
+// change what's rendered, it returns 0, and the tag when there's only one.
+func sourceLine(body, rendered []byte, line int, markdown func([]byte) ([]byte, error)) (int, string) {
+	sources := liquidMarkup.FindAllIndex(body, -1)
+	numbers := tagNumbers(body, sources, rendered, markdown)
+	found, markup, tags := 0, "", 0
+	for i, span := range liquidMarkup.FindAllIndex(rendered, -1) {
+		tag := rendered[span[0]:span[1]]
+		first := 1 + bytes.Count(rendered[:span[0]], []byte("\n"))
+		breaks := bytes.Count(tag, []byte("\n"))
+		if line < first || line > first+breaks {
 			continue
 		}
-		tag := unescapeLines(string(rendered[span[0]:span[1]]))
-		nth := strings.Count(unescapeLines(string(rendered[:span[0]])), tag)
-		at := -1
-		if n := strings.Count(source[body:], tag); n == 1 {
-			at = strings.Index(source[body:], tag)
-		} else if n == strings.Count(text, tag) && n == strings.Count(outside, tag) && !defined {
-			at = nthIndex(source[body:], tag, nth)
+		from := 0
+		if numbers != nil && numbers[i] >= 0 {
+			source := sources[numbers[i]]
+			if bytes.Count(body[source[0]:source[1]], []byte("\n")) == breaks {
+				from = 1 + bytes.Count(body[:source[0]], []byte("\n")) + line - first
+			}
 		}
-		if at < 0 {
-			return 0, onlyTag(rendered, line)
-		}
-		tagLine := 1 + strings.Count(source[:body+at+len(tag)], "\n")
-		if found != 0 && tagLine != found {
-			return 0, ""
-		}
-		found, markup = tagLine, ""
-	}
-	return found, markup
-}
-
-// onlyTag returns the Liquid tag that ends on the given line of rendered, or
-// "" when there are several.
-func onlyTag(rendered []byte, line int) string {
-	tag := ""
-	for _, span := range liquidMarkup.FindAllIndex(rendered, -1) {
-		if 1+bytes.Count(rendered[:span[1]], []byte("\n")) != line {
-			continue
-		}
-		if tag != "" {
-			return ""
-		}
-		tag = unescapeLines(string(rendered[span[0]:span[1]]))
-	}
-	return tag
-}
-
-// outsideTags returns rendered without its HTML tags, and so without the
-// attributes that Markdown moves a link's or an image's text to. The Liquid
-// tags between them stay.
-func outsideTags(rendered []byte) string {
-	var b strings.Builder
-	inTag := false
-	at := 0
-	copyTo := func(end int) {
-		for ; at < end; at++ {
-			switch c := rendered[at]; {
-			case c == '<':
-				inTag = true
-			case c == '>':
-				inTag = false
-			case !inTag:
-				b.WriteByte(c)
+		tags++
+		if tags == 1 {
+			found, markup = from, html.UnescapeString(string(tag))
+		} else {
+			markup = ""
+			if from != found {
+				found = 0
 			}
 		}
 	}
-	for _, span := range liquidMarkup.FindAllIndex(rendered, -1) {
-		copyTo(span[0])
-		if !inTag {
-			b.Write(rendered[span[0]:span[1]])
-		}
-		at = span[1]
+	if found > 0 {
+		return found, ""
 	}
-	copyTo(len(rendered))
-	return b.String()
+	return 0, markup
 }
 
-// unescapeLines unescapes the HTML entities in s and keeps its lines: a line
-// break written as an entity, such as &#10;, becomes a space.
-func unescapeLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, line := range lines {
-		lines[i] = strings.ReplaceAll(html.UnescapeString(line), "\n", " ")
-	}
-	return strings.Join(lines, "\n")
-}
+// tagNumber matches the number that tagNumbers adds to a tag.
+var tagNumber = regexp.MustCompile(`alloytag(\d+)x`)
 
-// nthIndex returns the index of the nth sub in s, counting from 0, or -1 when
-// there's no nth.
-func nthIndex(s, sub string, nth int) int {
+// tagNumbers returns, for each Liquid tag in rendered, which one of sources,
+// the tags in body, it is, or -1 for a tag that isn't from body. It returns
+// nil when body gives other tags with a number in each.
+func tagNumbers(body []byte, sources [][]int, rendered []byte, markdown func([]byte) ([]byte, error)) []int {
+	var numbered []byte
 	at := 0
-	for {
-		next := strings.Index(s[at:], sub)
-		if next < 0 {
-			return -1
+	for i, source := range sources {
+		end := source[1] - len("}}")
+		if body[end-1] == '-' && end-1 >= source[0]+len("{{") {
+			end--
 		}
-		at += next
-		if nth == 0 {
-			return at
+		numbered = append(numbered, body[at:end]...)
+		if body[source[0]+1] == '%' {
+			numbered = append(numbered, ' ') // the tag's name can end here
 		}
-		nth--
-		at += len(sub)
+		numbered = fmt.Appendf(numbered, "alloytag%06dx", i)
+		at = end
 	}
+	out, err := markdown(append(numbered, body[at:]...))
+	if err != nil {
+		return nil
+	}
+	want, got := liquidMarkup.FindAll(rendered, -1), liquidMarkup.FindAll(out, -1)
+	if len(got) != len(want) {
+		return nil
+	}
+	noSpace := func(tag []byte) []byte { return bytes.ReplaceAll(tag, []byte(" "), nil) }
+	numbers := make([]int, len(got))
+	for i, tag := range got {
+		if !bytes.Equal(noSpace(tagNumber.ReplaceAll(tag, nil)), noSpace(want[i])) {
+			return nil
+		}
+		numbers[i] = -1
+		if m := tagNumber.FindSubmatch(tag); m != nil {
+			numbers[i], _ = strconv.Atoi(string(m[1]))
+		}
+	}
+	return numbers
 }
 
 // markdownError adds to err, from rendering Markdown, the file of the render
