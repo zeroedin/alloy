@@ -15,6 +15,15 @@ Filters transform values in template expressions. Alloy ships with 50+ built-in 
 
 Filters chain left to right. Each filter receives the output of the previous expression as its input.
 
+A filter that Alloy doesn't know, such as a typo, fails the build. The error names the file and the line, in a partial too:
+
+```text
+Error: rendering layout /site/layouts/default.liquid: liquid render error in /site/layouts/default.liquid: Liquid error: undefined filter upcse
+  file:   layouts/partials/card.liquid:1
+  page:   content/index.md
+  markup: <h2>{{ title | upcse }}</h2>
+```
+
 ## String filters
 
 {% raw %}
