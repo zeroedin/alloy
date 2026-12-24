@@ -28,7 +28,8 @@ import (
 //   - line: the line in that file, where it's known
 //   - page: the page being built, by its source file, where there is one
 //   - markup: the failing line, as written
-//   - stage: content, data, hook or render; hook also names the hook
+//   - stage: config, content, data, hook or render; hook also names the
+//     hook
 //
 // The error's message is unchanged. alloy build prints it as before, then
 // the file and line, the page and the markup on their own lines. alloy dev's
@@ -108,6 +109,36 @@ var _ = Describe("Build errors keep their structure (issue #1542)", func() {
 		Expect(e.Errors).To(HaveLen(1), "a build stops at its first error")
 		return out, e.Errors[0]
 	}
+
+	// An empty errors list means the build passed, so a config error, which
+	// stops alloy build before anything is built, can't leave the last
+	// build's list in place.
+	Context("a config that fails", func() {
+		It("replaces the last build's empty list when a config value is invalid", func() {
+			root := newSite()
+			out, err := build(root)
+			Expect(err).NotTo(HaveOccurred(), out)
+			Expect(readErrors(root).Errors).To(BeEmpty())
+
+			write(root, "alloy.config.yaml", "title: X\n")
+			out, e := failed(root)
+			Expect(e.Stage).To(Equal("config"))
+			Expect(e.File).To(Equal("alloy.config.yaml"))
+			Expect(e.Message).To(ContainSubstring("baseURL"))
+			Expect(out).To(ContainSubstring("Error: " + e.Message))
+		})
+
+		It("replaces it when the config file can't be parsed", func() {
+			root := newSite()
+			out, err := build(root)
+			Expect(err).NotTo(HaveOccurred(), out)
+
+			write(root, "alloy.config.yaml", "title: [X\nbaseURL: http://localhost\n")
+			_, e := failed(root)
+			Expect(e.Stage).To(Equal("config"))
+			Expect(e.File).To(Equal("alloy.config.yaml"))
+		})
+	})
 
 	Context("a layout that fails", func() {
 		It("names the layout, the line, the page and the markup of a render error", func() {
