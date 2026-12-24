@@ -235,7 +235,15 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// Fire onConfig hook — plugins can mutate config via the mutable allowlist
 	// (see PLAN.md §onConfig mutation semantics). Must run before output dir
 	// resolution and worker pool spawn.
+	//
+	// The hooks start from the site's own config, not from what they made of
+	// it in the last build (issue #1640). It's put back only now: when a
+	// plugin fails to load, the output is still the last build's, and so is
+	// the config that alloy dev copies files with.
+	cfg.RestoreOriginal()
+	hooks.SetTimeout(cfg.Plugins.Timeout)
 	if hooks.HasHooks(plugin.OnConfig) {
+		cfg.KeepOriginal()
 		result, err := hooks.RunWithTimeout(plugin.OnConfig, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("plugin hook onConfig: %w", err)

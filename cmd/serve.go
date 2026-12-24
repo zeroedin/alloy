@@ -214,6 +214,9 @@ func newServeCommand() *cobra.Command {
 						fail(fmt.Errorf("rebuild failed: %w", err))
 						return
 					} else {
+						if err := srv.RefreshOutputDir(); err != nil {
+							log.Printf("warning: %v", err)
+						}
 						if rebuilt != nil {
 							outputClaims = rebuilt.OutputClaims
 							copyOrigins = map[string]string{}
