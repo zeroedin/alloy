@@ -4171,7 +4171,23 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
+--base-url         Override baseURL for this run — alloy build, alloy dev and alloy serve (issue #1555)
 ```
+
+**`--base-url` (issue #1555).** One site is often built for more than one address: production, staging, a branch preview, a phone on the local network. `baseURL` holds one of them, so `--base-url` replaces it for one run of `alloy build`, `alloy dev` or `alloy serve`:
+
+```sh
+alloy build --base-url https://staging.example.com
+alloy dev --base-url http://192.168.1.20:3000
+```
+
+- **It replaces `baseURL` everywhere the run uses it:** `site.baseURL`, the `url` and `absolute_url` filters, and the sitemap. A run with `--base-url X` builds exactly what a config with `baseURL: X` builds, a path such as `https://example.com/blog` included.
+- **Plugins see it.** The config passed to `onConfig` has the option's value as `baseURL`, since that's the site's address for this run. `baseURL` stays outside the `onConfig` mutable allowlist.
+- **It follows the config key's rules:** it must start with `http://` or `https://`. Any other value stops the command, before anything is built, with an error that names `--base-url` and the value.
+- **The config still needs a valid `baseURL` of its own.** The option overrides it and doesn't stand in for a missing one: a config without `baseURL` fails as it does today, with or without the option. So the config is validated before the option is applied.
+- **The config file isn't changed.** `alloy dev` and `alloy serve` don't reload the config while they run, so the value holds for the whole run.
+- **Without the option,** nothing changes.
+- Docs: the option in `docs/content/cli/index.md`, a note on the `baseURL` row in `docs/content/configuration/index.md`, and the `url` and `absolute_url` filters. A `minor` changeset.
 
 ### Build Progress Output
 
