@@ -804,6 +804,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			OutputClaims: outputEntries,
 			CopyOrigins:  copyOrigins,
 		}
+		writePageManifest(cfg.ProjectRoot, nil)
 		return r, nil
 	}
 
@@ -1190,7 +1191,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if multiLang {
 		manifestLangs = langCodes
 	}
-	manifest := manifestPages(cfg, pages, manifestLangs)
+	manifest := manifestPages(cfg, pages, manifestLangs, layoutsDir, permalinkCfg)
 	if engine != nil {
 		for i := range batches {
 			if batches[i].taxonomies == nil {
@@ -1203,9 +1204,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			manifest = append(manifest, taxonomyManifestPages(cfg, batches[i].taxonomies, taxLangCtx, layoutsDir)...)
 		}
 	}
-	if err := writePageManifest(cfg.ProjectRoot, manifest); err != nil {
-		log.Printf("warning: writing .alloy/page-manifest.json: %v", err)
-	}
+	writePageManifest(cfg.ProjectRoot, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {

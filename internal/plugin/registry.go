@@ -85,15 +85,16 @@ type Registry struct {
 	plugins        []PluginInfo
 	filterRegistry map[string]string // filter name → source
 	conflictWarns  []string
-	runtimes       []PluginFilterRuntime   // loaded runtimes for filter/shortcode bridging
-	preInitialized []initializedPlugin     // Phase A results, consumed by LoadPlugins
-	phaseADone     bool                    // true after InitRuntimes completes
-	wasmCacheDir   string                  // persistent compilation cache for WASM modules
-	wasmCache      wazero.CompilationCache // shared cache, closed in Close()
-	loadErrors     []error                 // plugins that failed to load (issue #1468)
-	discoverErr    error                   // the plugins folder couldn't be read (issue #1487)
-	runtimeNames   []string                // each runtime's plugin name, as runtimes
-	hookNames      []map[string]bool       // each runtime's hooks wired in so far, as runtimes
+	runtimes       []PluginFilterRuntime          // loaded runtimes for filter/shortcode bridging
+	preInitialized []initializedPlugin            // Phase A results, consumed by LoadPlugins
+	phaseADone     bool                           // true after InitRuntimes completes
+	wasmCacheDir   string                         // persistent compilation cache for WASM modules
+	wasmCache      wazero.CompilationCache        // shared cache, closed in Close()
+	loadErrors     []error                        // plugins that failed to load (issue #1468)
+	discoverErr    error                          // the plugins folder couldn't be read (issue #1487)
+	runtimeNames   []string                       // each runtime's plugin name, as runtimes
+	runtimeFiles   map[PluginFilterRuntime]string // each runtime's plugin file, from the project root
+	hookNames      []map[string]bool              // each runtime's hooks wired in so far, as runtimes
 }
 
 // NewRegistry creates a plugin registry for the given plugins directory.
@@ -186,23 +187,21 @@ func (r *Registry) Plugins() []PluginInfo {
 	return r.plugins
 }
 
-// PluginFile returns the file of the plugin with the given name, from the
-// project root with forward slashes, such as "plugins/inject.js". It
-// returns "" when no discovered plugin has that name.
-func (r *Registry) PluginFile(name string) string {
-	for _, p := range r.plugins {
-		if p.Name != name {
-			continue
+// registerPlugin registers p's loaded runtime, and records p's file for its
+// hooks, from the project root with forward slashes, such as
+// "plugins/inject.js" (issue #1557).
+func (r *Registry) registerPlugin(rt PluginFilterRuntime, p PluginInfo, hooks *HookRegistry) {
+	file := p.Path
+	if r.projectRoot != "" {
+		if rel, err := filepath.Rel(r.projectRoot, file); err == nil {
+			file = rel
 		}
-		path := p.Path
-		if r.projectRoot != "" {
-			if rel, err := filepath.Rel(r.projectRoot, path); err == nil {
-				path = rel
-			}
-		}
-		return filepath.ToSlash(path)
 	}
-	return ""
+	if r.runtimeFiles == nil {
+		r.runtimeFiles = make(map[PluginFilterRuntime]string)
+	}
+	r.runtimeFiles[rt] = filepath.ToSlash(file)
+	r.registerRuntime(rt, p.Name, hooks)
 }
 
 // ConflictWarnings returns any name conflict warnings produced during plugin loading.
@@ -256,6 +255,7 @@ func (r *Registry) Close() {
 	}
 	r.runtimes = nil
 	r.runtimeNames = nil
+	r.runtimeFiles = nil
 	r.hookNames = nil
 	for _, ip := range r.preInitialized {
 		closeRuntime(ip.runtime)
@@ -504,9 +504,9 @@ func (r *Registry) loadPreInitialized(hooks *HookRegistry) []string {
 				}
 				continue
 			}
-			r.registerRuntime(rt, ip.info.Name, hooks)
+			r.registerPlugin(rt, ip.info, hooks)
 		case RuntimeWASM:
-			r.registerRuntime(ip.runtime, ip.info.Name, hooks)
+			r.registerPlugin(ip.runtime, ip.info, hooks)
 		case RuntimeNode:
 			rt := ip.runtime.(*NodeRuntime)
 			if err := rt.EvalFile(ip.info.Path); err != nil {
@@ -516,7 +516,7 @@ func (r *Registry) loadPreInitialized(hooks *HookRegistry) []string {
 				}
 				continue
 			}
-			r.registerRuntime(rt, ip.info.Name, hooks)
+			r.registerPlugin(rt, ip.info, hooks)
 		}
 	}
 	r.preInitialized = nil
@@ -546,7 +546,7 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 				fail(p, fmt.Errorf("eval failed: %w", err))
 				continue
 			}
-			r.registerRuntime(rt, p.Name, hooks)
+			r.registerPlugin(rt, p, hooks)
 		case RuntimeWASM:
 			rt := NewWASMRuntime()
 			if r.wasmCache != nil {
@@ -558,7 +558,7 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 				fail(p, fmt.Errorf("load failed: %w", err))
 				continue
 			}
-			r.registerRuntime(rt, p.Name, hooks)
+			r.registerPlugin(rt, p, hooks)
 		case RuntimeNode:
 			if nodeAvailableErr != nil {
 				fail(p, nodeAvailableErr)
@@ -573,7 +573,7 @@ func (r *Registry) loadSequential(hooks *HookRegistry) []string {
 				fail(p, fmt.Errorf("eval failed: %w", err))
 				continue
 			}
-			r.registerRuntime(rt, p.Name, hooks)
+			r.registerPlugin(rt, p, hooks)
 		}
 	}
 	return warnings
@@ -636,6 +636,7 @@ func CheckNodeAvailable() error {
 // registerHooks wires rt's hooks into hooks, each name once, skipping the
 // names in done, and returns done with the names it added.
 func (r *Registry) registerHooks(rt PluginFilterRuntime, pluginName string, hooks *HookRegistry, done map[string]bool) map[string]bool {
+	file := r.runtimeFiles[rt]
 	if caller, ok := rt.(interface {
 		CallHook(string, interface{}) (interface{}, error)
 	}); ok {
@@ -668,9 +669,9 @@ func (r *Registry) registerHooks(rt PluginFilterRuntime, pluginName string, hook
 							}
 							return batcher.BatchCallHook(name, payloads, itemCb)
 						}
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, &scope, reg.Priority)
+						hooks.RegisterSourced(HookName(name), pluginName, file, singleFn, batchFn, &scope, reg.Priority)
 					} else {
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, &scope, reg.Priority)
+						hooks.RegisterSourced(HookName(name), pluginName, file, singleFn, nil, &scope, reg.Priority)
 					}
 				} else {
 					if hasBatch {
@@ -681,9 +682,9 @@ func (r *Registry) registerHooks(rt PluginFilterRuntime, pluginName string, hook
 							}
 							return batcher.BatchCallHook(name, payloads, itemCb)
 						}
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, nil, reg.Priority)
+						hooks.RegisterSourced(HookName(name), pluginName, file, singleFn, batchFn, nil, reg.Priority)
 					} else {
-						hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, nil, reg.Priority)
+						hooks.RegisterSourced(HookName(name), pluginName, file, singleFn, nil, nil, reg.Priority)
 					}
 				}
 			}
@@ -705,9 +706,9 @@ func (r *Registry) registerHooks(rt PluginFilterRuntime, pluginName string, hook
 						}
 						return batcher.BatchCallHook(name, payloads, itemCb)
 					}
-					hooks.RegisterSourced(HookName(name), pluginName, singleFn, batchFn, nil, 50)
+					hooks.RegisterSourced(HookName(name), pluginName, file, singleFn, batchFn, nil, 50)
 				} else {
-					hooks.RegisterSourced(HookName(name), pluginName, singleFn, nil, nil, 50)
+					hooks.RegisterSourced(HookName(name), pluginName, file, singleFn, nil, nil, 50)
 				}
 			}
 		}

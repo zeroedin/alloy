@@ -71,6 +71,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		allPages, incrementalPassthroughs, err = content.DiscoverWithPassthrough(contentDir, cfg.Content.Formats)
 		if err != nil {
 			if os.IsNotExist(err) {
+				writePageManifest(cfg.ProjectRoot, nil)
 				return &BuildResult{
 					OutputDir:  cfg.Build.Output,
 					PageCount:  0,
@@ -966,15 +967,13 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	// it and an unchanged one stays (issue #1557). A rebuild with a claim
 	// conflict keeps the last good manifest.
 	if fsMode && len(claimConflicts) == 0 {
-		manifest := manifestPages(cfg, allPages, manifestLangCodes(cfg))
+		manifest := manifestPages(cfg, allPages, manifestLangCodes(cfg), layoutsDir, permalinkCfg)
 		if bc.Taxonomies != nil && ps.Engine != nil {
 			for _, lt := range langTaxonomies {
 				manifest = append(manifest, taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)...)
 			}
 		}
-		if err := writePageManifest(cfg.ProjectRoot, manifest); err != nil {
-			log.Printf("warning: writing .alloy/page-manifest.json: %v", err)
-		}
+		writePageManifest(cfg.ProjectRoot, manifest)
 	}
 
 	if ps.Hooks != nil && ps.Hooks.HasHooks(plugin.OnBuildComplete) {

@@ -20,7 +20,7 @@ For a site with a post that has an alias and a JSON output, a `tags` taxonomy, a
 ```
 
 - `source` is always a file, from the project root with forward slashes: the content file, for each page pagination makes from it too; the layout that renders a taxonomy's pages; or the plugin file for a page a plugin adds in `onPagesReady`.
-- `aliases` and `outputs` appear only when a page has them. On a multilingual site, each page also has `lang`.
+- `aliases` and `outputs` appear only when a page has them. On a multilingual site, each page also has `lang`, except a page a plugin adds without `lang` in its front matter.
 - Pages are sorted by URL, so the same site gives the same file. A page with `permalink: false` isn't listed. Drafts are listed in `alloy dev`, which builds them, and not in `alloy build`.
 - A failed build leaves the last good file in place, and the file is never copied to the output.
 

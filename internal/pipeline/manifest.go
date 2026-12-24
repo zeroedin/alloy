@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -41,7 +42,7 @@ type pageManifest struct {
 // change it: its content file, or its Origin for a page a plugin added.
 // Taxonomy pages are left out: taxonomyManifestPages lists them. langCodes
 // is nil on a single-language site.
-func manifestPages(cfg *config.Config, pages []*content.Page, langCodes []string) []manifestPage {
+func manifestPages(cfg *config.Config, pages []*content.Page, langCodes []string, layoutsDir string, permalinkCfg map[string]string) []manifestPage {
 	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
 	contentLabel := validation.SourceDirLabel(cfg.ProjectRoot, contentDir)
 
@@ -64,12 +65,17 @@ func manifestPages(cfg *config.Config, pages []*content.Page, langCodes []string
 		if aliases, _ := permalink.ResolveAliases(page); len(aliases) > 0 {
 			mp.Aliases = append([]string(nil), aliases...)
 		}
-		outPath := output.ComputeOutputPath(page.URL)
-		for _, format := range page.Outputs {
-			if format == "html" {
-				continue
+		if pageHasNonHTMLOutput(page) {
+			// A page without a layout, such as layout: false, gets no other
+			// formats: both builds skip them with the layout.
+			if layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg); err == nil && layoutPath != "" {
+				outPath := output.ComputeOutputPath(page.URL)
+				for _, format := range page.Outputs {
+					if format != "html" {
+						mp.Outputs = append(mp.Outputs, "/"+filepath.ToSlash(formatOutputPath(outPath, format)))
+					}
+				}
 			}
-			mp.Outputs = append(mp.Outputs, "/"+filepath.ToSlash(formatOutputPath(outPath, format)))
 		}
 		if langCodes != nil {
 			mp.Lang = pageLang(page, langCodes)
@@ -166,7 +172,17 @@ func encodePageManifest(pages []manifestPage) ([]byte, error) {
 // writePageManifest writes .alloy/page-manifest.json (issue #1557). It
 // writes a temporary file in .alloy/ and renames it over the manifest, so a
 // reader never sees half a file. An unchanged manifest isn't written again.
-func writePageManifest(projectRoot string, pages []manifestPage) error {
+//
+// Every successful build writes it, one with no pages too, so a site whose
+// last page is deleted doesn't keep listing it. A failure is only a warning:
+// the site itself is built.
+func writePageManifest(projectRoot string, pages []manifestPage) {
+	if err := replacePageManifest(projectRoot, pages); err != nil {
+		log.Printf("warning: writing .alloy/page-manifest.json: %v", err)
+	}
+}
+
+func replacePageManifest(projectRoot string, pages []manifestPage) error {
 	b, err := encodePageManifest(pages)
 	if err != nil {
 		return err
