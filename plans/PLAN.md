@@ -4030,7 +4030,7 @@ After each build, and after each rebuild in `alloy dev`, Alloy writes `.alloy/pa
   "version": 1,
   "pages": [
     { "url": "/post/", "source": "content/post.md", "aliases": ["/old/"], "outputs": ["/post/index.json"] },
-    { "url": "/tags/news/", "source": "layouts/term.liquid" },
+    { "url": "/tags/news/", "source": "layouts/tags.liquid" },
     { "url": "/team/", "source": "content/team.md" },
     { "url": "/team/page/2/", "source": "content/team.md" }
   ]
@@ -4041,7 +4041,7 @@ After each build, and after each rebuild in `alloy dev`, Alloy writes `.alloy/pa
 - **`url`** is the page's final URL, the same as `page.url`. Every entry has one: a page with `permalink: false` makes no output, so it isn't listed.
 - **`source`** is always the file to edit to change the page, from the project root with forward slashes:
   - a page from a content file: that file, such as `content/team.md`, for each page pagination makes from it too;
-  - a taxonomy's own pages, such as `/tags/`, `/tags/news/` and `/tags/news/page/2/`: the layout that renders them, as layout resolution found it (`layouts/taxonomies/tags.liquid` or `layouts/tags.liquid`, and `layouts/taxonomies/term.liquid` or `layouts/term.liquid`);
+  - a taxonomy's own pages, such as `/tags/`, `/tags/news/` and `/tags/news/page/2/`: the layout that renders them, as layout resolution found it. A taxonomy uses one layout for all its pages: `layouts/taxonomies/tags.liquid` or `layouts/tags.liquid` for `tags`, or the one its `layout` key names;
   - a page a plugin added in `onPagesReady`: that plugin's file, such as `plugins/inject.js`. Its `path` names no file.
 
   It's never `null`.

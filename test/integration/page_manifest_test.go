@@ -184,7 +184,6 @@ var _ = Describe(".alloy/page-manifest.json lists each page with its URL and sou
 	It("gives the layout for taxonomy pages and the plugin for a page a plugin added", func() {
 		root := newSite("taxonomies:\n  tags:\n")
 		write(root, "layouts/tags.liquid", "Tags")
-		write(root, "layouts/term.liquid", "Term")
 		write(root, "content/about.md", page("About", "tags: [\"news\"]\n"))
 		write(root, "plugins/inject.js", `export default function(alloy) {
   alloy.hook('onPagesReady', { pages: true, pageFields: ["*"] }, function(payload) {
@@ -198,7 +197,8 @@ var _ = Describe(".alloy/page-manifest.json lists each page with its URL and sou
 			"the plugin that added the page is the file to edit")
 		Expect(sourceOf(byURL(m, "/tags/"))).To(Equal("layouts/tags.liquid"),
 			"no content file makes the taxonomy's page: its layout does")
-		Expect(sourceOf(byURL(m, "/tags/news/"))).To(Equal("layouts/term.liquid"))
+		Expect(sourceOf(byURL(m, "/tags/news/"))).To(Equal("layouts/tags.liquid"),
+			"a taxonomy renders its term pages with the same layout")
 		for _, p := range m.Pages {
 			Expect(p.Source).NotTo(BeEmpty(), "every page has a file to edit: %+v", p)
 		}
