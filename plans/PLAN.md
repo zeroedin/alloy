@@ -513,6 +513,8 @@ A static page at `content/blog/about.md` resolves to `/blog/about/` (parent patt
 | `:section` | Top-level content directory | `blog` |
 | `:filename` | Source filename without extension | `my-first-post` |
 
+**slug in a _data.yaml (issue #1572).** A `_data.yaml` can't set a page's slug. Its keys reach each page's front matter after the page's URL is worked out, so a `slug` there never reached `:slug`, but it did reach `page.slug`: with `slug: foo` in `content/blog/_data.yaml`, every page in the folder showed `foo` while building to its own URL, and links built from `page.slug` pointed at `/blog/foo/`. Now `page.slug` ignores a `slug` from a `_data.yaml` and stays the page's `:slug` value: its own front matter `slug`, else its slugified title, else its file name (issue #1569). The build prints a warning, once for each `_data.yaml` that sets `slug`, naming the file. The build doesn't fail, and URLs don't change. Depends on #1569. A `patch` changeset.
+
 **Front matter permalinks containing `{{ }}` trigger template rendering** — renders with Liquid, ~50µs per page. **A template permalink that renders to an empty or whitespace-only string is a fatal build error** — distinct from `permalink: false` which is an intentional opt-out:
 
 ```yaml
