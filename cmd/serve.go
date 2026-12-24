@@ -225,6 +225,11 @@ func newServeCommand() *cobra.Command {
 							log.Printf("rebuild complete")
 						}
 					}
+				} else if err := pipeline.CheckOutput(cfg); err != nil {
+					// A copied file can have a value that a source sends in
+					// its headers. A build checks that itself (issue #1559).
+					fail(err)
+					return
 				}
 
 				srv.BroadcastReload()
