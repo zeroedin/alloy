@@ -115,7 +115,7 @@ func CheckOutput(cfg *config.Config) error {
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("checking the output for the values of source headers: %w", err)
+		return fetch.Redact(fmt.Errorf("checking the output for the values of source headers: %w", err), variables)
 	}
 
 	var errs []error

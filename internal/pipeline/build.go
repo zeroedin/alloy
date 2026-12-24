@@ -833,6 +833,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				return nil, fmt.Errorf("copying passthrough files: %w", err)
 			}
 		}
+		if err := CheckOutput(cfg); err != nil {
+			return nil, err
+		}
 		timer.Stop()
 		r := &BuildResult{
 			OutputDir:    cfg.Build.Output,

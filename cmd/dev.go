@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -357,11 +358,13 @@ func newDevCommand() *cobra.Command {
 				}
 
 				if !needsRebuild {
-					if errs := append(blockedCopyErrors(stillBlocked), secretErrors(cfg)...); len(errs) > 0 {
-						srv.Overlay().SetErrors(errs)
-					} else if onlySecretErrors(srv.Overlay().Errors()) {
-						srv.Overlay().ClearErrors() // the copied file no longer has it
-					}
+					// Errors from the last rebuild stay: copying a file
+					// doesn't fix them. Those of a copy are judged again.
+					conflicts := blockedCopyErrors(stillBlocked)
+					errs := slices.DeleteFunc(srv.Overlay().Errors(), func(e server.BuildError) bool {
+						return e.Stage == secretStage || e.Stage == conflictStage && len(conflicts) > 0
+					})
+					srv.Overlay().SetErrors(append(append(errs, conflicts...), secretErrors(cfg)...))
 					srv.BroadcastReload()
 					return
 				}
@@ -491,7 +494,7 @@ func newDevCommand() *cobra.Command {
 								log.Printf("warning: %v", e)
 								claimErrs = append(claimErrs, server.BuildError{
 									Message: e.Error(),
-									Stage:   "output path conflict",
+									Stage:   conflictStage,
 								})
 							}
 						}
@@ -551,8 +554,11 @@ func newDevCommand() *cobra.Command {
 	return cmd
 }
 
-// secretStage is the stage of an error from the output check.
-const secretStage = "output check"
+// The stages of errors that a copied file can cause, without a rebuild.
+const (
+	conflictStage = "output path conflict"
+	secretStage   = "output check"
+)
 
 // secretErrors checks the output after a rebuild that isn't a full build,
 // which checks it itself, for the values that sources send in their headers
@@ -564,16 +570,6 @@ func secretErrors(cfg *config.Config) []server.BuildError {
 	}
 	log.Printf("rebuild failed: %v", err)
 	return []server.BuildError{{Message: err.Error(), Stage: secretStage}}
-}
-
-// onlySecretErrors reports whether errs are all from the output check.
-func onlySecretErrors(errs []server.BuildError) bool {
-	for _, e := range errs {
-		if e.Stage != secretStage {
-			return false
-		}
-	}
-	return true
 }
 
 // blockedCopy is a watcher recopy that another source's claim blocked when
@@ -627,7 +623,7 @@ func blockedCopyErrors(still []blockedCopy) []server.BuildError {
 		errs = append(errs, server.BuildError{
 			FilePath: b.source,
 			Message:  msg,
-			Stage:    "output path conflict",
+			Stage:    conflictStage,
 		})
 	}
 	return errs

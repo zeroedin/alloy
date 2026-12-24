@@ -142,15 +142,10 @@ func Redact(err error, variables []Variable) error {
 }
 
 // FindVariable returns the name of a variable whose value is in data, a
-// parsed reply, or "".
+// parsed reply, or "". It looks for a value of any length: when it finds
+// one, the reply just isn't cached.
 func FindVariable(data interface{}, variables []Variable) string {
 	switch d := data.(type) {
-	case string:
-		for _, v := range variables {
-			if len(v.Value) >= minSecretLength && strings.Contains(d, v.Value) {
-				return v.Name
-			}
-		}
 	case []interface{}:
 		for _, item := range d {
 			if name := FindVariable(item, variables); name != "" {
@@ -164,6 +159,17 @@ func FindVariable(data interface{}, variables []Variable) string {
 			}
 			if name := FindVariable(item, variables); name != "" {
 				return name
+			}
+		}
+	default:
+		text, ok := data.(string)
+		if !ok { // a number, as the cache writes it
+			b, _ := jsonCodec.Marshal(data)
+			text = string(b)
+		}
+		for _, v := range variables {
+			if strings.Contains(text, v.Value) {
+				return v.Name
 			}
 		}
 	}
@@ -193,8 +199,14 @@ func checkRedirect(headers []Header) func(*http.Request, []*http.Request) error 
 		for _, earlier := range via[1:] {
 			stays = stays && sameHost(via[0].URL, earlier.URL)
 		}
-		if !stays {
-			for _, h := range headers {
+		for _, h := range headers {
+			switch {
+			case strings.EqualFold(h.Name, "Host"): // Go's client keeps it only for some redirects
+				req.Host = ""
+				if stays {
+					req.Host = h.Value
+				}
+			case !stays:
 				req.Header.Del(h.Name)
 			}
 		}
