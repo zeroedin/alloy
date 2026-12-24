@@ -88,7 +88,7 @@ my-site/
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
-timezone: "America/Los_Angeles"   # Zone for dates without an offset (default: UTC, issue #1553)
+timezone: "America/Los_Angeles"   # Zone for dates (issue #1553)
 
 build:
   output: "_site"              # Output directory
@@ -514,6 +514,8 @@ A static page at `content/blog/about.md` resolves to `/blog/about/` (parent patt
 | `:section` | Top-level content directory | `blog` |
 | `:filename` | Source filename without extension | `my-first-post` |
 
+**slug in a _data.yaml (issue #1572).** A `_data.yaml` can't set a page's slug. Its keys reach each page's front matter after the page's URL is worked out, so a `slug` there never reached `:slug`, but it did reach `page.slug`: with `slug: foo` in `content/blog/_data.yaml`, every page in the folder showed `foo` while building to its own URL, and links built from `page.slug` pointed at `/blog/foo/`. Now `page.slug` ignores a `slug` from a `_data.yaml` and stays the page's `:slug` value: its own front matter `slug`, else its slugified title, else its file name (issue #1569). The build prints a warning, once for each `_data.yaml` that sets `slug`, naming the file. `alloy dev` loads those files again on each rebuild, but doesn't repeat the warning. The build doesn't fail, and URLs don't change. Depends on #1569. A `patch` changeset.
+
 **Front matter permalinks containing `{{ }}` trigger template rendering** — renders with Liquid, ~50µs per page. **A template permalink that renders to an empty or whitespace-only string is a fatal build error** — distinct from `permalink: false` which is an intentional opt-out:
 
 ```yaml
@@ -820,8 +822,8 @@ expiryDate: 2026-12-31        # Removed from output after this date
 
 - **Default state is published.** If `draft` is `false` or not present, and `publishDate` is not set or is in the past, the page is published immediately. You opt into hiding content, not into showing it.
 - `draft: true` → always excluded from `alloy build` and `alloy serve`. Visible only in `alloy dev` (dev mode always shows drafts so authors can preview their work). **A draft page ignores `publishDate` and `expiryDate` in dev mode** — it behaves as if it were published now. Date fields are still used for sort ordering within collections.
-- `publishDate` in the future → excluded from `alloy build`, `alloy serve`, AND `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. To preview a future-dated page, set `draft: true` — the draft flag overrides date filtering in dev mode.
-- `expiryDate` in the past → excluded from `alloy build`, `alloy serve`, and `alloy dev`. To preview an expired page, set `draft: true`.
+- `publishDate` in the future → excluded from `alloy build`, `alloy serve`, AND `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. To preview a future-dated page, use `alloy dev --datetime` (below), or set `draft: true` — the draft flag overrides date filtering in dev mode.
+- `expiryDate` reached → excluded from `alloy build`, `alloy serve`, and `alloy dev`. A page is live from its `publishDate` onward and expired from its `expiryDate` onward, so an old page that expires at the moment a new page at the same URL publishes is never live with it (issue #1554). To preview an expired page, set `draft: true`, or use `alloy dev --datetime`.
 - All three interact with collections and pagination:
   - **Drafts**: excluded from `collections.*` in `alloy build` and `alloy serve`, **included** in `alloy dev` (so authors can preview paginated lists with draft content)
   - **Future `publishDate`**: excluded from `collections.*` in build, serve, and dev
@@ -836,7 +838,7 @@ A site sets its time zone with a top-level key that takes an IANA zone name:
 timezone: America/Los_Angeles
 ```
 
-Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
+Without it, Alloy reads a YAML or JSON date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
 
 - **Read in the zone:** a date without an offset, such as `2026-05-01` (midnight) or `2026-05-01 09:00:00`, means that wall-clock time in the site's zone. This covers:
   - front matter, built-in fields (`date`, `publishDate`, `expiryDate`) and custom ones alike, in YAML, TOML (local dates and date-times) and JSON (date strings in the built-in fields);
@@ -846,13 +848,43 @@ Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-0
 - **Kept exact:** a date with an offset, such as `2026-05-01T09:00:00-07:00` or `...Z`, keeps that moment. It's still shown in the site's zone.
 - **Shown in the zone:** the `date` filter, `"now"`, and the `:year`, `:month` and `:day` permalink tokens. A page dated `2026-05-02T05:00:00Z` on a site in Pacific/Honolulu shows May 1, 19:00, and its `:day` is `01`.
 - **Going live:** `publishDate` and `expiryDate` are compared with the current moment, so once they're read in the zone, a page goes live at midnight in the site's zone.
-- **No `timezone`:** dates are read and shown in UTC, as before, so existing sites build the same.
+- **No `timezone`:** as before, so existing sites build the same. A date without an offset is read as UTC, except an unquoted TOML local date or date-time, which gets the build machine's offset at the time of the build. A date with an offset is shown with that offset. `"now"` uses the build machine's zone. So such a site can build differently on two machines, or before and after a clock change, which `timezone` fixes, `timezone: UTC` included (issue #1604).
 - **An unknown zone** fails the build with a message naming the key and the value, such as `timezone: unknown time zone "Mars/Olympus_Mons"`.
 - **Alloy carries its own time zone database** (`time/tzdata`), so a build doesn't depend on the machine having one. It adds about 450 KB to the binary.
 
 A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
 
-Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, UTC by default; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, and what they do without one; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+
+### `alloy dev --datetime` (issue #1554)
+
+`alloy dev --datetime <moment>` shows the site as it will be, or was, at that moment:
+
+```sh
+alloy dev --datetime 2027-03-01
+```
+
+- **Pages are filtered against the given moment** instead of the current time: a page shows when its `publishDate` has arrived and its `expiryDate` hasn't been reached. Collections, taxonomies and pagination follow, since they work from the filtered pages.
+- **Drafts work as they do now:** included in `alloy dev` whatever their dates, unless `--no-drafts` is passed.
+- **`"now"` in templates is the given moment,** so a preview looks like the site will on that day. Plugins keep their own clock: Alloy doesn't control JavaScript's `Date`.
+- **The moment stays fixed** while `alloy dev` runs. Full and incremental rebuilds use the same moment.
+- **The startup output says which moment is shown,** in RFC 3339 in the site's time zone: `Showing the site as of 2027-03-01T00:00:00Z`.
+- **Only `alloy dev` takes it.** `alloy build` and `alloy serve` always use the real time.
+- **Without the option,** nothing changes.
+
+Formats, the ones front matter dates take:
+
+| Format | Example | Read as |
+|---|---|---|
+| Date | `2027-03-01` | Midnight at the start of that day in the site's time zone |
+| Date and time | `"2027-03-01 09:00:00"` | That time in the site's time zone |
+| Date, time and offset (RFC 3339) | `2027-03-01T09:00:00-07:00` or `2027-03-01T16:00:00Z` | That exact moment |
+
+The site's time zone is `timezone` (issue #1553), or UTC without it. Any other value stops the command before it builds, with an error that names `--datetime`, the value and the three formats: `invalid --datetime "tomorrow": use 2027-03-01, "2027-03-01 09:00:00" or 2027-03-01T09:00:00-07:00`.
+
+**Why a moment, and not an option that shows every page.** An old page that expires on March 1 can share its URL with a new page that publishes on March 1. Showing both at once fails with an output path conflict. Filtering by a moment keeps them apart, and a conflict that does show up is one the build on that date would hit too. That's also why a page is expired from its `expiryDate` onward (see above): before, both pages were live at exactly that instant, which `--datetime 2027-03-01` always hits.
+
+Docs: the option and its formats in `docs/content/cli/index.md`; in `docs/content/content/lifecycle.md` and `docs/content/content/front-matter.md`, `--datetime` as the way to preview a dated page, next to `draft: true`. A `minor` changeset, which also says that a page is now expired from its `expiryDate` onward.
 
 ### Content Summaries
 
@@ -1070,16 +1102,32 @@ Alloy calls the plugin, receives the returned data, caches it (respecting the `c
 
 ### Caching
 
-All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk:
+A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on disk:
 - Cache survives process restarts
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
+
+**Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
+
+- **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
+- **A source without `cache` is fetched on every build,** whatever its type. Nothing is written for a `rest` or `graphql` one; a plugin source's result is still saved, as before, but only read when `cache` is set. `cache: 0` or a negative `cache` works the same way.
+- **An entry's identity** is a hash of the source's type, its URL or endpoint, its query, and its headers as written in the config (issue #1559): a header value such as `Bearer ${WEATHER_KEY}` counts with the variable's name, never its value, so no secret reaches the cache's file names or contents. So:
+  - two sources never share an entry by mistake: two `graphql` sources with the same endpoint and different queries, or (with #1559) the same URL and different headers, get separate entries;
+  - changing the address or query starts a new entry, so the old address's data isn't served;
+  - changing only an environment variable's value doesn't start a new entry. `--refetch` gets fresh data.
+- **The entry's file name** is that hash, made of letters, digits, `-`, `_` and `.` only, so it works on every platform whatever is in the URL (Windows allows no `:` or `?`) and never makes folders.
+- **`--refetch` skips the cache** for `rest`, `graphql` and plugin sources, and saves the fresh result. `alloy build` takes `--refetch` too, as `alloy dev` and `alloy serve` do.
+- **An entry that can't be saved** is a warning that names the source, and the build goes on with the fetched data, as it does for plugin sources.
+
+Upgrade: a site that already sets `cache` on a `rest` or `graphql` source starts using it, so its data can be up to that many seconds old. The `patch` changeset says so and mentions `--refetch`.
+
+**A source that fails to fetch fails the build (issue #1576).** A source whose data the build doesn't get stops the build, whatever its type, as a `plugin` source already did: a `rest` or `graphql` source that can't be fetched (an HTTP error status, for example), a `graphql` response with a non-empty `errors` array, with or without `data`; and a source whose `type` isn't `rest`, `graphql` or `plugin`, such as a typo, which is never fetched. The error names the source (`source "gq": …`), for GraphQL includes the server's messages (also when they come with an HTTP error status), and for an unknown type names the type. `alloy serve` follows its rule that any error that fails `alloy build` stops it: a source that's down when a file changes stops a running server. A source with `cache` isn't fetched again until its entry expires (issue #1560). Nothing is cached for it, so the next build fetches it again. Before #1576, `rest` and `graphql` failures printed `warning: fetching source <name>: …` and an unknown type printed `warning: unknown source type …`, and the build went on without the data, and a GraphQL response with `errors` was used as if it were good. A `minor` changeset with a migration note: a build that passed with a failing source now fails.
 
 ### Dev Mode Behavior
 
 - **Cache-first** — never refetch unless TTL has expired
 - **File changes don't trigger refetches** — only content/template rebuilds
-- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup
+- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup and on each rebuild that fetches sources (each full rebuild in `alloy dev`). `alloy build --refetch` does the same for a build (issue #1560).
 - **Expired TTL** — refetch happens on next rebuild, not proactively
 
 ### Combined with Virtual Pages
@@ -1550,12 +1598,7 @@ Errors are treated differently depending on the mode. The core principle: **`all
 - **Plugin error or crash stops the server.** A hook returning an error and a plugin crash are treated identically — both stop the server. Plugins are foundational — if a plugin returns an error from a hook, or crashes during execution, the server exits with diagnostic info (plugin name, error, stack trace where available). The user must fix the plugin and restart. The only non-fatal plugin failure is a **timeout**: a timed-out hook produces a warning and continues with the pre-hook payload.
 - **A plugin that fails to load shows in the error overlay (issue #1468).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the file. Saving the plugin file runs a full rebuild, which loads it again, and the overlay clears once it loads.
 - **Plugin filter or shortcode call error shows error overlay (issue #1224).** Same as any page render failure — the error overlay displays the filter/shortcode name, page path, and error message. Other pages continue to serve. The error propagation mechanism is the same as in build mode (filter/shortcode errors surface as render errors), but the handling differs: page-level errors are contained rather than aborting the server.
-- **External data source unreachable shows a warning.** The server continues with stale cached data (if available) or without that data source. A persistent warning displays in the terminal and browser overlay indicating which sources are unavailable.
-
-```
-[alloy] WARN Source "posts": https://api.example.com/posts.json unreachable
-        Using cached data (age: 2h 15m). Rebuild will use stale data until source recovers.
-```
+- **An external data source that fails shows in the error overlay (issue #1576).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the source. The next rebuild is a full one, which fetches the source again, and the overlay clears once it succeeds. Expired cached data isn't used instead.
 
 ```
 [alloy] ERROR Plugin "word-count.js" crashed: TypeError: Cannot read property 'split' of undefined
@@ -4202,7 +4245,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --quiet, -q        Suppress output
 --port, -p         Server port (default: 3000) — alloy dev and alloy serve
 --no-drafts        Hide draft content (alloy dev only, drafts visible by default)
---refetch          Bypass source cache TTL, fetch fresh data on startup — alloy dev and alloy serve
+--refetch          Bypass source cache TTL, fetch fresh data — alloy build, alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
@@ -4341,12 +4384,14 @@ alloy v0.4.2 (up to date)
 # Update available:
 alloy v0.4.2
 Update available: v0.4.2 → v0.5.0
-Upgrade: https://alloyproject.org/docs/upgrade/
+Upgrade: https://alloyssg.dev/upgrade/
 
 # Check failed (network error, rate limit):
 alloy v0.4.2
 Update check failed: <error message>
 ```
+
+The upgrade link is the upgrade page on the project's docs site, `https://alloyssg.dev/upgrade/`. A released binary keeps its link forever, so that page must stay at that address. Before issue #1586 it was a domain that isn't the project's.
 
 The `--check` flag always hits the API — no caching. Without `--check`, the command prints the version and exits (existing behavior). Comparison uses semantic versioning (strip `v` prefix, compare major.minor.patch). Pre-release versions (e.g., `v0.5.0-rc1`) are considered older than the corresponding stable release. A failed check prints the error but exits 0 — it is not a build error.
 
@@ -4361,7 +4406,7 @@ When enabled, `alloy dev` and `alloy serve` perform a background update check on
 
 ```
 Serving at http://localhost:3000
-Update available: v0.4.2 → v0.5.0 — https://alloyproject.org/docs/upgrade/
+Update available: v0.4.2 → v0.5.0 — https://alloyssg.dev/upgrade/
 ```
 
 Design constraints:
@@ -4775,15 +4820,9 @@ build:
 
 Glob patterns matched against the relative path within `assets/`. Matched files are skipped before `onAssetProcess` hooks fire — plugins never see them. This keeps the plugin hook focused on transformation while giving users simple declarative control over what gets copied. Every major SSG (Hugo, 11ty, Jekyll) provides equivalent functionality.
 
-### `--act-as-datetime` Flag (Time Travel for Dev Server)
+### ~~`--act-as-datetime` Flag (Time Travel for Dev Server)~~ (Specced)
 
-Allow the dev server to behave as if it were running at a specified future (or past) date/time. This enables previewing future-`publishDate` content and testing `expiryDate` behavior without setting `draft: true` on every page.
-
-```bash
-alloy dev --act-as-datetime="2026-12-25T00:00:00Z"
-```
-
-All lifecycle filtering (`publishDate`, `expiryDate`) uses the provided datetime instead of `time.Now()`. Collections are built accordingly. The terminal and browser overlay show a banner indicating the simulated time. This is a dev-mode-only feature — `alloy build` and `alloy serve` always use real time.
+Specced as `alloy dev --datetime` in issue #1554. See "`alloy dev --datetime` (issue #1554)" under "1f. Content Lifecycle".
 
 ### Reconsider Error Overlay Approach
 
