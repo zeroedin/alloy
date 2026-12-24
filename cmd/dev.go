@@ -481,11 +481,15 @@ func newDevCommand() *cobra.Command {
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
 						check.rebuildErrs = []error{err}
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
+						errs := []server.BuildError{overlayError(cfg, err, "rebuild")}
+						// Fixing this error doesn't fix a broken data file.
+						if dataErr := ps.DataError(); dataErr != nil {
+							check.rebuildErrs = append(check.rebuildErrs, dataErr)
+							errs = append(errs, overlayError(cfg, dataErr, dataStage))
+						}
 						// A file with a leaked value is still in the output,
 						// or this batch copied one.
-						srv.Overlay().SetErrors(append([]server.BuildError{
-							overlayError(cfg, err, "rebuild"),
-						}, check.errors()...))
+						srv.Overlay().SetErrors(append(errs, check.errors()...))
 					} else {
 						if incrResult != nil && incrResult.Cache != nil {
 							previousCache = incrResult.Cache
@@ -505,6 +509,13 @@ func newDevCommand() *cobra.Command {
 							}
 							for _, e := range incrResult.Errors {
 								if e == nil {
+									continue
+								}
+								// A broken data file, which the rebuild has
+								// logged: the pages keep the last good data
+								// (issue #1608).
+								if e == ps.DataError() {
+									claimErrs = append(claimErrs, overlayError(cfg, e, dataStage))
 									continue
 								}
 								log.Printf("warning: %v", e)
@@ -571,10 +582,12 @@ func newDevCommand() *cobra.Command {
 	return cmd
 }
 
-// The stages of errors that a copied file can cause, without a rebuild.
+// The stages of errors that don't fail a rebuild. A copied file can cause the
+// first two without one.
 const (
 	conflictStage = "output path conflict"
 	secretStage   = "output check"
+	dataStage     = "data files"
 )
 
 // outputCheck looks for the values that sources send in their headers in the

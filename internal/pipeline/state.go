@@ -39,6 +39,10 @@ type PipelineState struct {
 	// data files (the data directory and data.files), as last loaded. A
 	// data hook's result reads size and first by them (issue #1396).
 	dataFileKeys map[string]bool
+	// dataErr is why the data files didn't load when a rebuild last read
+	// them, nil once they load. SiteData then still holds the last good data
+	// (issue #1608).
+	dataErr error
 
 	// OutputClaims is every output path claimed by the last full build, with
 	// the source that claimed it. It outlives Build() so the dev server's
@@ -50,6 +54,16 @@ type PipelineState struct {
 	// CopyOrigins maps a copied output path to the project-relative source file
 	// that produces it.
 	CopyOrigins map[string]string
+}
+
+// DataError returns why the data files didn't load when a rebuild last read
+// them, or nil. alloy dev shows it until they load again, whatever else is
+// edited (issue #1608).
+func (ps *PipelineState) DataError() error {
+	if ps == nil {
+		return nil
+	}
+	return ps.dataErr
 }
 
 // ConflictFor reports the existing claim on an output path when a new source
