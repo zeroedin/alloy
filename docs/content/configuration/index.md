@@ -46,7 +46,7 @@ For a page that shows `{{ page.date | date: "%B %-d, %Y %H:%M %Z" }}`:
 
 Without `timezone`:
 
-- A date without an offset is UTC. In TOML, it's in the time zone of the machine that runs the build.
+- A date without an offset is UTC. The exception is a TOML date without quotes, such as `date = 2026-05-01`: it's in the time zone of the machine that runs the build.
 - A date with an offset is shown with that offset.
 - `"now"` is in the time zone of the machine that runs the build.
 
