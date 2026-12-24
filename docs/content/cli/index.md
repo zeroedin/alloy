@@ -40,6 +40,7 @@ Starts the development server with live reload. Phase 1 only, drafts visible.
 alloy dev
 alloy dev --port 8080
 alloy dev --no-drafts
+alloy dev --datetime 2027-03-01
 ```
 
 ```
@@ -49,6 +50,7 @@ Serving at http://localhost:3000
 Key behaviors:
 
 - **Drafts are visible by default.** Pages with `draft: true` appear in the dev server so authors can preview work in progress. Use `--no-drafts` to hide them.
+- **Any date can be previewed.** `--datetime` shows the site as it will be, or was, at a given moment, so you can check a page before its `publishDate` or after its `expiryDate`. See [Previewing a date](/content/lifecycle/#previewing-a-date).
 - **Incremental rebuilds.** After the initial build, file changes trigger incremental rebuilds -- only changed and invalidated pages are re-rendered. Template changes invalidate pages that use that specific template, not all pages.
 - **Build errors show in the browser.** After a failed rebuild, the error shows on every page, including pages that are missing because the build failed. Those still return 404, and every page reloads once the error is fixed.
 - **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, or a plugin or component change) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
@@ -184,6 +186,7 @@ Prints usage information for all commands and flags.
 | `--no-update-check` | | Turn off the update check for this run | all |
 | `--port` | `-p` | Server port (default: 3000) | dev, serve |
 | `--no-drafts` | | Hide draft content (drafts visible by default) | dev |
+| `--datetime` | | Show the site as it is at this [date and time](/content/lifecycle/#previewing-a-date) | dev |
 | `--refetch` | | Fetch every data source again, even one with a [saved copy](/content/data-files/#caching) | build, dev, serve |
 | `--base-url` | | Override `baseURL` for this run | build, dev, serve |
 | `--profile` | | Enable per-stage timing and pprof profiling | build |
