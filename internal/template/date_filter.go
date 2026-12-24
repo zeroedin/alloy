@@ -49,8 +49,15 @@ var offsetlessDateLayouts = []string{
 }
 
 // dateInSiteZone returns input as a date in the site's zone, or input as
-// it is when there's no zone or it isn't a date.
+// it is when there's no zone or it isn't a date. "now" is the time the site
+// is shown at (issue #1554).
 func dateInSiteZone(input interface{}) interface{} {
+	if s, ok := input.(string); ok && sitetime.NowSet() {
+		// The words liquid.ToDate reads as the current time.
+		if s = strings.ToLower(strings.TrimSpace(s)); s == "now" || s == "today" {
+			return sitetime.Now().In(sitetime.Location())
+		}
+	}
 	if !sitetime.Zoned() {
 		return input
 	}

@@ -34,6 +34,33 @@ func Location() *time.Location {
 	return time.UTC
 }
 
+// moment is the time the site is shown at, nil for the current time.
+var moment atomic.Pointer[time.Time]
+
+// SetNow makes t the time the site is shown at, for alloy dev --datetime
+// (issue #1554). The zero time means the current time.
+func SetNow(t time.Time) {
+	if t.IsZero() {
+		moment.Store(nil)
+		return
+	}
+	moment.Store(&t)
+}
+
+// Now returns the time the site is shown at: the one SetNow set, which
+// doesn't move on, else the current time.
+func Now() time.Time {
+	if t := moment.Load(); t != nil {
+		return *t
+	}
+	return time.Now()
+}
+
+// NowSet reports whether the site is shown at a time SetNow set.
+func NowSet() bool {
+	return moment.Load() != nil
+}
+
 // Zoned reports whether the site sets a zone, UTC included. Readers leave
 // their values as they were when it's false.
 func Zoned() bool {

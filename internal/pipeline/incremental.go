@@ -21,6 +21,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/ssr"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -271,7 +272,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	// (issue #1437). Only pages that pass the lifecycle filter count: the
 	// others are never rendered, so they never get a stored hash. The filter
 	// below uses the same time, so both agree on which pages are published.
-	lifecycleNow := time.Now()
+	lifecycleNow := sitetime.Now()
 	listsStale := false
 	if fsMode && previousCache != nil &&
 		(listInputsChanged(previousCache, frontMatterHashes) ||

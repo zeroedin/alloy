@@ -822,8 +822,8 @@ expiryDate: 2026-12-31        # Removed from output after this date
 
 - **Default state is published.** If `draft` is `false` or not present, and `publishDate` is not set or is in the past, the page is published immediately. You opt into hiding content, not into showing it.
 - `draft: true` → always excluded from `alloy build` and `alloy serve`. Visible only in `alloy dev` (dev mode always shows drafts so authors can preview their work). **A draft page ignores `publishDate` and `expiryDate` in dev mode** — it behaves as if it were published now. Date fields are still used for sort ordering within collections.
-- `publishDate` in the future → excluded from `alloy build`, `alloy serve`, AND `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. To preview a future-dated page, set `draft: true` — the draft flag overrides date filtering in dev mode.
-- `expiryDate` in the past → excluded from `alloy build`, `alloy serve`, and `alloy dev`. To preview an expired page, set `draft: true`.
+- `publishDate` in the future → excluded from `alloy build`, `alloy serve`, AND `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. To preview a future-dated page, use `alloy dev --datetime` (below), or set `draft: true` — the draft flag overrides date filtering in dev mode.
+- `expiryDate` reached → excluded from `alloy build`, `alloy serve`, and `alloy dev`. A page is live from its `publishDate` onward and expired from its `expiryDate` onward, so an old page that expires at the moment a new page at the same URL publishes is never live with it (issue #1554). To preview an expired page, set `draft: true`, or use `alloy dev --datetime`.
 - All three interact with collections and pagination:
   - **Drafts**: excluded from `collections.*` in `alloy build` and `alloy serve`, **included** in `alloy dev` (so authors can preview paginated lists with draft content)
   - **Future `publishDate`**: excluded from `collections.*` in build, serve, and dev
@@ -855,6 +855,36 @@ Without it, Alloy reads a YAML or JSON date with no offset as UTC, so `publishDa
 A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
 
 Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, and what they do without one; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+
+### `alloy dev --datetime` (issue #1554)
+
+`alloy dev --datetime <moment>` shows the site as it will be, or was, at that moment:
+
+```sh
+alloy dev --datetime 2027-03-01
+```
+
+- **Pages are filtered against the given moment** instead of the current time: a page shows when its `publishDate` has arrived and its `expiryDate` hasn't been reached. Collections, taxonomies and pagination follow, since they work from the filtered pages.
+- **Drafts work as they do now:** included in `alloy dev` whatever their dates, unless `--no-drafts` is passed.
+- **`"now"` in templates is the given moment,** so a preview looks like the site will on that day. Plugins keep their own clock: Alloy doesn't control JavaScript's `Date`.
+- **The moment stays fixed** while `alloy dev` runs. Full and incremental rebuilds use the same moment.
+- **The startup output says which moment is shown,** in RFC 3339 in the site's time zone: `Showing the site as of 2027-03-01T00:00:00Z`.
+- **Only `alloy dev` takes it.** `alloy build` and `alloy serve` always use the real time.
+- **Without the option,** nothing changes.
+
+Formats, the ones front matter dates take:
+
+| Format | Example | Read as |
+|---|---|---|
+| Date | `2027-03-01` | Midnight at the start of that day in the site's time zone |
+| Date and time | `"2027-03-01 09:00:00"` | That time in the site's time zone |
+| Date, time and offset (RFC 3339) | `2027-03-01T09:00:00-07:00` or `2027-03-01T16:00:00Z` | That exact moment |
+
+The site's time zone is `timezone` (issue #1553), or UTC without it. Any other value stops the command before it builds, with an error that names `--datetime`, the value and the three formats: `invalid --datetime "tomorrow": use 2027-03-01, "2027-03-01 09:00:00" or 2027-03-01T09:00:00-07:00`.
+
+**Why a moment, and not an option that shows every page.** An old page that expires on March 1 can share its URL with a new page that publishes on March 1. Showing both at once fails with an output path conflict. Filtering by a moment keeps them apart, and a conflict that does show up is one the build on that date would hit too. That's also why a page is expired from its `expiryDate` onward (see above): before, both pages were live at exactly that instant, which `--datetime 2027-03-01` always hits.
+
+Docs: the option and its formats in `docs/content/cli/index.md`; in `docs/content/content/lifecycle.md` and `docs/content/content/front-matter.md`, `--datetime` as the way to preview a dated page, next to `draft: true`. A `minor` changeset, which also says that a page is now expired from its `expiryDate` onward.
 
 ### Content Summaries
 
@@ -4790,15 +4820,9 @@ build:
 
 Glob patterns matched against the relative path within `assets/`. Matched files are skipped before `onAssetProcess` hooks fire — plugins never see them. This keeps the plugin hook focused on transformation while giving users simple declarative control over what gets copied. Every major SSG (Hugo, 11ty, Jekyll) provides equivalent functionality.
 
-### `--act-as-datetime` Flag (Time Travel for Dev Server)
+### ~~`--act-as-datetime` Flag (Time Travel for Dev Server)~~ (Specced)
 
-Allow the dev server to behave as if it were running at a specified future (or past) date/time. This enables previewing future-`publishDate` content and testing `expiryDate` behavior without setting `draft: true` on every page.
-
-```bash
-alloy dev --act-as-datetime="2026-12-25T00:00:00Z"
-```
-
-All lifecycle filtering (`publishDate`, `expiryDate`) uses the provided datetime instead of `time.Now()`. Collections are built accordingly. The terminal and browser overlay show a banner indicating the simulated time. This is a dev-mode-only feature — `alloy build` and `alloy serve` always use real time.
+Specced as `alloy dev --datetime` in issue #1554. See "`alloy dev --datetime` (issue #1554)" under "1f. Content Lifecycle".
 
 ### Reconsider Error Overlay Approach
 
