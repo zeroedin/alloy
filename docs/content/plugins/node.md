@@ -270,7 +270,7 @@ A page with `Written by {{ "grace" | teamMember }}.` renders:
 
 ## Data Source Plugins
 
-The built-in `rest` and `graphql` source types handle simple, unauthenticated, single-request fetches. For anything beyond that — authentication, pagination, retries, multi-endpoint aggregation, database access — use `type: "plugin"`. The plugin owns the entire data acquisition lifecycle and returns the final dataset. Alloy caches the result and injects it into the data cascade. For a comparison table, see [Built-in types vs plugin sources](/content/data-files/#built-in-types-vs-plugin-sources).
+The built-in `rest` and `graphql` source types handle single-request fetches, with an API key in a [header](/content/data-files/#request-headers) if the service needs one. For anything beyond that — pagination, retries, multi-endpoint aggregation, database access — use `type: "plugin"`. The plugin owns the entire data acquisition lifecycle and returns the final dataset. Alloy caches the result and injects it into the data cascade. For a comparison table, see [Built-in types vs plugin sources](/content/data-files/#built-in-types-vs-plugin-sources).
 
 Register a source handler:
 
@@ -416,6 +416,8 @@ Node plugins run with the same permissions as the user. They have full access to
 - Child processes (`child_process`)
 
 Only install plugins you have reviewed or that come from trusted sources.
+
+**Keep keys out of what a plugin returns.** Whatever a filter, shortcode, hook or source returns can end up in the site's public HTML: a filter that returns `process.env.WEATHER_KEY` prints the key on the page. Alloy checks the output only for the variables named in a source's [`headers`](/content/data-files/#request-headers), so it doesn't catch this.
 
 ## Under the Hood
 
