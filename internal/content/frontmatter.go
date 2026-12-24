@@ -3,6 +3,7 @@ package content
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -241,6 +242,10 @@ func BuildPage(relPath string, raw []byte) (*Page, error) {
 	if permalink, ok := fm["permalink"].(string); ok {
 		page.Permalink = permalink
 	}
+	// A number slug, such as slug: 2024, counts as its text (issue #1569).
+	if text, ok := numberText(fm["slug"]); ok {
+		fm["slug"] = text
+	}
 	if slug, ok := fm["slug"].(string); ok {
 		page.Slug = slug
 	}
@@ -353,4 +358,21 @@ func SplitAtDelimiter(raw []byte, delim string) (before, after []byte, found boo
 		return raw, nil, false
 	}
 	return raw[:idx], raw[idx+len(delimBytes):], true
+}
+
+// numberText returns a front matter number as its text: an int from YAML,
+// an int64 from TOML or a float64 from JSON. 2024 is "2024" in every
+// format.
+func numberText(v interface{}) (string, bool) {
+	switch n := v.(type) {
+	case int:
+		return strconv.Itoa(n), true
+	case int64:
+		return strconv.FormatInt(n, 10), true
+	case uint64:
+		return strconv.FormatUint(n, 10), true
+	case float64:
+		return strconv.FormatFloat(n, 'f', -1, 64), true
+	}
+	return "", false
 }
