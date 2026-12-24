@@ -19,4 +19,6 @@ Error: rendering layout /site/layouts/default.liquid: liquid render error in /si
   markup: <h2>{{ title | upcse }}</h2>
 ```
 
+Every other filter error in a rendered partial, such as a division by zero, now names the line in the partial too, not only the file.
+
 **Migration:** a build that passed with an unknown filter in a rendered partial now fails. Correct the filter's name, or remove the filter if the page is right without it. If the filter comes from a plugin, check that the plugin is in the `plugins` folder and that it registers the filter under that name.
