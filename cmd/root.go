@@ -25,6 +25,7 @@ func NewRootCommand() *cobra.Command {
 	root.PersistentFlags().BoolP("verbose", "v", false, "Enable verbose output")
 	root.PersistentFlags().BoolP("quiet", "q", false, "Suppress non-error output")
 	root.PersistentFlags().StringP("root", "r", "", "Project root directory (overrides config file location)")
+	root.PersistentFlags().Bool("no-update-check", false, "Skip the update check for this run, whatever updateCheck says")
 
 	root.AddCommand(newBuildCommand())
 	root.AddCommand(newDevCommand())

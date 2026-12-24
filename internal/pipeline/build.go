@@ -28,6 +28,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/static"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -153,6 +154,18 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	reporter := options.Reporter
 
 	config.ApplyDefaults(cfg)
+
+	// The site's time zone, for every date this build reads and shows
+	// (issue #1553). It's set on every build, so a site without the key
+	// gets UTC even after one with it.
+	loc, err := cfg.TimezoneLocation()
+	if err != nil {
+		return nil, fmt.Errorf("validation error: %w", err)
+	}
+	if cfg.Timezone == "" {
+		loc = nil
+	}
+	sitetime.Set(loc)
 
 	// Intentional mutation: downstream code (resolveDir, layout resolution,
 	// output writing, cache persistence) reads cfg.ProjectRoot pervasively.
@@ -1295,6 +1308,14 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 		}
 	}
 
+	// A page whose URL wasn't resolved here, such as one onPagesReady
+	// added, gets its slug now, so lists of pages have it (issue #1569).
+	for _, page := range pages {
+		if page.Slug == "" {
+			page.Slug = permalink.ResolveSlug(page)
+		}
+	}
+
 	bc := &batchContext{}
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
@@ -1324,6 +1345,12 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 		lookupPath = cascadeLookupPath[0]
 	}
 	pageCascade := cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, lookupPath)
+	// page.slug is the :slug token's value (issue #1569), so it's worked out
+	// here, from what the URL is worked out from, before directory data is
+	// merged in.
+	if page.Slug == "" {
+		page.Slug = permalink.ResolveSlug(page)
+	}
 	return permalink.ResolveFromCascade(page, pageCascade, renderer)
 }
 
