@@ -180,6 +180,25 @@ var _ = Describe("page.slug is the page's slug wherever it's read (issue #1569)"
 			Expect(built(root, "tags/news/index.html")).To(ContainSubstring(`<p id="slug">[news]</p>`))
 		})
 
+		It("gives every page in site.pages a slug in a multi-language build", func() {
+			root := GinkgoT().TempDir()
+			write(root, "alloy.config.yaml", "title: X\nbaseURL: https://example.com\n"+
+				"languages:\n  en:\n    weight: 1\n    root: true\n  fr:\n    weight: 2\n"+
+				"taxonomies:\n  tags: {}\n")
+			list := `<html><body><p id="list">{% for p in site.pages %}{{ p.url }}={{ p.slug }};{% endfor %}</p>{{ content }}</body></html>`
+			write(root, "layouts/default.liquid", list)
+			write(root, "layouts/taxonomies/tags.liquid", list)
+			write(root, "content/en/post.md", "---\ntitle: Post\nlayout: default\ntags: [news]\n---\nPost\n")
+			write(root, "content/fr/post.md", "---\ntitle: Post\nlayout: default\ntags: [news]\n---\nPost\n")
+			build(root)
+
+			for _, rel := range []string{"post/index.html", "fr/post/index.html", "fr/tags/index.html", "fr/tags/news/index.html"} {
+				got := built(root, rel)
+				Expect(got).To(ContainSubstring(`/fr/post/=post;`), "sanity: %s lists pages", rel)
+				Expect(got).NotTo(ContainSubstring(`=;`), "%s lists a page with an empty slug", rel)
+			}
+		})
+
 		It("gives the slug a content hook set", func() {
 			root := newSite(`<html><body><p id="slug">[{{ page.slug }}]</p>` +
 				`<p id="list">{% for p in site.pages %}{% if p.title == "Post" %}{{ p.slug }}{% endif %}{% endfor %}</p>{{ content }}</body></html>`)
