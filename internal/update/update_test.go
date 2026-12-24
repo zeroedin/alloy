@@ -18,11 +18,11 @@ var _ = Describe("Update", func() {
 	// ── UpgradeURL constant ─────────────────────────────────────────
 
 	Describe("UpgradeURL", func() {
-		It("is the stable docs upgrade URL", func() {
-			Expect(update.UpgradeURL).To(Equal("https://alloyproject.org/docs/upgrade/"),
-				"UpgradeURL must be the exact stable docs URL — the CLI "+
-					"hardcodes this path and it must not change across releases "+
-					"(issue #1072)")
+		// Every update notice prints this link, and a released binary keeps
+		// it forever, so it must be a page on the project's own site (issues
+		// #1072, #1586).
+		It("is the upgrade page on the project's docs site", func() {
+			Expect(update.UpgradeURL).To(Equal("https://alloyssg.dev/upgrade/"))
 		})
 	})
 

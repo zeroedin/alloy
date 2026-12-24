@@ -33,7 +33,14 @@ type Page struct {
 	BundleAssets []string
 	TOC          []TOCEntry
 	Dependencies []string // nil = untracked (always re-render); non-nil = tracked source file deps
-	renderedStr  string
+	// PaginatedFrom is the SourcePath of the page that pagination made this
+	// one from, which has no SourcePath itself (issue #1542).
+	PaginatedFrom string
+	// Origin is the file to edit to change a page that has no content file
+	// of its own, from the project root with forward slashes: for a page a
+	// plugin added, that plugin's file (issue #1557).
+	Origin      string
+	renderedStr string
 }
 
 // SetRenderedBody updates RenderedBody and clears the cached HTML string.
@@ -91,7 +98,11 @@ func (p *Page) ToTemplateMap() map[string]interface{} {
 	if p.Section != "" {
 		m["collection"] = p.Section
 	}
-	if p.Slug != "" {
+	// A front matter slug wins over p.Slug: a content hook can change it
+	// after p.Slug was worked out (issue #1569).
+	if s := SlugText(m["slug"]); s != "" {
+		m["slug"] = s
+	} else if p.Slug != "" {
 		m["slug"] = p.Slug
 	}
 	return m

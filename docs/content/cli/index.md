@@ -22,11 +22,13 @@ Runs the full build pipeline and writes output to `_site/` (or the configured ou
 alloy build
 alloy build --output dist
 alloy build --config deploy/production.yaml --root .
+alloy build --base-url https://staging.example.com
 alloy build --verbose
 alloy build --profile
+alloy build --refetch
 ```
 
-Every page is rendered, every file is written. No incremental shortcuts -- the output is deterministic and complete. Any page failure aborts the entire build with no partial output.
+Every page is rendered, every file is written. No incremental shortcuts -- the output is deterministic and complete. Any page failure aborts the entire build with no partial output. A [data source that can't be fetched](/content/data-files/#when-a-source-fails), or that has an unknown `type`, fails the build too.
 
 When `--profile` is passed, Alloy records per-stage wall-clock timings and writes `cpu.prof` and `mem.prof` to `.alloy/profiles` (or the directory specified by `--profile-dir`).
 
@@ -38,6 +40,7 @@ Starts the development server with live reload. Phase 1 only, drafts visible.
 alloy dev
 alloy dev --port 8080
 alloy dev --no-drafts
+alloy dev --datetime 2027-03-01
 ```
 
 ```
@@ -47,9 +50,12 @@ Serving at http://localhost:3000
 Key behaviors:
 
 - **Drafts are visible by default.** Pages with `draft: true` appear in the dev server so authors can preview work in progress. Use `--no-drafts` to hide them.
+- **Any date can be previewed.** `--datetime` shows the site as it will be, or was, at a given moment, so you can check a page before its `publishDate` or after its `expiryDate`. See [Previewing a date](/content/lifecycle/#previewing-a-date).
 - **Incremental rebuilds.** After the initial build, file changes trigger incremental rebuilds -- only changed and invalidated pages are re-rendered. Template changes invalidate pages that use that specific template, not all pages.
+- **A multilingual site is rebuilt in full.** With [`languages`](/configuration/#languages) in the config, every rebuild is a full one. Each edit then also loads the plugins again, and fetches every [source without a `cache` time](/content/data-files/#caching) again.
 - **Build errors show in the browser.** After a failed rebuild, the error shows on every page, including pages that are missing because the build failed. Those still return 404, and every page reloads once the error is fixed.
-- **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, or a plugin or component change) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
+- **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, a plugin or component change, or any rebuild of a multilingual site) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
+- **Live reload works over HTTPS.** `alloy dev` serves plain HTTP. If a reverse proxy, a tunnel or a hosted development environment puts HTTPS in front of it, pages still reload after a change. The proxy has to pass WebSocket connections to `/_alloy/ws` through to `alloy dev`.
 - **Port auto-increment.** If the default port (3000) is occupied, Alloy tries up to 10 consecutive ports before failing.
 - **Concurrent process detection.** Alloy writes a lockfile at `.alloy/server.lock` on startup. If another Alloy process is already watching the same directory, a warning prints with the conflicting PID, port, and a `kill` command. Startup continues -- it does not block or fail.
 
@@ -79,7 +85,7 @@ Key behaviors:
 - **Excludes drafts.** Draft content is hidden, matching production behavior.
 - **Writes to `_site/`.** Output is written to disk and served from there.
 - **Full rebuilds on change.** File changes trigger a complete pipeline rebuild (no incremental mode in serve).
-- **A build error stops the server.** Any error that fails `alloy build` stops `alloy serve` with exit code 1, whether it happens in the startup build, in a rebuild after a change, or as an output path conflict when a changed static, asset or passthrough file is copied. The server prints the error, removes its lockfile and exits. A rebuild that succeeds keeps it running.
+- **A build error stops the server.** Any error that fails `alloy build` stops `alloy serve` with exit code 1, whether it happens in the startup build, in a rebuild after a change, or as an output path conflict when a changed static, asset or passthrough file is copied. That includes a [data source that can't be fetched](/content/data-files/#when-a-source-fails), which `alloy serve` fetches again on each rebuild unless its saved copy is still in date. The server prints the error, removes its lockfile and exits. A rebuild that succeeds keeps it running.
 - **Passthrough watching.** Changes to passthrough source directories trigger targeted file recopy, not full rebuilds.
 - **Concurrent process detection.** Alloy writes a lockfile at `.alloy/server.lock` on startup. If another Alloy process is already watching the same directory, a warning prints with the conflicting PID, port, and a `kill` command. Startup continues -- it does not block or fail.
 
@@ -141,7 +147,7 @@ With `--check`, Alloy queries the GitHub Releases API and compares the latest ta
 alloy version --check
 # alloy 0.5.0
 # Update available: 0.5.0 → 0.6.0
-# Upgrade: https://alloyproject.org/docs/upgrade/
+# Upgrade: https://alloyssg.dev/upgrade/
 ```
 
 If the running version matches the latest release, it prints `alloy 0.5.0 (up to date)`. Network errors print the version and a warning without failing.
@@ -157,6 +163,14 @@ updateCheck: true
 
 Alloy caches the result for 24 hours at `~/.config/alloy/update-check.json` (respects `XDG_CONFIG_HOME`) and runs the check in the background without blocking server startup. `alloy build` never checks for updates. Update checking defaults to off.
 
+To turn the check off for one run, whatever the config says, pass `--no-update-check`:
+
+```bash
+alloy dev --no-update-check
+```
+
+Use it where a request to GitHub at startup isn't wanted, or where you can't edit the site's config, such as hosted previews and scripts. With it, Alloy makes no request and doesn't read or write its update cache. Every command takes the flag, so a script can pass it to any of them. `alloy version --check` still checks.
+
 ### `alloy help`
 
 Prints usage information for all commands and flags.
@@ -170,9 +184,12 @@ Prints usage information for all commands and flags.
 | `--output` | `-o` | Output directory (default: `_site`) | all |
 | `--verbose` | `-v` | Verbose per-file logging | all |
 | `--quiet` | `-q` | Suppress all output except errors | all |
+| `--no-update-check` | | Turn off the update check for this run | all |
 | `--port` | `-p` | Server port (default: 3000) | dev, serve |
 | `--no-drafts` | | Hide draft content (drafts visible by default) | dev |
-| `--refetch` | | Bypass source cache TTL, fetch fresh data | dev, serve |
+| `--datetime` | | Show the site as it is at this [date and time](/content/lifecycle/#previewing-a-date) | dev |
+| `--refetch` | | Fetch every data source again, even one with a [saved copy](/content/data-files/#caching) | build, dev, serve |
+| `--base-url` | | Override `baseURL` for this run | build, dev, serve |
 | `--profile` | | Enable per-stage timing and pprof profiling | build |
 | `--profile-dir` | | Directory for profile output (default: `.alloy/profiles`) | build |
 | `--content` | | Content directory name (default: `content`) | init |
@@ -201,6 +218,30 @@ This is essential for CI/CD environments where the config file lives in a subdir
 # Config is in deploy/, but paths resolve from CWD
 alloy build --config deploy/production.yaml --root .
 ```
+
+### `--base-url` flag
+
+Overrides the config's `baseURL` for one run. Use it to build one site for more than one address, such as production, staging or a branch preview, without editing the config:
+
+```bash
+alloy build --base-url https://staging.example.com
+```
+
+With `baseURL: https://www.example.com` in the config and `{{ page.url | absolute_url }}` in a layout, the page at `/about/` gets:
+
+| Command | Output |
+|---|---|
+| `alloy build` | `https://www.example.com/about/` |
+| `alloy build --base-url https://staging.example.com` | `https://staging.example.com/about/` |
+| `alloy build --base-url https://example.com/preview` | `https://example.com/preview/about/` |
+
+The value is used everywhere `baseURL` is: `site.baseURL`, the [`url` and `absolute_url` filters](/templates/filters/), the sitemap, and the config a plugin gets in [`onConfig`](/hooks/#onconfig). It must start with `http://` or `https://`, and it can include a path. Any other value stops the command:
+
+```text
+Error: invalid --base-url "staging.example.com": must start with http:// or https://
+```
+
+The config still needs its own `baseURL`. The flag overrides it, and doesn't stand in for a missing one.
 
 ### `--verbose` flag
 
@@ -234,6 +275,59 @@ Suppresses all output except errors. Exit code communicates success or failure.
 ```
 [alloy] Built 33 pages in 52ms
 ```
+
+## Build errors
+
+An error names the file and line that failed, the page being built and the failing markup, each where it's known:
+
+{% raw %}
+```text
+Error: template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0
+  file:   content/blog/hello.md:9
+  page:   content/blog/hello.md
+  markup: Views per day: {{ page.views | divided_by: 0 }}
+```
+{% endraw %}
+
+In a content file, lines count from the top of the file, front matter included. `alloy build`, `alloy serve` and `alloy dev` all print these details, and `alloy dev` shows them in the browser too.
+
+### For editors and CI
+
+Every build, and every rebuild in `alloy dev`, also writes `.alloy/build-errors.json`, so a tool doesn't have to read the terminal output:
+
+{% raw %}
+```json
+{
+  "version": 1,
+  "errors": [
+    {
+      "stage": "render",
+      "message": "template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0",
+      "file": "content/blog/hello.md",
+      "line": 9,
+      "page": "content/blog/hello.md",
+      "markup": "Views per day: {{ page.views | divided_by: 0 }}"
+    }
+  ]
+}
+```
+{% endraw %}
+
+`errors` is empty when the build passed. A build stops at its first error, so there's usually one.
+
+| Field | Description |
+|---|---|
+| `message` | The error, as in the terminal. |
+| `stage` | What failed: `config`, `content` (front matter), `data` (data files), `hook` (a plugin hook) or `render` (templates, filters and shortcodes). |
+| `hook` | The hook that failed, such as `onPagesReady`. |
+| `file`, `line` | The file that failed, from the project root with forward slashes, and the line in it. For a hook, `file` is the plugin's. |
+| `page` | The content file of the page being built. |
+| `markup` | The line that failed. |
+
+- Only `message` is always there. The others are left out when they aren't known.
+- Warnings aren't listed.
+- A plugin's error is written as is, so keep keys, and replies from a service that could repeat one, out of it.
+- The format is stable: `version` goes up if a change could break a tool that reads it.
 
 ## Exit codes
 

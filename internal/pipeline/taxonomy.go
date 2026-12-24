@@ -42,7 +42,7 @@ func generateTaxonomyPages(taxonomies map[string]*collection.TaxonomyCollection,
 		}
 		tpl, err := parseLayout(layoutPath, rc.Engine, rc.LayoutCache)
 		if err != nil {
-			return nil, fmt.Errorf("taxonomy %q layout: %w", taxName, err)
+			return nil, layoutError(&content.Page{}, layoutPath, fmt.Errorf("taxonomy %q layout: %w", taxName, err))
 		}
 
 		taxPages := collection.GenerateTaxonomyPages(tc, taxCfg)
@@ -63,7 +63,7 @@ func generateTaxonomyPages(taxonomies map[string]*collection.TaxonomyCollection,
 			ctx["content"] = ""
 			out, err := tpl.Render(ctx)
 			if err != nil {
-				return nil, fmt.Errorf("rendering taxonomy page %s: %w", taxPage.URL, err)
+				return nil, layoutError(taxPage, layoutPath, fmt.Errorf("rendering taxonomy page %s: %w", taxPage.URL, err))
 			}
 			taxPage.SetRenderedBody(out)
 			if err := renderPageFormats(taxPage, layoutsDir, rc); err != nil {

@@ -2,12 +2,15 @@ package content
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"gopkg.in/yaml.v3"
+	"github.com/zeroedin/alloy/internal/builderr"
+	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
 // hasFrontMatter returns true if raw content starts with a recognized
@@ -98,12 +101,14 @@ func parseYAMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 		return fm, []byte(body), nil
 	}
 
-	if err := yaml.Unmarshal([]byte(fmContent), &fm); err != nil {
-		return nil, nil, fmt.Errorf("yaml parse error: %w", err)
+	// Dates without an offset are read in the site's zone (issue #1553).
+	if err := sitetime.UnmarshalYAML([]byte(fmContent), &fm); err != nil {
+		return nil, nil, frontMatterError(s[:len(s)-len(rest)], fmContent, fmt.Errorf("yaml parse error: %w", err))
 	}
 
 	// Convert yaml-specific types
 	fm = normalizeYAMLMap(fm)
+	sitetime.InZone(fm)
 
 	return fm, []byte(body), nil
 }
@@ -134,8 +139,11 @@ func parseTOMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 
 	fm := make(map[string]interface{})
 	if err := toml.Unmarshal([]byte(fmContent), &fm); err != nil {
-		return nil, nil, fmt.Errorf("toml parse error: %w", err)
+		return nil, nil, frontMatterError(s[:len(s)-len(rest)], fmContent, fmt.Errorf("toml parse error: %w", err))
 	}
+	// TOML local dates and date-times are read in the site's zone (issue
+	// #1553).
+	sitetime.InZone(fm)
 
 	return fm, []byte(body), nil
 }
@@ -168,10 +176,21 @@ func parseJSONFrontMatter(s string) (map[string]interface{}, []byte, error) {
 
 	fm := make(map[string]interface{})
 	if err := jsonCodec.Unmarshal([]byte(jsonContent), &fm); err != nil {
-		return nil, nil, fmt.Errorf("json parse error: %w", err)
+		return nil, nil, frontMatterError("", jsonContent, fmt.Errorf("json parse error: %w", err))
 	}
 
 	return fm, []byte(body), nil
+}
+
+// frontMatterError adds to err, from parsing the front matter fm, the line in
+// the file. before is what the file has before fm: the opening delimiter.
+func frontMatterError(before, fm string, err error) error {
+	cause := errors.Unwrap(err)
+	line := builderr.LineOf(cause, []byte(fm))
+	if line > 0 {
+		line += strings.Count(before, "\n")
+	}
+	return &builderr.Error{Line: line, Err: err}
 }
 
 // normalizeYAMLMap converts yaml-specific types to standard Go types.
@@ -240,6 +259,10 @@ func BuildPage(relPath string, raw []byte) (*Page, error) {
 	}
 	if permalink, ok := fm["permalink"].(string); ok {
 		page.Permalink = permalink
+	}
+	// A number slug, such as slug: 2024, counts as its text (issue #1569).
+	if text, ok := numberText(fm["slug"]); ok {
+		fm["slug"] = text
 	}
 	if slug, ok := fm["slug"].(string); ok {
 		page.Slug = slug
@@ -315,7 +338,7 @@ func ParseDate(v interface{}) time.Time {
 func parseDate(v interface{}) time.Time {
 	switch val := v.(type) {
 	case time.Time:
-		return val
+		return sitetime.In(val)
 	case string:
 		layouts := []string{
 			time.RFC3339,
@@ -324,6 +347,14 @@ func parseDate(v interface{}) time.Time {
 			"2006-01-02",
 		}
 		for _, layout := range layouts {
+			// With a site zone, a date without an offset is read in it, and
+			// every date is shown in it (issue #1553).
+			if sitetime.Zoned() {
+				if t, err := time.ParseInLocation(layout, val, sitetime.Location()); err == nil {
+					return sitetime.In(t)
+				}
+				continue
+			}
 			t, err := time.Parse(layout, val)
 			if err == nil {
 				return t
@@ -353,4 +384,32 @@ func SplitAtDelimiter(raw []byte, delim string) (before, after []byte, found boo
 		return raw, nil, false
 	}
 	return raw[:idx], raw[idx+len(delimBytes):], true
+}
+
+// SlugText returns a front matter slug as text, a number too, or "" when it's
+// neither. A number from a front matter file is already text by the time it's
+// on a page, but one a plugin sets isn't (issue #1600).
+func SlugText(slug interface{}) string {
+	if text, ok := numberText(slug); ok {
+		return text
+	}
+	s, _ := slug.(string)
+	return s
+}
+
+// numberText returns a front matter number as its text: an int from YAML,
+// an int64 from TOML or a float64 from JSON. 2024 is "2024" in every
+// format.
+func numberText(v interface{}) (string, bool) {
+	switch n := v.(type) {
+	case int:
+		return strconv.Itoa(n), true
+	case int64:
+		return strconv.FormatInt(n, 10), true
+	case uint64:
+		return strconv.FormatUint(n, 10), true
+	case float64:
+		return strconv.FormatFloat(n, 'f', -1, 64), true
+	}
+	return "", false
 }

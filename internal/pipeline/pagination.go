@@ -88,12 +88,15 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			vp := &content.Page{
 				RelPath:     page.RelPath,
 				Body:        page.Body,
+				BodyLine:    page.BodyLine,
 				FrontMatter: copyFrontMatter(page.FrontMatter),
 				Section:     page.Section,
 				URL:         paths[i],
 				Layout:      page.Layout,
 				Kind:        "page",
+				Origin:      page.Origin,
 			}
+			vp.PaginatedFrom = page.SourcePath
 			// Store pagination context for top-level template injection.
 			// Keys prefixed with "_pagination" are hoisted by buildTemplateContext
 			// to the top level (not nested under page.*) per spec §1c.
@@ -114,7 +117,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				item := convertOrderedValue(pctx.Items[0])
 				vp.FrontMatter["_paginationData"] = item
 				if err := interpolateFrontMatter(vp, asVar, item, engine); err != nil {
-					return nil, err
+					return nil, frontMatterTemplateError(vp, err)
 				}
 			} else {
 				converted := make([]interface{}, len(pctx.Items))
@@ -122,6 +125,19 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 					converted[ci] = convertOrderedValue(item)
 				}
 				vp.FrontMatter["_paginationData"] = converted
+			}
+			// Each page gets its slug, so lists of pages have it (issue
+			// #1569). A page whose URL comes from its own permalink template
+			// has its front matter interpolated for its one item, so its
+			// slug comes from there. Any other page has the source page's
+			// URL, so it keeps the source page's slug.
+			switch {
+			case useTemplatePermalink && perPage == 1 && len(pctx.Items) == 1:
+				vp.Slug = permalink.ResolveSlug(vp)
+			case page.Slug != "":
+				vp.Slug = page.Slug
+			default:
+				vp.Slug = permalink.ResolveSlug(vp)
 			}
 			// Keep the page's own summary, as rendered for this item, so page
 			// lists show it like the page's own context does (issue #1267).
