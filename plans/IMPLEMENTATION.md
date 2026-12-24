@@ -1438,7 +1438,7 @@ The pipeline uses `cascade.PageContext` per spec §3 for proper 3-level cascade:
 
 ### 4D-3: Broken internal links (issue #1561)
 
-Every build and `alloy dev` rebuild checks the links in the finished HTML. A broken link is a warning, unless `--fail-on-broken-links` or `links.failOnBroken: true` makes it fail the build. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/broken_links_test.go` (12 fail before the change, 1 guard passes). They run the real binary and cover:
+Every build and `alloy dev` rebuild checks the links in the finished HTML. A broken link is a warning, unless `--fail-on-broken-links` or `links.failOnBroken: true` makes it fail the build. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/broken_links_test.go` (11 fail before the change, 2 guards pass). They run the real binary and cover:
 - warnings for missing pages, with the build passing;
 - `<img>`, `srcset`, `<source>`, `<link>` and `<script>`;
 - every kind of output accepted as a target, including relative, no-slash, query, fragment, `%`-encoded and own-`baseURL` links, while other sites are ignored;
@@ -1450,9 +1450,9 @@ Every build and `alloy dev` rebuild checks the links in the finished HTML. A bro
 - `linkedFrom` in the page manifest;
 - a page deleted in `alloy dev`.
 
-The guard: a link to a draft doesn't warn in `alloy dev`.
+The guards: every kind of output is a valid target, and a link to a draft doesn't warn in `alloy dev`.
 
-Depends on #1542 (`warnings` in `.alloy/build-errors.json`) and #1557 (`linkedFrom` in `.alloy/page-manifest.json`): merge `main` into this branch once both are in.
+Builds on #1542 (`warnings` in `.alloy/build-errors.json`) and #1557 (`linkedFrom` in `.alloy/page-manifest.json`), which are both in.
 
 No throwaway was tried. Where to look:
 - **Targets:** `BuildResult.OutputClaims` has every output path the build claimed: pages, aliases, extra formats and taxonomy pages. `CopyOrigins` has copied files. Together they're the set of valid targets.
