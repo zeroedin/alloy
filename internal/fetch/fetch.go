@@ -292,25 +292,6 @@ func readCacheData(name, cacheDir string, ttlSeconds int) (json.RawMessage, bool
 	return entry.Data, true
 }
 
-// FetchRESTWithRefetch fetches from a REST endpoint, bypassing cache when refetch is true.
-// On success the result is saved to cache so subsequent non-refetch calls can use it.
-func FetchRESTWithRefetch(url string, cacheDir string, refetch bool) (interface{}, error) {
-	if !refetch {
-		data, found := GetCached(url, cacheDir, 3600)
-		if found {
-			return data, nil
-		}
-	}
-
-	data, err := FetchREST(url)
-	if err != nil {
-		return nil, err
-	}
-
-	_ = SaveCache(url, cacheDir, data)
-	return data, nil
-}
-
 // PluginSourceHandler is a function provided by a plugin to fetch data.
 type PluginSourceHandler func(config map[string]interface{}) (interface{}, error)
 

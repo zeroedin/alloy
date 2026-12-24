@@ -18,7 +18,7 @@ Error: source "weather": unknown type "rset": use rest, graphql or plugin
 
 **Migration:** a build that passed with a failing source, or one with an unknown `type`, now fails. The error names the source to fix. While a source is down:
 
-- `alloy serve` doesn't start. A running `alloy serve` fetches its sources again on each rebuild, so it exits with status 1 the next time you change a content, layout, data, component or plugin file. Start it again once the source is back.
+- `alloy serve` doesn't start. A running `alloy serve` fetches its sources again on each rebuild, so it exits with status 1 the next time you change a content, layout, data, component or plugin file. Start it again once the source is back. A source with `cache` isn't fetched again until its saved copy is too old, so it doesn't stop the server before then.
 - `alloy dev` starts, but shows the error instead of the site. Once the source is back, the next file change builds the site.
 
 If your site should still build without the data, fetch it in a [plugin source](https://alloyssg.dev/plugins/node/#data-source-plugins) that catches the error:
@@ -30,7 +30,9 @@ export const runtime = "node";
 export default function(alloy) {
   alloy.source("weather", async () => {
     try {
-      const response = await fetch("http://localhost:4000/weather.json");
+      const response = await fetch("http://localhost:4000/weather.json", {
+        signal: AbortSignal.timeout(3000),
+      });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return await response.json();
     } catch (err) {
