@@ -15,4 +15,4 @@ Each file now goes where its language's pages go. With `en` as the root language
 | `content/en/blog/pic.png` | `/blog/pic.png` |
 | `content/fr/blog/pic.png` | `/fr/blog/pic.png` |
 
-As with pages, only files in a language's folder count. A file in `content/` itself, outside those folders, isn't copied.
+As with pages, when each language has its own folder, only files in those folders count. A file in `content/` itself isn't copied.
