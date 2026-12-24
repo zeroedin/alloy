@@ -109,13 +109,33 @@ func relocateYAML(n *yaml.Node, seen map[*yaml.Node]bool) {
 		// Only the values: a key such as 2026-05-01 decodes to the text
 		// written, and rewriting it would change the key.
 		for i := 1; i < len(n.Content); i += 2 {
+			n.Content[i] = ownTimestamp(n.Content[i])
 			relocateYAML(n.Content[i], seen)
 		}
 		return
 	}
-	for _, c := range n.Content {
-		relocateYAML(c, seen)
+	for i, c := range n.Content {
+		n.Content[i] = ownTimestamp(c)
+		relocateYAML(n.Content[i], seen)
 	}
+}
+
+// ownTimestamp returns, for an alias to a timestamp, a copy of the
+// timestamp to put in the alias's place, so it can be relocated on its own.
+// The anchor can be a key ("&release 2026-05-01: release"), which keeps its
+// text, so the alias can't rely on the anchor being rewritten. Anything
+// else comes back as it is.
+func ownTimestamp(n *yaml.Node) *yaml.Node {
+	if n.Kind != yaml.AliasNode || n.Alias == nil {
+		return n
+	}
+	target := n.Alias
+	if target.Kind != yaml.ScalarNode || target.ShortTag() != "!!timestamp" {
+		return n
+	}
+	own := *target
+	own.Anchor = ""
+	return &own
 }
 
 // UnmarshalYAML is yaml.Unmarshal, with each timestamp that has no offset
