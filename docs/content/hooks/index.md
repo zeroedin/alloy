@@ -190,6 +190,8 @@ Fields not listed above (`title`, `baseURL`, `language`, `taxonomies`, etc.) are
 - Multiple `onConfig` hooks chain in priority order — each receives the previous hook's return value.
 - A timed-out hook's mutations are discarded; the next hook receives the pre-timeout value.
 
+**When it runs again:** on every rebuild in `alloy serve`, and on each full rebuild in `alloy dev`, such as after a plugin edit. It starts from the site's own config each time, not from what it returned before, so a hook that adds a `passthrough` entry adds it once. A change that an edited or deleted plugin no longer makes is undone.
+
 #### Path validation
 
 Directory path fields and passthrough entries are validated before any are applied. If any field fails validation, the entire return value is rejected — no partial mutation.
