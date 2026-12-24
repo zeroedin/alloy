@@ -92,11 +92,15 @@ func layoutError(page *content.Page, path string, err error) error {
 	return e
 }
 
+// markdownFunc renders Markdown to the HTML that's then run as Liquid. It also
+// returns the text that went through render hooks.
+type markdownFunc func(body []byte) (rendered, hooked []byte, err error)
+
 // contentError adds to err the page whose body failed to render as Liquid.
 // rendered is the text Liquid was given: the body after its format's own
 // rendering. markdown does that rendering for a Markdown page, and is nil for
 // other formats.
-func contentError(page *content.Page, rendered []byte, markdown func([]byte) ([]byte, error), err error) error {
+func contentError(page *content.Page, rendered []byte, markdown markdownFunc, err error) error {
 	file := pageFile(page)
 	e := &builderr.Error{Stage: builderr.StageRender, File: file, Page: file, Err: err}
 	var te *tmpl.Error
@@ -123,14 +127,12 @@ func contentError(page *content.Page, rendered []byte, markdown func([]byte) ([]
 var liquidMarkup = regexp.MustCompile(`(?s)\{\{.*?\}\}|\{%.*?%\}`)
 
 // sourceLine returns the line of body, a page's Markdown, that the Liquid tag
-// on the given line of rendered, its HTML, comes from. Markdown and the render
-// hooks can move, repeat or leave out a tag, so its text and its place say
-// little: markdown renders body once more with a number in each tag, and the
-// number tells. When the line has tags from different lines, or the numbers
-// change what's rendered, it returns 0, and the tag when there's only one.
-func sourceLine(body, rendered []byte, line int, markdown func([]byte) ([]byte, error)) (int, string) {
+// on the given line of rendered, its HTML, comes from. It returns 0 when the
+// tag's origin isn't certain or the line has tags from different lines, and
+// the tag when there's only one.
+func sourceLine(body, rendered []byte, line int, markdown markdownFunc) (int, string) {
 	sources := liquidMarkup.FindAllIndex(body, -1)
-	numbers := tagNumbers(body, sources, rendered, markdown)
+	origins := tagOrigins(body, sources, rendered, markdown)
 	found, markup, tags := 0, "", 0
 	for i, span := range liquidMarkup.FindAllIndex(rendered, -1) {
 		tag := rendered[span[0]:span[1]]
@@ -140,8 +142,8 @@ func sourceLine(body, rendered []byte, line int, markdown func([]byte) ([]byte, 
 			continue
 		}
 		from := 0
-		if numbers != nil && numbers[i] >= 0 {
-			source := sources[numbers[i]]
+		if origins != nil && origins[i] >= 0 {
+			source := sources[origins[i]]
 			if bytes.Count(body[source[0]:source[1]], []byte("\n")) == breaks {
 				from = 1 + bytes.Count(body[:source[0]], []byte("\n")) + line - first
 			}
@@ -162,13 +164,19 @@ func sourceLine(body, rendered []byte, line int, markdown func([]byte) ([]byte, 
 	return 0, markup
 }
 
-// tagNumber matches the number that tagNumbers adds to a tag.
+// tagNumber matches the number that tagOrigins adds to a tag.
 var tagNumber = regexp.MustCompile(`alloytag(\d+)x`)
 
-// tagNumbers returns, for each Liquid tag in rendered, which one of sources,
-// the tags in body, it is, or -1 for a tag that isn't from body. It returns
-// nil when body gives other tags with a number in each.
-func tagNumbers(body []byte, sources [][]int, rendered []byte, markdown func([]byte) ([]byte, error)) []int {
+// tagOrigins returns, for each Liquid tag in rendered, which one of sources,
+// the tags in body, it is, or -1 when that isn't certain. Markdown can move,
+// repeat or leave out a tag, so its text and its place say little: markdown
+// renders body once more with a number in each tag, and the number tells.
+//
+// A render hook can make something else of its text with the numbers in it,
+// such as another of two equal tags, or change a number. So when a tag went
+// through one, equal tags aren't certain. It returns nil when the tags with a
+// number aren't those in rendered.
+func tagOrigins(body []byte, sources [][]int, rendered []byte, markdown markdownFunc) []int {
 	var numbered []byte
 	at := 0
 	for i, source := range sources {
@@ -183,26 +191,54 @@ func tagNumbers(body []byte, sources [][]int, rendered []byte, markdown func([]b
 		numbered = fmt.Appendf(numbered, "alloytag%06dx", i)
 		at = end
 	}
-	out, err := markdown(append(numbered, body[at:]...))
+	out, hooked, err := markdown(append(numbered, body[at:]...))
 	if err != nil {
 		return nil
 	}
+
+	// The text of a tag, without the number and what its place does to it.
+	text := func(tag []byte) string {
+		tag = tagNumber.ReplaceAll(tag, nil)
+		return strings.ReplaceAll(html.UnescapeString(string(tag)), " ", "")
+	}
+	number := func(m [][]byte) int {
+		if n, err := strconv.Atoi(string(m[1])); err == nil && n < len(sources) {
+			return n
+		}
+		return -1
+	}
+	texts := make([]string, len(sources))
+	equal := map[string]int{}
+	for i, source := range sources {
+		texts[i] = text(body[source[0]:source[1]])
+		equal[texts[i]]++
+	}
+	uncertain := map[string]bool{}
+	for _, tag := range liquidMarkup.FindAll(hooked, -1) { // a tag in a code sample is escaped
+		for _, m := range tagNumber.FindAllSubmatch(tag, -1) {
+			if n := number(m); n >= 0 && equal[texts[n]] > 1 {
+				uncertain[texts[n]] = true
+			}
+		}
+	}
+
 	want, got := liquidMarkup.FindAll(rendered, -1), liquidMarkup.FindAll(out, -1)
 	if len(got) != len(want) {
 		return nil
 	}
-	noSpace := func(tag []byte) []byte { return bytes.ReplaceAll(tag, []byte(" "), nil) }
-	numbers := make([]int, len(got))
+	origins := make([]int, len(got))
 	for i, tag := range got {
-		if !bytes.Equal(noSpace(tagNumber.ReplaceAll(tag, nil)), noSpace(want[i])) {
+		if text(tag) != text(want[i]) {
 			return nil
 		}
-		numbers[i] = -1
+		origins[i] = -1
 		if m := tagNumber.FindSubmatch(tag); m != nil {
-			numbers[i], _ = strconv.Atoi(string(m[1]))
+			if n := number(m); n >= 0 && texts[n] == text(tag) && !uncertain[texts[n]] {
+				origins[i] = n
+			}
 		}
 	}
-	return numbers
+	return origins
 }
 
 // markdownError adds to err, from rendering Markdown, the file of the render

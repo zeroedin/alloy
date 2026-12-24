@@ -61,9 +61,9 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 		}
 	}
 
+	mdOptsForGoldmark := mdOpts
+	mdOptsForGoldmark.AutoHeadingID = true
 	if rc.Goldmark == nil {
-		mdOptsForGoldmark := mdOpts
-		mdOptsForGoldmark.AutoHeadingID = true
 		rc.Goldmark = content.CreateGoldmark(mdOptsForGoldmark)
 	}
 	md := rc.Goldmark
@@ -80,7 +80,7 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 		ext := filepath.Ext(page.RelPath)
 		var html []byte
 		var err error
-		var markdown func([]byte) ([]byte, error) // for contentError
+		var markdown markdownFunc // for contentError
 		switch ext {
 		case ".md":
 			var toc []content.TOCEntry
@@ -101,9 +101,16 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 
 		if ext == ".md" {
 			html = escapeTemplateTagsInCode(html)
-			markdown = func(body []byte) ([]byte, error) {
-				html, _, err := content.RenderMarkdownAt(body, md, page.BodyLine)
-				return escapeTemplateTagsInCode(html), err
+			markdown = func(body []byte) (rendered, hooked []byte, err error) {
+				opts := mdOptsForGoldmark
+				if opts.HookRenderer != nil {
+					opts.HookRenderer = func(source string, ctx map[string]interface{}) (string, error) {
+						hooked = fmt.Append(hooked, ctx)
+						return mdOpts.HookRenderer(source, ctx)
+					}
+				}
+				html, _, err := content.RenderMarkdownAt(body, content.CreateGoldmark(opts), page.BodyLine)
+				return escapeTemplateTagsInCode(html), hooked, err
 			}
 		}
 
