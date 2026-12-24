@@ -1269,6 +1269,11 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 		}
 		pctx := cascade.BuildContext(ps.SiteData, dirData, page.FrontMatter)
 		page.FrontMatter = pctx.ToMap()
+		// page.slug is the :slug token's value wherever it's read: layouts,
+		// lists of pages and permalinks (issue #1569).
+		if page.Slug == "" {
+			page.Slug = permalink.ResolveSlug(page)
+		}
 	}
 
 	if ps.Hooks.HasHooks(plugin.OnPagesReady) {

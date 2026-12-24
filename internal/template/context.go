@@ -36,6 +36,7 @@ type PageContext struct {
 	URL          string
 	Date         interface{}
 	Collection   string
+	Slug         string
 	FrontMatter  map[string]interface{}
 	Translations []map[string]interface{} // translation info: url, lang
 	TOC          []content.TOCEntry
@@ -80,6 +81,7 @@ func BuildTemplateContext(page *content.Page, siteData map[string]interface{}, a
 	ctx.Page.URL = page.URL
 	ctx.Page.Collection = page.Collection
 	ctx.Page.FrontMatter = page.FrontMatter
+	ctx.Page.Slug = page.Slug
 	ctx.Page.TOC = page.TOC
 	if !page.Date.IsZero() {
 		ctx.Page.Date = page.Date
@@ -139,6 +141,9 @@ func (tc *TemplateContext) ToMap() map[string]interface{} {
 	}
 	if tc.Page.Collection != "" {
 		pageCtx["collection"] = tc.Page.Collection
+	}
+	if tc.Page.Slug != "" {
+		pageCtx["slug"] = tc.Page.Slug
 	}
 	if tc.Content != "" {
 		pageCtx["content"] = tc.Content
