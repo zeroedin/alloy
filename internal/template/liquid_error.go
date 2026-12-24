@@ -104,8 +104,11 @@ var neverClosed = regexp.MustCompile(`'([A-Za-z_]\w*)' tag was never closed`)
 func unclosedTagLine(tags []countedTag, name string) int {
 	var open []countedTag
 	for _, t := range tags {
-		if n := len(open); n > 0 && open[n-1].liquid > 0 && open[n-1].liquid != t.liquid {
-			break // its {% liquid %} tag ended first
+		if n := len(open); n > 0 {
+			last := open[n-1]
+			if last.nested || last.liquid > 0 && last.liquid != t.liquid {
+				break // its liquid statement or {% liquid %} tag ended first
+			}
 		}
 		switch t.name {
 		case name:
@@ -146,6 +149,7 @@ type countedTag struct {
 	first, last int    // the lines it starts and ends on
 	counted     int    // the line liquidgo gives it
 	liquid      int    // for a statement, which {% liquid %} tag it's in, from 1
+	nested      bool   // it's in a liquid statement, which ends with it
 }
 
 // liquidTag is liquidgo's pattern of a tag: the space before its name, its
@@ -163,7 +167,8 @@ var liquidTag = regexp.MustCompile(`(?s)^\{%-?(\s*)(#|\w+)(\s*)(.*?)-?%\}$`)
 //     statement or tag, and one less when it's empty. That can go below 1.
 //
 // The body of a {% raw %}, {% comment %} or {% doc %}, or of one of
-// shortcodes, is text, so nothing in it is returned.
+// shortcodes, is text, so nothing in it is returned. Neither is a comment, or
+// what comes after a tag that liquidgo is sure to stop at.
 func countedTags(src string, shortcodes map[string]bool) []countedTag {
 	tz := newTokenList(src)
 	var tags []countedTag
@@ -197,54 +202,85 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 			counted += around
 			isOwn = true
 		}
-		name := token[m[4]:m[5]]
+		name, markup := token[m[4]:m[5]], token[m[8]:m[9]]
 		if name != "liquid" {
-			tags = append(tags, countedTag{name: name, first: first, last: line, counted: counted})
+			t := countedTag{name: name, first: first, last: line, counted: counted}
 			end := k // the last token of its body
 			switch {
 			case name == "comment":
-				end = tz.commentEnd(k)
+				if end = tz.commentEnd(k); end == len(tz.tokens) {
+					return append(tags, t)
+				}
 			case rawEnds[name] != "":
-				end = tz.next(rawEnds[name])[k+1]
+				if end = tz.next(rawEnds[name])[k+1]; end == len(tz.tokens) || markup != "" {
+					return append(tags, t)
+				}
 			case shortcodes[name]:
+				tags = append(tags, t)
 				for end = k + 1; end < len(tz.tokens) && !isEndTag(tz.tokens[end], "end"+name); end++ {
 				}
+			default:
+				tags = append(tags, t)
 			}
 			for k < end && k+1 < len(tz.tokens) {
 				k++
 				breaks := strings.Count(tz.tokens[k], "\n")
 				line += breaks
 				count += breaks
+				if name == "doc" && tz.next("doc")[k] == k { // it can't have a doc in it
+					if !isOwn {
+						counted = count
+					}
+					return append(tags, countedTag{name: name, first: line - breaks, last: line, counted: counted})
+				}
 			}
 			continue
 		}
 		liquids++
 		at := first + strings.Count(token[:m[8]], "\n")
 		var statements []string // none when there's no markup, not an empty one
-		if markup := token[m[8]:m[9]]; markup != "" {
+		if markup != "" {
 			statements = strings.Split(markup, "\n")
 		}
 		nested, isNested := 0, false // the count a liquid statement left for the next statement only
-		for i, statement := range statements {
+		for i := 0; i < len(statements); i++ {
 			counted++
-			statement = strings.TrimSpace(statement)
+			statement := strings.TrimSpace(statements[i])
 			if statement == "" {
 				continue
 			}
-			if statement[0] == '#' { // a comment: it can't fail
-				isNested = false
-				continue
-			}
-			name := statementName.FindString(statement)
-			t := countedTag{name: name, first: at + i, last: at + i, counted: counted, liquid: liquids}
+			t := countedTag{first: at + i, last: at + i, counted: counted, liquid: liquids}
 			if isNested {
 				t.counted = nested
 			}
-			isNested = name == "liquid"
-			nested = t.counted
-			if emptyLiquid.MatchString(statement) { // it can't fail either
-				nested--
+			isNested = false
+			if inner := strings.TrimSpace(nestedLiquid.ReplaceAllString(statement, "")); inner != statement {
+				isNested, nested = true, t.counted
+				if inner == "" { // it can't fail
+					nested--
+					continue
+				}
+				statement, t.nested = inner, true
+			}
+			t.name = statementName.FindString(statement)
+			switch t.name {
+			case "": // a comment, which can't fail, or not a statement
+				if statement[0] == '#' {
+					continue
+				}
+			case "comment":
+				end := len(statements)
+				if !t.nested {
+					end = commentStatementEnd(statements, i)
+				}
+				if end == len(statements) {
+					return append(tags, t)
+				}
+				counted += end - i
+				i = end
 				continue
+			case "raw", "doc": // no statement can end it
+				return append(tags, t)
 			}
 			tags = append(tags, t)
 		}
@@ -262,9 +298,28 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 	return tags
 }
 
+// commentStatementEnd returns the index of the endcomment statement that ends
+// the comment at index i, or len(statements).
+func commentStatementEnd(statements []string, i int) int {
+	depth := 0
+	for ; i < len(statements); i++ {
+		switch statementName.FindString(strings.TrimSpace(statements[i])) {
+		case "comment":
+			depth++
+		case "endcomment":
+			if depth--; depth == 0 {
+				return i
+			}
+		case "raw": // no statement can end it
+			return len(statements)
+		}
+	}
+	return len(statements)
+}
+
+// nestedLiquid matches the liquid at the start of a statement, once or more.
+var nestedLiquid = regexp.MustCompile(`^(?:liquid(?:\s+|$))+`)
+
 // statementName matches the name a statement in a {% liquid %} tag starts
 // with.
 var statementName = regexp.MustCompile(`^\w+`)
-
-// emptyLiquid matches a liquid statement with no statement in it.
-var emptyLiquid = regexp.MustCompile(`^(?:liquid\s+)*liquid$`)
