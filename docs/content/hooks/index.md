@@ -192,6 +192,8 @@ Fields not listed above (`title`, `baseURL`, `language`, `taxonomies`, etc.) are
 
 **When it runs again:** on every rebuild in `alloy serve`, and on each full rebuild in `alloy dev`, such as after a plugin edit. It starts from the site's own config each time, not from what it returned before, so a hook that adds a `passthrough` entry adds it once. A change that an edited or deleted plugin no longer makes is undone.
 
+**Restart after changing a folder:** both commands watch the folders that the site used at startup. When an edited plugin changes a `structure.*` folder or adds a `passthrough` one, the site uses the new folder right away, but edits in it show only after you restart the command.
+
 #### Path validation
 
 Directory path fields and passthrough entries are validated before any are applied. If any field fails validation, the entire return value is rejected — no partial mutation.
