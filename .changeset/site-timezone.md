@@ -2,7 +2,7 @@
 type: minor
 ---
 
-A new top-level config key, `timezone`, sets the site's time zone, with an IANA name such as `America/Los_Angeles`. Without it, dates are read and shown in UTC, as before, so nothing changes for a site that doesn't set it.
+A new top-level config key, `timezone`, sets the site's time zone, with an IANA name such as `America/Los_Angeles`. Nothing changes for a site that doesn't set it: a date with an offset keeps that offset, a date without one is UTC, and a TOML date without one and `"now"` use the zone of the machine that builds the site.
 
 ```yaml
 timezone: America/Los_Angeles
