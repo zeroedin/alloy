@@ -58,6 +58,7 @@ var _ = Describe("an unknown filter in a partial fails the build (issue #1607)",
 		out, page, err := build(layout, partials)
 		Expect(err).To(HaveOccurred(), "the build must fail, not print %q:\n%s", page, out)
 		Expect(out).To(ContainSubstring("undefined filter upcse"))
+		Expect(out).To(MatchRegexp(`file: +layouts/partials/card\.liquid:1\n`), "the error names the partial and its line")
 	}
 
 	It("fails with {% render %}", func() {
