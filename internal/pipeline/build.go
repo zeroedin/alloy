@@ -315,8 +315,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				if src.Type == "plugin" {
 					return nil, fmt.Errorf("source %q (plugin %q): %w", name, src.Plugin, fetchErr)
 				}
-				log.Printf("warning: fetching source %s: %v", name, fetchErr)
-				continue
+				// A page that reads the source would render with nothing
+				// there, so the build stops (issue #1576).
+				return nil, fmt.Errorf("source %q: %w", name, fetchErr)
 			}
 			key := src.As
 			if key == "" {
