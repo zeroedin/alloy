@@ -1479,6 +1479,8 @@ When building for a specific language, the active language's config block popula
 
 **One page per item (issue #1658).** With `perPage: 1` and a `permalink` template, each page gets its language's prefix, as every other permalink does: `permalink: "/team/{{ member.slug }}/"` in `content/fr/team.md` gives `/fr/team/a/`. So do `pagination.first`, `previousPage` and `nextPage`. A root language has no prefix, so its URLs don't change.
 
+A page that a plugin adds keeps its URLs as the plugin wrote them, with no prefix added.
+
 Before #1658, the prefix was missing, and the same page in two languages stopped the build with a path conflict.
 
 A `minor` changeset with a migration note, since URLs change: `/team/a/` becomes `/fr/team/a/`. A permalink that has the prefix written in it, such as `/fr/team/{{ member.slug }}/`, gets it twice, so remove it there.
