@@ -2164,6 +2164,8 @@ Paginated pages additionally receive:
 
 The `pagination` and `as` variables are only present on pages with a `pagination` front matter block. Non-paginated pages do not receive them. The `as` variable name is user-defined (e.g., `as: articles` → `{{ articles }}`) and provides a convenient top-level alias for `pagination.items`.
 
+**site.pages in a multi-language build (issue #1573).** `site.pages` is the same list in every language: the content pages of every language, and no taxonomy pages, as on a single-language site. Before, a later language's `site.pages` also listed the taxonomy pages of the languages built before it: with `en` as root and `fr`, the `fr` pages listed the English `/tags/` and `/tags/news/`, and no language listed `/fr/tags/`. A `patch` changeset.
+
 ### `site.pages` is built only when a template reads it (issue #1360)
 
 Building `site.pages` means making one template map for every page. Alloy does that only when a template reads `site.pages`:

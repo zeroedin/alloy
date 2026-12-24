@@ -950,6 +950,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	layoutCache := make(map[string]tmpl.Template)
 	// A new list for this pass: the hooks above may have changed pages.
 	layoutSitePages := tmpl.NewSitePages()
+	// Added to pages after the loop: site.pages has no taxonomy pages, in any
+	// language (issue #1573).
+	var taxonomyPages []*content.Page
 	for _, batch := range batches {
 		rc := &RenderContext{
 			Cfg:            cfg,
@@ -1013,9 +1016,10 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			if err != nil {
 				return nil, err
 			}
-			pages = append(pages, taxPages...)
+			taxonomyPages = append(taxonomyPages, taxPages...)
 		}
 	}
+	pages = append(pages, taxonomyPages...)
 	reportEndStage(reporter)
 
 	// Wait for worker pool before dispatching hooks.
