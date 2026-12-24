@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/cascade"
 	"github.com/zeroedin/alloy/internal/collection"
@@ -39,8 +40,11 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	if contentMap == nil && cfg.ProjectRoot != "" {
 		errs := []error{err}
 		if result != nil {
-			// Output path conflicts, which don't stop a rebuild.
+			// Errors that don't stop a rebuild: a broken data file and
+			// output path conflicts.
 			errs = append(errs, result.Errors...)
+		} else if len(opts) == 1 {
+			errs = append(errs, opts[0].PipelineState.RecheckData(cfg))
 		}
 		WriteBuildErrors(cfg.ProjectRoot, errs...)
 	}
@@ -321,7 +325,9 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		dataDir = "data"
 	}
 	dataPrefix := filepath.ToSlash(dataDir) + "/"
-	hasDataChange := false
+	// After a failed reload, every rebuild tries again: the error can be about
+	// a file outside the data directory, which isn't watched (issue #1608).
+	hasDataChange := ps.dataPending
 	for _, f := range changedFiles {
 		if strings.HasPrefix(filepath.ToSlash(f), dataPrefix) {
 			hasDataChange = true
@@ -339,8 +345,9 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				dataDirGone = true
 			}
 		}
+		ps.dataErr, ps.dataPending = err, err != nil
 		if err != nil {
-			log.Printf("warning: reloading site data: %v", err)
+			log.Printf("warning: reloading site data: %v%s", err, builderr.Describe(err, cfg.ProjectRoot).Details())
 		} else if dataDirGone && len(ps.SourceData) == 0 {
 			ps.SiteData = nil
 		} else if freshData != nil || dataDirGone {
@@ -509,7 +516,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
-	allPages, err = processPagination(allPages, cfg, ps.SiteData, bc.Collections, ps.Engine)
+	allPages, err = processPagination(allPages, cfg, ps.SiteData, bc.Collections, ps.Engine, "")
 	if err != nil {
 		return nil, err
 	}
@@ -960,6 +967,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		claimConflicts = append(claimConflicts, formatConflicts(conflicts))
 	}
 
+	var errs []error
+	if ps.dataErr != nil {
+		errs = append(errs, ps.dataErr)
+	}
+
 	result := &BuildResult{
 		OutputDir:        cfg.Build.Output,
 		PageCount:        len(pagesToRender),
@@ -974,7 +986,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		SiteData:         ps.SiteData,
 		OutputClaims:     claimEntries,
 		CopyOrigins:      claimOrigins,
-		Errors:           claimConflicts,
+		Errors:           append(errs, claimConflicts...),
 	}
 
 	reportSummary(reporter, result.PageCount, result.Duration, result.PagesSkipped)
@@ -1066,7 +1078,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
 		ManagedDirs:         managedPassthroughDirs(cfg),
-		ContentPassthroughs: contentPassthroughs,
+		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("collecting output paths: %w", err)
