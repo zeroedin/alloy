@@ -134,6 +134,41 @@ var _ = Describe("page.slug is the page's slug wherever it's read (issue #1569)"
 			Expect(built(root, "people/beta/index.html")).To(ContainSubstring(`<p id="slug">[person-beta]</p>`))
 		})
 
+		Context("on pagination pages of a page with no title, under directory data that sets one", func() {
+			// content/_data.yaml sets title: News, and content/posts.md has
+			// no title, so its :slug is its file name: posts.
+			paged := func(perPage string) string {
+				GinkgoHelper()
+				root := newSite(`<html><body><p id="slug">[{{ page.slug }}]</p>` +
+					`<p id="list">{% for p in site.pages %}{% if p.url contains "/posts/" %}{{ p.url }}={{ p.slug }};{% endif %}{% endfor %}</p>{{ content }}</body></html>`)
+				write(root, "content/_data.yaml", "title: News\npermalink: \"/:slug/\"\n")
+				write(root, "data/items.yaml", "- name: A\n- name: B\n- name: C\n")
+				write(root, "content/posts.md", "---\nlayout: default\npagination:\n  data: site.data.items\n  perPage: "+perPage+"\n  as: items\n---\nPosts\n")
+				build(root)
+				return root
+			}
+
+			It("gives each page of a list the page's slug", func() {
+				root := paged("2")
+				for _, rel := range []string{"posts/index.html", "posts/page/2/index.html"} {
+					got := built(root, rel)
+					Expect(got).To(ContainSubstring(`<p id="slug">[posts]</p>`), rel)
+					Expect(got).To(ContainSubstring(`/posts/=posts;`), rel)
+					Expect(got).To(ContainSubstring(`/posts/page/2/=posts;`), rel)
+				}
+			})
+
+			It("gives each page of one item the page's slug", func() {
+				root := paged("1")
+				for _, rel := range []string{"posts/index.html", "posts/page/2/index.html", "posts/page/3/index.html"} {
+					got := built(root, rel)
+					Expect(got).To(ContainSubstring(`<p id="slug">[posts]</p>`), rel)
+					Expect(got).To(ContainSubstring(`/posts/=posts;`), rel)
+					Expect(got).To(ContainSubstring(`/posts/page/3/=posts;`), rel)
+				}
+			})
+		})
+
 		It("gives taxonomy pages their slug", func() {
 			root := newSite(plain)
 			write(root, "alloy.config.yaml", "title: X\nbaseURL: https://example.com\ntaxonomies:\n  tags: {}\n")
