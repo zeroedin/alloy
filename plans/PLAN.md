@@ -514,6 +514,8 @@ A static page at `content/blog/about.md` resolves to `/blog/about/` (parent patt
 | `:section` | Top-level content directory | `blog` |
 | `:filename` | Source filename without extension | `my-first-post` |
 
+**slug in a _data.yaml (issue #1572).** A `_data.yaml` can't set a page's slug. Its keys reach each page's front matter after the page's URL is worked out, so a `slug` there never reached `:slug`, but it did reach `page.slug`: with `slug: foo` in `content/blog/_data.yaml`, every page in the folder showed `foo` while building to its own URL, and links built from `page.slug` pointed at `/blog/foo/`. Now `page.slug` ignores a `slug` from a `_data.yaml` and stays the page's `:slug` value: its own front matter `slug`, else its slugified title, else its file name (issue #1569). The build prints a warning, once for each `_data.yaml` that sets `slug`, naming the file. `alloy dev` loads those files again on each rebuild, but doesn't repeat the warning. The build doesn't fail, and URLs don't change. Depends on #1569. A `patch` changeset.
+
 **Front matter permalinks containing `{{ }}` trigger template rendering** — renders with Liquid, ~50µs per page. **A template permalink that renders to an empty or whitespace-only string is a fatal build error** — distinct from `permalink: false` which is an intentional opt-out:
 
 ```yaml
@@ -1054,17 +1056,17 @@ WEATHER_KEY=abc123 alloy build
 
 - **`headers`** is a map of header names to values, on `rest` and `graphql` sources. Without it, nothing changes.
 - **`${NAME}` in a value** is replaced with that environment variable when the request is made. `$${` writes a literal `${`. Alloy doesn't read a `.env` file.
-- **A missing or empty variable** stops `alloy build` and `alloy serve`, before any request, with an error that names the source, the header and the variable. It's handled apart from a failed fetch, which stays a warning. **`alloy dev` warns instead,** naming the same three, and leaves that source's data empty, so the rest of the site can be worked on.
-- **The value is never shown** in errors, warnings, `--verbose` output or the fetch cache (neither an entry's name nor its contents, issue #1560).
+- **A missing or empty variable** stops `alloy build` and `alloy serve`, before any request, with an error that names the source, the header and the variable. That holds even when the source has a saved copy. **`alloy dev` warns instead,** naming the same three, and leaves that source's data empty, so the rest of the site can be worked on. It does so with `--no-drafts` too. A `${` without a name and a `}` is a mistake in the config, and stops the build.
+- **The value is never shown** in errors, warnings, `--verbose` output or the fetch cache (neither an entry's name nor its contents, issue #1560). That includes messages the service sends, such as a GraphQL error: they show `${NAME}` in its place. A reply that contains the value isn't cached, and a warning says so.
 - **Plugins see `${NAME}`,** not the value, in the config passed to `onConfig`. Templates, QuickJS plugins and WASM plugins still can't read environment variables.
 - **No plain HTTP:** a header with a variable is never sent to an `http://` address, except to `localhost` and loopback addresses. The build stops with an error that names the source and says the address must use `https://`.
-- **Redirects:** on a redirect to another host, Alloy drops all of the source's headers, not only `Authorization` and `Cookie` as Go's client does.
-- **A 401 or 403 reply** stays a warning, as any failed fetch does, and the warning says that the service refused the credentials and gives the status.
-- **Requests have a timeout,** as `graphql` already does (30 seconds): both types need `http.NewRequest` to set headers.
+- **Redirects:** on a redirect to another host, Alloy drops all of the source's headers, not only `Authorization` and `Cookie` as Go's client does. Another port counts as another host, and so does a step from `https` to `http`.
+- **A 401 or 403 reply** fails the build, as any failed fetch does (issue #1576), and the error gives the status and says that the service refused the credentials.
+- **Requests have a timeout** of 30 seconds, for `rest` as `graphql` already had.
 
-**Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild in `alloy dev`, Alloy checks every file it wrote to the output, pages and copied files alike, for the value of each variable named in `headers`. A match fails the build (in `alloy dev`, it shows as a build error) with a message that names the output file and the variable, never the value. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them.
+**Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild or recopied file in `alloy dev` and `alloy serve`, Alloy checks every file in the output, pages and copied files alike, for the value of each variable named in `headers`. It looks at the files' names too, and for the value escaped for HTML, JSON or a URL. The check runs before `onBuildComplete`, so a plugin that deploys the site never gets one with a key in it. A match fails the build with a message that names the output file and the variable, never the value: `alloy serve` stops, and `alloy dev` shows a build error. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them. The check can't tell a key from a common word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. A value that isn't secret goes straight in the config.
 
-Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
+Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
 
 ### Plugin Sources
 
@@ -4384,12 +4386,14 @@ alloy v0.4.2 (up to date)
 # Update available:
 alloy v0.4.2
 Update available: v0.4.2 → v0.5.0
-Upgrade: https://alloyproject.org/docs/upgrade/
+Upgrade: https://alloyssg.dev/upgrade/
 
 # Check failed (network error, rate limit):
 alloy v0.4.2
 Update check failed: <error message>
 ```
+
+The upgrade link is the upgrade page on the project's docs site, `https://alloyssg.dev/upgrade/`. A released binary keeps its link forever, so that page must stay at that address. Before issue #1586 it was a domain that isn't the project's.
 
 The `--check` flag always hits the API — no caching. Without `--check`, the command prints the version and exits (existing behavior). Comparison uses semantic versioning (strip `v` prefix, compare major.minor.patch). Pre-release versions (e.g., `v0.5.0-rc1`) are considered older than the corresponding stable release. A failed check prints the error but exits 0 — it is not a build error.
 
@@ -4404,7 +4408,7 @@ When enabled, `alloy dev` and `alloy serve` perform a background update check on
 
 ```
 Serving at http://localhost:3000
-Update available: v0.4.2 → v0.5.0 — https://alloyproject.org/docs/upgrade/
+Update available: v0.4.2 → v0.5.0 — https://alloyssg.dev/upgrade/
 ```
 
 Design constraints:

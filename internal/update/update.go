@@ -20,7 +20,7 @@ const cacheFileName = "update-check.json"
 
 // UpgradeURL is the stable documentation URL shown in update notifications.
 // This URL must not change across releases — the CLI hardcodes it.
-const UpgradeURL = "https://alloyproject.org/docs/upgrade/"
+const UpgradeURL = "https://alloyssg.dev/upgrade/"
 
 // CacheResult represents a cached version check result.
 type CacheResult struct {

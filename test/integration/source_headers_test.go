@@ -28,14 +28,15 @@ import (
 //
 // A missing or empty variable stops alloy build and alloy serve, naming the
 // source, the header and the variable. alloy dev warns instead and leaves
-// that source's data empty. A header with a variable is never sent to a
-// plain http:// address other than localhost, and all of a source's headers
-// are dropped on a redirect to another host. Plugins see `${NAME}` in
-// onConfig, never the value.
+// that source's data empty. A failed fetch stops the build (issue #1576), a
+// 401 included. A header with a variable is never sent to a plain http://
+// address other than localhost, and all of a source's headers are dropped on
+// a redirect to another host or port. Plugins see `${NAME}` in onConfig,
+// never the value.
 //
-// After a build, Alloy checks every file it wrote for the value of each
-// variable named in headers, if it's at least 8 characters long. A match
-// fails the build, naming the file and the variable, not the value.
+// After a build or a recopied file, Alloy checks the output for the value of
+// each variable named in headers, if it's at least 8 characters long. A
+// match fails the build, naming the file and the variable, not the value.
 //
 // See PLAN.md → "Source headers from environment variables (issue #1559)".
 
@@ -86,6 +87,9 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 				w.WriteHeader(http.StatusUnauthorized)
 			case "/broken.json":
 				w.WriteHeader(http.StatusInternalServerError)
+			case "/graphql-error": // a service that repeats the key in its message
+				json.NewEncoder(w).Encode(map[string]interface{}{"errors": []map[string]string{
+					{"message": r.Header.Get("X-Api-Key") + " isn't a valid key"}}})
 			case "/graphql":
 				json.NewEncoder(w).Encode(map[string]interface{}{"data": map[string]string{"q": "ok"}})
 			default:
@@ -148,6 +152,36 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 
 	key := map[string]string{"ALLOY_TEST_KEY": secret}
 
+	// startServer runs alloy dev or alloy serve in root with vars set.
+	startServer := func(root string, vars map[string]string, args ...string) (*gbytes.Buffer, *gexec.Session, string) {
+		GinkgoHelper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		out := gbytes.NewBuffer()
+		cmd := exec.Command(binary, append(args, "--port", fmt.Sprint(port))...)
+		cmd.Dir = root
+		cmd.Env = env(vars)
+		session, err := gexec.Start(cmd, out, out)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			session.Interrupt()
+			Eventually(session, 10*time.Second).Should(gexec.Exit())
+		})
+		return out, session, fmt.Sprintf("http://localhost:%d/", port)
+	}
+
+	get := func(url string) string {
+		GinkgoHelper()
+		resp, err := http.Get(url)
+		Expect(err).NotTo(HaveOccurred())
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		Expect(err).NotTo(HaveOccurred())
+		return string(body)
+	}
+
 	Context("sending headers", func() {
 		It("sends a rest source's headers, with the variable's value", func() {
 			root := newSite(rest("weather", api.URL+"/w.json",
@@ -180,10 +214,10 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 			Expect(api.headers("/w.json")[0].Get("X-Template")).To(Equal("a${b}"))
 		})
 
-		It("drops the headers on a redirect to another host", func() {
-			// localhost and 127.0.0.1 are different hosts to an HTTP client.
+		dropsOnRedirect := func(host string) {
+			GinkgoHelper()
 			port := api.Listener.Addr().(*net.TCPAddr).Port
-			mover := newHeaderServer(http.RedirectHandler(fmt.Sprintf("http://localhost:%d/w.json", port), http.StatusFound).ServeHTTP)
+			mover := newHeaderServer(http.RedirectHandler(fmt.Sprintf("http://%s:%d/w.json", host, port), http.StatusFound).ServeHTTP)
 			DeferCleanup(mover.Close)
 			root := newSite(rest("weather", mover.URL+"/moved.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
 			out, err := build(root, key)
@@ -195,6 +229,15 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 			got := api.headers("/w.json")
 			Expect(got).To(HaveLen(1), "the redirect is followed")
 			Expect(got[0].Get("X-Api-Key")).To(BeEmpty(), "the key mustn't follow the request to another host")
+		}
+
+		It("drops the headers on a redirect to another host", func() {
+			// The mover is at 127.0.0.1, another host to an HTTP client.
+			dropsOnRedirect("localhost")
+		})
+
+		It("drops the headers on a redirect to another port of the same host", func() {
+			dropsOnRedirect("127.0.0.1")
 		})
 
 		It("refuses to send a variable to a plain http address", func() {
@@ -203,7 +246,8 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 
 			Expect(err).To(HaveOccurred(), "a key must not travel unencrypted")
 			Expect(out).To(ContainSubstring("weather"))
-			Expect(out).To(ContainSubstring("http://"))
+			Expect(out).To(ContainSubstring("https://"),
+				"the error says to use https: the address doesn't exist, so a failed fetch would stop the build too")
 			Expect(out).NotTo(ContainSubstring(secret))
 		})
 	})
@@ -228,61 +272,42 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 			Expect(out).To(ContainSubstring("ALLOY_TEST_KEY"))
 		})
 
-		startServer := func(command, root string) (*gbytes.Buffer, *gexec.Session, string) {
-			GinkgoHelper()
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			Expect(err).NotTo(HaveOccurred())
-			port := ln.Addr().(*net.TCPAddr).Port
-			ln.Close()
-			out := gbytes.NewBuffer()
-			cmd := exec.Command(binary, command, "--port", fmt.Sprint(port))
-			cmd.Dir = root
-			cmd.Env = env(nil)
-			session, err := gexec.Start(cmd, out, out)
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(func() {
-				session.Interrupt()
-				Eventually(session, 10*time.Second).Should(gexec.Exit())
-			})
-			return out, session, fmt.Sprintf("http://localhost:%d/", port)
-		}
-
 		It("stops alloy serve", func() {
 			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, ""), "Home")
-			out, session, _ := startServer("serve", root)
+			out, session, _ := startServer(root, nil, "serve")
 
 			Eventually(session, 30*time.Second).Should(gexec.Exit(1))
 			Expect(string(out.Contents())).To(ContainSubstring("ALLOY_TEST_KEY"))
 		})
 
-		It("warns in alloy dev and leaves that source empty", func() {
+		warnsInDev := func(args ...string) {
+			GinkgoHelper()
 			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, ""),
 				`<p id="w">[{{ site.data.weather.t }}]</p>`)
-			out, _, base := startServer("dev", root)
+			out, _, base := startServer(root, nil, append([]string{"dev"}, args...)...)
 
 			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`),
 				"alloy dev keeps going, so the rest of the site can be worked on")
 			Expect(string(out.Contents())).To(MatchRegexp(`(?i)warning.*weather.*Authorization.*ALLOY_TEST_KEY`))
-			resp, err := http.Get(base)
-			Expect(err).NotTo(HaveOccurred())
-			defer resp.Body.Close()
-			body, err := io.ReadAll(resp.Body)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(body)).To(ContainSubstring(`<p id="w">[]</p>`))
+			Expect(get(base)).To(ContainSubstring(`<p id="w">[]</p>`))
 			Expect(api.headers("/w.json")).To(BeEmpty())
+		}
+
+		It("warns in alloy dev and leaves that source empty", func() {
+			warnsInDev()
+		})
+
+		It("warns in alloy dev --no-drafts too", func() {
+			warnsInDev("--no-drafts")
 		})
 	})
 
 	Context("keeping the value out of sight", func() {
-		It("never shows the value in warnings, --verbose output or the fetch cache", func() {
-			root := newSite(
-				rest("weather", api.URL+"/w.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, "    cache: 3600\n")+
-					rest("broken", api.URL+"/broken.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, ""),
-				"Home")
+		It("never shows the value in --verbose output or the fetch cache", func() {
+			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, "    cache: 3600\n"), "Home")
 			out, err := build(root, key, "--verbose")
 			Expect(err).NotTo(HaveOccurred(), out)
 
-			Expect(out).To(ContainSubstring("broken"), "the failed fetch is still a warning")
 			Expect(out).NotTo(ContainSubstring(secret))
 			var cached []string
 			filepath.WalkDir(filepath.Join(root, ".alloy", "fetch-cache"), func(path string, d os.DirEntry, err error) error {
@@ -298,12 +323,35 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 			}
 		})
 
-		It("says the service refused the credentials on a 401, as a warning", func() {
+		// A failed fetch stops the build (issue #1576).
+		It("never shows the value when a fetch fails", func() {
+			root := newSite(rest("broken", api.URL+"/broken.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, ""), "Home")
+			out, err := build(root, key, "--verbose")
+
+			Expect(err).To(HaveOccurred())
+			Expect(api.headers("/broken.json")).To(HaveLen(1))
+			Expect(api.headers("/broken.json")[0].Get("Authorization")).To(Equal("Bearer " + secret))
+			Expect(out).To(MatchRegexp(`source "broken".*500`))
+			Expect(out).NotTo(ContainSubstring(secret))
+		})
+
+		It("says the service refused the credentials on a 401", func() {
 			root := newSite(rest("weather", api.URL+"/refused.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, ""), "Home")
 			out, err := build(root, key)
 
-			Expect(err).NotTo(HaveOccurred(), "a failed fetch is a warning, as before")
-			Expect(out).To(MatchRegexp(`(?i)warning.*weather.*401`))
+			Expect(err).To(HaveOccurred())
+			Expect(out).To(MatchRegexp(`source "weather".*401.*refused the credentials`))
+			Expect(out).NotTo(ContainSubstring(secret))
+		})
+
+		It("hides the value in a GraphQL error message", func() {
+			root := newSite(fmt.Sprintf("  gq:\n    type: graphql\n    endpoint: %q\n    query: \"{ q }\"\n    headers:\n      X-Api-Key: \"${ALLOY_TEST_KEY}\"\n",
+				api.URL+"/graphql-error"), "Home")
+			out, err := build(root, key)
+
+			Expect(err).To(HaveOccurred())
+			Expect(out).To(ContainSubstring("isn't a valid key"), "the service's message is shown")
+			Expect(out).To(ContainSubstring("ALLOY_TEST_KEY"), "with the variable's name in place of its value")
 			Expect(out).NotTo(ContainSubstring(secret))
 		})
 
@@ -344,6 +392,38 @@ export default function(alloy) {
 			Expect(err).To(HaveOccurred())
 			Expect(out).To(ContainSubstring("keys.txt"))
 			Expect(out).NotTo(ContainSubstring(secret))
+		})
+
+		// Rewriting the file until the change shows also covers a write that
+		// lands before the watcher has registered its folders.
+		It("checks a file copied while alloy dev runs", func() {
+			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			write(root, "static/keys.txt", "none\n")
+			out, _, base := startServer(root, key, "dev")
+			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+			Expect(get(base)).NotTo(ContainSubstring("ALLOY_TEST_KEY"))
+
+			Eventually(func() string {
+				write(root, "static/keys.txt", "key="+secret+"\n")
+				return get(base)
+			}, 15*time.Second, 250*time.Millisecond).Should(
+				And(ContainSubstring("ALLOY_TEST_KEY"), ContainSubstring("keys.txt")), "the page shows the build error")
+			Expect(get(base)).NotTo(ContainSubstring(secret))
+			Expect(string(out.Contents())).NotTo(ContainSubstring(secret))
+		})
+
+		It("stops alloy serve when a copied file gets the value", func() {
+			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			write(root, "static/keys.txt", "none\n")
+			out, session, _ := startServer(root, key, "serve")
+			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+
+			Eventually(func() int {
+				write(root, "static/keys.txt", "key="+secret+"\n")
+				return session.ExitCode()
+			}, 15*time.Second, 250*time.Millisecond).Should(Equal(1))
+			Expect(string(out.Contents())).To(And(ContainSubstring("ALLOY_TEST_KEY"), ContainSubstring("keys.txt")))
+			Expect(string(out.Contents())).NotTo(ContainSubstring(secret))
 		})
 
 		It("doesn't look for values shorter than 8 characters", func() {
