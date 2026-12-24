@@ -84,6 +84,7 @@ type priorityHook struct {
 	index    int        // registration order for stable sort
 	scope    *HookScope // nil = unscoped (full payload)
 	source   string     // plugin that registered it, for error messages
+	file     string     // that plugin's file, from the project root; "" for a built-in hook
 }
 
 // BuiltinHookSource names hooks registered directly from Go rather than by a
@@ -166,30 +167,31 @@ func (r *HookRegistry) insertHook(event HookName, h priorityHook) {
 // RegisterBatchWithPriority adds a hook with both single and batch dispatch functions.
 // The batch function is used by RunBatchWithTimeout to distribute work across workers.
 func (r *HookRegistry) RegisterBatchWithPriority(event HookName, fn HookFunc, batchFn BatchHookFunc, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, fn, batchFn, nil, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", fn, batchFn, nil, priority)
 }
 
 // RegisterWithPriority adds a hook function for the given event with explicit priority.
 // Lower priority runs first. Hooks with the same priority preserve registration order.
 func (r *HookRegistry) RegisterWithPriority(event HookName, fn HookFunc, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, fn, nil, nil, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", fn, nil, nil, priority)
 }
 
 // RegisterWithOptions adds a hook with scope and explicit priority.
 func (r *HookRegistry) RegisterWithOptions(event HookName, fn HookFunc, scope HookScope, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, fn, nil, &scope, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", fn, nil, &scope, priority)
 }
 
 // RegisterBatchWithOptions adds a batch-capable hook with scope and explicit priority.
 func (r *HookRegistry) RegisterBatchWithOptions(event HookName, singleFn HookFunc, batchFn BatchHookFunc, scope HookScope, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, singleFn, batchFn, &scope, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", singleFn, batchFn, &scope, priority)
 }
 
 // RegisterSourced adds a hook and records which plugin registered it, so a
-// malformed return can be blamed on the right plugin (issue #1179). batchFn
-// and scope may be nil.
-func (r *HookRegistry) RegisterSourced(event HookName, source string, fn HookFunc, batchFn BatchHookFunc, scope *HookScope, priority int) {
-	r.insertHook(event, priorityHook{fn: fn, batchFn: batchFn, priority: priority, scope: scope, source: source})
+// malformed return can be blamed on the right plugin (issue #1179), and that
+// plugin's file, which its name alone can't tell: inject.js and inject.ts are
+// both named inject (issue #1557). batchFn and scope may be nil.
+func (r *HookRegistry) RegisterSourced(event HookName, source, file string, fn HookFunc, batchFn BatchHookFunc, scope *HookScope, priority int) {
+	r.insertHook(event, priorityHook{fn: fn, batchFn: batchFn, priority: priority, scope: scope, source: source, file: file})
 }
 
 // ScopeFor returns the scope for each hook registered on the event, in priority order.
@@ -204,6 +206,25 @@ func (r *HookRegistry) ScopeFor(event HookName) []*HookScope {
 		scopes[i] = h.scope
 	}
 	return scopes
+}
+
+// FilesFor returns the file of the plugin that registered each hook on the
+// event, from the project root with forward slashes, in priority order, the
+// order RunEachWithTimeout calls them in. A hook registered without a file
+// gives its source instead. Returns nil when no hooks are registered.
+func (r *HookRegistry) FilesFor(event HookName) []string {
+	hooks := r.hooks[event]
+	if len(hooks) == 0 {
+		return nil
+	}
+	files := make([]string, len(hooks))
+	for i, h := range hooks {
+		files[i] = h.file
+		if h.file == "" {
+			files[i] = h.source
+		}
+	}
+	return files
 }
 
 // pagelessHooks are hooks whose payload does not contain pages.

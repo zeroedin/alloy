@@ -4093,6 +4093,39 @@ To detect this, both `alloy dev` and `alloy serve` write a server lockfile at `.
 - **Cascade ownership**: Process A writes lockfile → Process B overwrites with its PID → Process A shuts down. Process A must NOT delete the lockfile because Process B owns it. The shutdown path reads the lockfile and only removes it if the PID matches the current process (`info.PID == os.Getpid()`).
 - **Filesystem errors**: If `.alloy` exists as a regular file (not a directory), both `WriteLockfile` and `ReadLockfile` return errors. `WriteLockfile` fails at directory creation; `ReadLockfile` fails with a non-IsNotExist error that surfaces to the caller.
 
+### `.alloy/page-manifest.json` (issue #1557)
+
+After each build, and after each rebuild in `alloy dev`, Alloy writes `.alloy/page-manifest.json`: every page that build made, with its URL and the source file it came from. An editor or another tool reads it to open a page's source from its URL, or a page's URL from its file. Repeating Alloy's permalink rules can't do that for every page: template permalinks are only right when Alloy's Liquid renders them, pagination makes many pages from one file, and plugins can add pages and change permalinks.
+
+```json
+{
+  "version": 1,
+  "pages": [
+    { "url": "/post/", "source": "content/post.md", "aliases": ["/old/"], "outputs": ["/post/index.json"] },
+    { "url": "/tags/news/", "source": "layouts/tags.liquid" },
+    { "url": "/team/", "source": "content/team.md" },
+    { "url": "/team/page/2/", "source": "content/team.md" }
+  ]
+}
+```
+
+- **`version`** is `1`. The format is stable: a change that could break a reader raises it.
+- **`url`** is the page's final URL, the same as `page.url`. Every entry has one: a page with `permalink: false` makes no output, so it isn't listed.
+- **`source`** is always the file to edit to change the page, from the project root with forward slashes:
+  - a page from a content file: that file, such as `content/team.md`, for each page pagination makes from it too;
+  - a taxonomy's own pages, such as `/tags/`, `/tags/news/` and `/tags/news/page/2/`: the layout that renders them, as layout resolution found it. A taxonomy uses one layout for all its pages: `layouts/taxonomies/tags.liquid` or `layouts/tags.liquid` for `tags`, or the one its `layout` key names;
+  - a page a plugin added in `onPagesReady`: that plugin's file, such as `plugins/inject.js`. Its `path` names no file.
+
+  It's never `null`.
+- **`aliases`** lists the page's aliases, and **`outputs`** the URLs of its other formats, such as `/post/index.json`. Each is left out when the page has none.
+- **`lang`** is the page's language, on multilingual sites only.
+- **The pages are the ones that build made,** so drafts are listed in `alloy dev` and not in `alloy build`. An incremental rebuild writes the whole list, including pages it didn't render again, and drops deleted pages.
+- **The list is sorted by URL,** so identical builds write identical files.
+- **Writing it:** to a temporary file in `.alloy/` that's then renamed, so a reader never sees half a file. A failed build leaves the last good file in place. An incremental rebuild can skip the write when the list didn't change.
+- **There's no option or config key.** The file is written every time, like Alloy's other files in `.alloy/`, and is never copied to the output.
+
+Docs: a row in the `.alloy/` table in `docs/content/getting-started/project-structure.md`, and the format, with the note that it's stable. A `minor` changeset.
+
 ### Shared Server Features (both modes)
 
 - **File watcher**: `fsnotify` with 50ms debounce. Watches `content/`, `layouts/`, `data/`, `assets/`, `static/`, passthrough `from:` directories, and component source dirs. Both `alloy dev` and `alloy serve` must set up watchers — `alloy serve` is NOT a one-shot build.

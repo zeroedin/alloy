@@ -93,6 +93,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				URL:         paths[i],
 				Layout:      page.Layout,
 				Kind:        "page",
+				Origin:      page.Origin,
 			}
 			// Store pagination context for top-level template injection.
 			// Keys prefixed with "_pagination" are hoisted by buildTemplateContext

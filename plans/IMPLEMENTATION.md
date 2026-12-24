@@ -576,6 +576,22 @@ Three developer steps, each its own PR into `feature/remove-gotemplate`. D3 can 
 - `copyDirConcurrent(src, dst string, excludes []string)` — add `excludes` parameter; during `filepath.Walk`, compute each file's relative path from `src` and skip if `matchExclude(excludes, relPath)` returns true. Callers without excludes pass `nil`.
 - `RecopyPassthroughFile` in `internal/server/watcher.go` — check exclude patterns before recopying; if `from` is a glob, also verify the changed file matches the `from` glob. Return error (or skip indicator) for excluded/non-matching files.
 
+### 4D-1: `.alloy/page-manifest.json` (issue #1557)
+
+Every build, and every rebuild in `alloy dev`, writes `.alloy/page-manifest.json`: each page the build made, with its URL and source file. Spec: PLAN.md → "`.alloy/page-manifest.json` (issue #1557)". Tests: `test/integration/page_manifest_test.go` (all 12 fail before the change: the file isn't written). They run the real binary and cover:
+- plain pages, sorted by URL, with forward-slash sources;
+- a template permalink, pagination, aliases and a JSON output;
+- a taxonomy page's source is its layout, and a plugin's virtual page's source is the plugin's file;
+- `permalink: false` left out, and `lang` on a multilingual site;
+- identical builds, never in the output, and the last good file kept after a failed build;
+- drafts in `alloy dev` but not `alloy build`, and the list across incremental rebuilds that add and delete pages.
+
+No throwaway was tried. Where to look:
+- **Build it from the pages, not the claims.** `Build` and `incrementalClaims` already make an `OutputPathEntry{Path, Source}` for each page, alias, extra format and taxonomy page (`BuildResult.OutputClaims`). But those hold output paths and labels made for error messages, such as `content/tpl.md (alias)` and `taxonomy:tags/news`. The manifest comes from each page's `URL`, its source path, its aliases and its formats.
+- **Incremental rebuilds:** `BuildResult.PagesRendered` has only the pages rendered again. The list has to come from the full page set the rebuild works from, so deleted pages leave it and unchanged ones stay.
+- **Writing:** write to a temporary file in `.alloy/` and `os.Rename` it over `page-manifest.json`, only after the build succeeds. Encode with sorted pages, and leave `aliases`, `outputs` and `lang` out when empty (`omitempty`). `source` is never empty: for a taxonomy page, record the layout path that layout resolution chose; for a page a plugin added in `onPagesReady`, record which plugin's hook added it (compare the pages before and after each plugin's hook) and use that plugin's file.
+- A `minor` changeset.
+
 ### 4D: `internal/pipeline` — 38 tests
 **File**: `internal/pipeline/build.go`
 

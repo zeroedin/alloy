@@ -836,6 +836,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			OutputClaims: outputEntries,
 			CopyOrigins:  copyOrigins,
 		}
+		writePageManifest(cfg.ProjectRoot, nil)
 		return r, nil
 	}
 
@@ -1214,6 +1215,28 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if _, err := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); err != nil {
 		return nil, fmt.Errorf("plugin hook onBuildComplete: %w", err)
 	}
+
+	// List each page this build made, with the file it came from, in
+	// .alloy/page-manifest.json (issue #1557). A failed build returned
+	// above, so the last good manifest stays in place.
+	var manifestLangs []string
+	if multiLang {
+		manifestLangs = langCodes
+	}
+	manifest := manifestPages(cfg, pages, manifestLangs, layoutsDir, permalinkCfg)
+	if engine != nil {
+		for i := range batches {
+			if batches[i].taxonomies == nil {
+				continue
+			}
+			var taxLangCtx *i18n.LanguageContext
+			if multiLang {
+				taxLangCtx = &batches[i].ctx
+			}
+			manifest = append(manifest, taxonomyManifestPages(cfg, batches[i].taxonomies, taxLangCtx, layoutsDir)...)
+		}
+	}
+	writePageManifest(cfg.ProjectRoot, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {
