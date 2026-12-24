@@ -34,7 +34,7 @@ In dev mode, a draft page ignores `publishDate` and `expiryDate` -- it behaves a
 publishDate: 2026-05-01
 ```
 
-Pages with a future `publishDate` are excluded from `alloy build`, `alloy serve`, and `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. A date with no time means midnight in the site's [`timezone`](/configuration/#timezone), which is UTC by default.
+Pages with a future `publishDate` are excluded from `alloy build`, `alloy serve`, and `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. A date with no time means midnight in the site's [`timezone`](/configuration/#timezone).
 
 To preview a future-dated page during development, set `draft: true`. The draft flag overrides date filtering in dev mode.
 

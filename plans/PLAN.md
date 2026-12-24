@@ -88,7 +88,7 @@ my-site/
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
-timezone: "America/Los_Angeles"   # Zone for dates without an offset (default: UTC, issue #1553)
+timezone: "America/Los_Angeles"   # Zone for dates (issue #1553)
 
 build:
   output: "_site"              # Output directory
@@ -836,7 +836,7 @@ A site sets its time zone with a top-level key that takes an IANA zone name:
 timezone: America/Los_Angeles
 ```
 
-Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
+Without it, Alloy reads a YAML or JSON date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
 
 - **Read in the zone:** a date without an offset, such as `2026-05-01` (midnight) or `2026-05-01 09:00:00`, means that wall-clock time in the site's zone. This covers:
   - front matter, built-in fields (`date`, `publishDate`, `expiryDate`) and custom ones alike, in YAML, TOML (local dates and date-times) and JSON (date strings in the built-in fields);
@@ -846,13 +846,13 @@ Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-0
 - **Kept exact:** a date with an offset, such as `2026-05-01T09:00:00-07:00` or `...Z`, keeps that moment. It's still shown in the site's zone.
 - **Shown in the zone:** the `date` filter, `"now"`, and the `:year`, `:month` and `:day` permalink tokens. A page dated `2026-05-02T05:00:00Z` on a site in Pacific/Honolulu shows May 1, 19:00, and its `:day` is `01`.
 - **Going live:** `publishDate` and `expiryDate` are compared with the current moment, so once they're read in the zone, a page goes live at midnight in the site's zone.
-- **No `timezone`:** dates are read and shown in UTC, as before, so existing sites build the same.
+- **No `timezone`:** as before, so existing sites build the same. A date without an offset is read as UTC, except an unquoted TOML local date or date-time, which gets the build machine's offset at the time of the build. A date with an offset is shown with that offset. `"now"` uses the build machine's zone. So such a site can build differently on two machines, or before and after a clock change, which `timezone` fixes, `timezone: UTC` included (issue #1604).
 - **An unknown zone** fails the build with a message naming the key and the value, such as `timezone: unknown time zone "Mars/Olympus_Mons"`.
 - **Alloy carries its own time zone database** (`time/tzdata`), so a build doesn't depend on the machine having one. It adds about 450 KB to the binary.
 
 A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
 
-Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, UTC by default; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, and what they do without one; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
 
 ### `alloy dev --datetime` (issue #1554)
 
@@ -1100,16 +1100,32 @@ Alloy calls the plugin, receives the returned data, caches it (respecting the `c
 
 ### Caching
 
-All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk:
+A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on disk:
 - Cache survives process restarts
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
+
+**Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
+
+- **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
+- **A source without `cache` is fetched on every build,** whatever its type. Nothing is written for a `rest` or `graphql` one; a plugin source's result is still saved, as before, but only read when `cache` is set. `cache: 0` or a negative `cache` works the same way.
+- **An entry's identity** is a hash of the source's type, its URL or endpoint, its query, and its headers as written in the config (issue #1559): a header value such as `Bearer ${WEATHER_KEY}` counts with the variable's name, never its value, so no secret reaches the cache's file names or contents. So:
+  - two sources never share an entry by mistake: two `graphql` sources with the same endpoint and different queries, or (with #1559) the same URL and different headers, get separate entries;
+  - changing the address or query starts a new entry, so the old address's data isn't served;
+  - changing only an environment variable's value doesn't start a new entry. `--refetch` gets fresh data.
+- **The entry's file name** is that hash, made of letters, digits, `-`, `_` and `.` only, so it works on every platform whatever is in the URL (Windows allows no `:` or `?`) and never makes folders.
+- **`--refetch` skips the cache** for `rest`, `graphql` and plugin sources, and saves the fresh result. `alloy build` takes `--refetch` too, as `alloy dev` and `alloy serve` do.
+- **An entry that can't be saved** is a warning that names the source, and the build goes on with the fetched data, as it does for plugin sources.
+
+Upgrade: a site that already sets `cache` on a `rest` or `graphql` source starts using it, so its data can be up to that many seconds old. The `patch` changeset says so and mentions `--refetch`.
+
+**A source that fails to fetch fails the build (issue #1576).** A source whose data the build doesn't get stops the build, whatever its type, as a `plugin` source already did: a `rest` or `graphql` source that can't be fetched (an HTTP error status, for example), a `graphql` response with a non-empty `errors` array, with or without `data`; and a source whose `type` isn't `rest`, `graphql` or `plugin`, such as a typo, which is never fetched. The error names the source (`source "gq": …`), for GraphQL includes the server's messages (also when they come with an HTTP error status), and for an unknown type names the type. `alloy serve` follows its rule that any error that fails `alloy build` stops it: a source that's down when a file changes stops a running server. A source with `cache` isn't fetched again until its entry expires (issue #1560). Nothing is cached for it, so the next build fetches it again. Before #1576, `rest` and `graphql` failures printed `warning: fetching source <name>: …` and an unknown type printed `warning: unknown source type …`, and the build went on without the data, and a GraphQL response with `errors` was used as if it were good. A `minor` changeset with a migration note: a build that passed with a failing source now fails.
 
 ### Dev Mode Behavior
 
 - **Cache-first** — never refetch unless TTL has expired
 - **File changes don't trigger refetches** — only content/template rebuilds
-- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup
+- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup and on each rebuild that fetches sources (each full rebuild in `alloy dev`). `alloy build --refetch` does the same for a build (issue #1560).
 - **Expired TTL** — refetch happens on next rebuild, not proactively
 
 ### Combined with Virtual Pages
@@ -1580,12 +1596,7 @@ Errors are treated differently depending on the mode. The core principle: **`all
 - **Plugin error or crash stops the server.** A hook returning an error and a plugin crash are treated identically — both stop the server. Plugins are foundational — if a plugin returns an error from a hook, or crashes during execution, the server exits with diagnostic info (plugin name, error, stack trace where available). The user must fix the plugin and restart. The only non-fatal plugin failure is a **timeout**: a timed-out hook produces a warning and continues with the pre-hook payload.
 - **A plugin that fails to load shows in the error overlay (issue #1468).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the file. Saving the plugin file runs a full rebuild, which loads it again, and the overlay clears once it loads.
 - **Plugin filter or shortcode call error shows error overlay (issue #1224).** Same as any page render failure — the error overlay displays the filter/shortcode name, page path, and error message. Other pages continue to serve. The error propagation mechanism is the same as in build mode (filter/shortcode errors surface as render errors), but the handling differs: page-level errors are contained rather than aborting the server.
-- **External data source unreachable shows a warning.** The server continues with stale cached data (if available) or without that data source. A persistent warning displays in the terminal and browser overlay indicating which sources are unavailable.
-
-```
-[alloy] WARN Source "posts": https://api.example.com/posts.json unreachable
-        Using cached data (age: 2h 15m). Rebuild will use stale data until source recovers.
-```
+- **An external data source that fails shows in the error overlay (issue #1576).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the source. The next rebuild is a full one, which fetches the source again, and the overlay clears once it succeeds. Expired cached data isn't used instead.
 
 ```
 [alloy] ERROR Plugin "word-count.js" crashed: TypeError: Cannot read property 'split' of undefined
@@ -4232,7 +4243,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --quiet, -q        Suppress output
 --port, -p         Server port (default: 3000) — alloy dev and alloy serve
 --no-drafts        Hide draft content (alloy dev only, drafts visible by default)
---refetch          Bypass source cache TTL, fetch fresh data on startup — alloy dev and alloy serve
+--refetch          Bypass source cache TTL, fetch fresh data — alloy build, alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
