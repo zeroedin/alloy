@@ -1,10 +1,12 @@
 package cmd
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/config"
+	"github.com/zeroedin/alloy/internal/pipeline"
 	"github.com/zeroedin/alloy/internal/server"
 )
 
@@ -26,14 +28,31 @@ func (e *detailedError) Unwrap() error { return e.err }
 // withDetails returns err with what's known about the failure under its
 // message.
 func withDetails(cfg *config.Config, err error) error {
+	return withDetailsFrom(cfg.ProjectRoot, err)
+}
+
+func withDetailsFrom(root string, err error) error {
 	if err == nil {
 		return nil
 	}
-	details := builderr.Describe(err, cfg.ProjectRoot).Details()
+	details := builderr.Describe(err, root).Details()
 	if details == "" {
 		return err
 	}
 	return &detailedError{err: err, details: details}
+}
+
+// configError returns err, a failure to load the config file or an invalid
+// value in it, with that file under its message. It stops a command before
+// the build, so this writes .alloy/build-errors.json: an empty list there
+// means the last build passed (issue #1542).
+func configError(root, file string, err error) error {
+	if abs, absErr := filepath.Abs(file); absErr == nil {
+		file = abs
+	}
+	err = &builderr.Error{Stage: builderr.StageConfig, File: file, Err: err}
+	pipeline.WriteBuildErrors(root, err)
+	return withDetailsFrom(root, err)
 }
 
 // overlayError returns err as alloy dev's overlay shows it.

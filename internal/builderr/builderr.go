@@ -14,6 +14,7 @@ import (
 
 // The pipeline stages a failure can come from.
 const (
+	StageConfig  = "config"  // the config file
 	StageContent = "content" // front matter and content discovery
 	StageData    = "data"    // data files
 	StageHook    = "hook"    // a plugin hook

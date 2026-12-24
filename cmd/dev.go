@@ -66,7 +66,7 @@ func newDevCommand() *cobra.Command {
 			}
 
 			if err := config.Validate(cfg); err != nil {
-				return err
+				return configError(cfg.ProjectRoot, cfg.File, err)
 			}
 			if err := applyBaseURLFlag(cmd, cfg); err != nil {
 				return err

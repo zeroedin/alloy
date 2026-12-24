@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"gopkg.in/yaml.v3"
 )
 
 // Config represents the full alloy.config.yaml structure.
 type Config struct {
 	ProjectRoot   string                       `yaml:"-" toml:"-" json:"-"` // set by Load; directory containing the config file
+	File          string                       `yaml:"-" toml:"-" json:"-"` // set by Load; the config file's absolute path
 	Title         string                       `yaml:"title" toml:"title" json:"title"`
 	BaseURL       string                       `yaml:"baseURL" toml:"baseURL" json:"baseURL"`
 	Language      string                       `yaml:"language" toml:"language" json:"language"`
@@ -254,21 +256,29 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	// The error keeps the line, where the parser gives it (issue #1542).
+	parseError := func(format string, err error) error {
+		return &builderr.Error{
+			Line: builderr.LineOf(err, b),
+			Err:  fmt.Errorf("parsing config %s: %w", format, err),
+		}
+	}
+
 	cfg := &Config{}
 	ext := strings.ToLower(filepath.Ext(path))
 
 	switch ext {
 	case ".yaml", ".yml":
 		if err := yaml.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config YAML: %w", err)
+			return nil, parseError("YAML", err)
 		}
 	case ".toml":
 		if err := toml.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config TOML: %w", err)
+			return nil, parseError("TOML", err)
 		}
 	case ".json":
 		if err := jsonCodec.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config JSON: %w", err)
+			return nil, parseError("JSON", err)
 		}
 	default:
 		return nil, fmt.Errorf("unsupported config file format: %s", ext)
@@ -277,6 +287,7 @@ func Load(path string) (*Config, error) {
 	absPath, err := filepath.Abs(path)
 	if err == nil {
 		cfg.ProjectRoot = filepath.Dir(absPath)
+		cfg.File = absPath
 	}
 
 	return cfg, nil
