@@ -3503,6 +3503,8 @@ Fire **once per build**. Payload is a JSON-serializable representation of the Go
 
 **Multiple hooks chain correctly:** When multiple plugins (or the same plugin) register multiple `onConfig` hooks, they execute in priority order. Each hook receives the return value of the previous hook (not the original config). The pipeline applies the final chained result to `cfg` via the mutable allowlist. This allows composable config transformations across plugins.
 
+**Every build starts from the site's own config (issue #1640).** `onConfig` gets the config as loaded, with the command's options (such as `--base-url` and `--output`), on every build: at startup and on each full rebuild in `alloy serve` and `alloy dev`. It never gets what the hooks made of it in an earlier build, and that also goes when the plugin that made a change is edited or deleted. An incremental rebuild in `alloy dev` doesn't fire `onConfig`, and uses the config of the last full build. Before #1640, each full rebuild started from the changed config, so a hook that adds a passthrough added it twice: the rebuild failed with an output path conflict, and `alloy serve` stopped at the first edit. A `patch` changeset.
+
 **Edge cases (issue #999):**
 - **Null/nil return**: Returning null from an `onConfig` hook produces a build error identifying `onConfig` as the source. Plugins must return the config object.
 - **Hook timeout**: When an `onConfig` hook exceeds the configured timeout, `RunWithTimeout` restores the payload that was passed to that hook (`preHook`). The timed-out hook's mutations are discarded while earlier successful hooks' mutations are preserved. For a single-hook chain, this restores the original `*config.Config`; `applyOnConfigResult` treats `*config.Config` as a no-op.
