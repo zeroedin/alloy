@@ -91,7 +91,9 @@ func (p *Page) ToTemplateMap() map[string]interface{} {
 	if p.Section != "" {
 		m["collection"] = p.Section
 	}
-	if p.Slug != "" {
+	// A front matter slug wins over p.Slug: a content hook can change it
+	// after p.Slug was worked out (issue #1569).
+	if s, _ := m["slug"].(string); s == "" && p.Slug != "" {
 		m["slug"] = p.Slug
 	}
 	return m
