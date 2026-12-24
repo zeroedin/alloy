@@ -10,7 +10,13 @@ Error: source "weather": fetch HTTP 503 from http://localhost:4000/weather.json
 
 A GraphQL response with an `errors` array fails the build too, even when it also has some of the data. The error includes the server's messages. Before, Alloy used whatever data came back, without a warning. A failed response is never cached, so the next build fetches the source again.
 
-**Migration:** a build that passed with a failing source now fails. The error names the source to fix. While a source is down:
+A source whose `type` isn't `rest`, `graphql` or `plugin`, such as a typo, also fails the build. Before, it printed a warning and was skipped:
+
+```text
+Error: source "weather": unknown type "rset": use rest, graphql or plugin
+```
+
+**Migration:** a build that passed with a failing source, or one with an unknown `type`, now fails. The error names the source to fix. While a source is down:
 
 - `alloy serve` doesn't start. A running `alloy serve` fetches its sources again on each rebuild, so it exits with status 1 the next time you change a content, layout, data, component or plugin file. Start it again once the source is back.
 - `alloy dev` starts, but shows the error instead of the site. Once the source is back, the next file change builds the site.

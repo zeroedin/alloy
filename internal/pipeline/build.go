@@ -308,8 +308,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 					}
 				}
 			default:
-				log.Printf("warning: unknown source type %q for %s", src.Type, name)
-				continue
+				return nil, fmt.Errorf("source %q: unknown type %q: use rest, graphql or plugin", name, src.Type)
 			}
 			if fetchErr != nil {
 				if src.Type == "plugin" {
