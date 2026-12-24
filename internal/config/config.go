@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 	"gopkg.in/yaml.v3"
@@ -36,6 +37,22 @@ type Config struct {
 	Collections   map[string]*CollectionConfig `yaml:"collections" toml:"collections" json:"collections"`
 	SSR           *SSRConfig                   `yaml:"ssr" toml:"ssr" json:"ssr"`
 	UpdateCheck   *bool                        `yaml:"updateCheck" toml:"updateCheck" json:"updateCheck"`
+	// Timezone is the IANA zone dates without an offset are read in, and
+	// every date is shown in (issue #1553). Empty means UTC.
+	Timezone string `yaml:"timezone" toml:"timezone" json:"timezone"`
+}
+
+// TimezoneLocation returns the zone Timezone names: UTC when it's empty.
+// An unknown name is an error naming the key and the value.
+func (c *Config) TimezoneLocation() (*time.Location, error) {
+	if c.Timezone == "" {
+		return time.UTC, nil
+	}
+	loc, err := time.LoadLocation(c.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("timezone: unknown time zone %q", c.Timezone)
+	}
+	return loc, nil
 }
 
 // UpdateCheckValue returns the effective UpdateCheck setting.
@@ -402,6 +419,9 @@ func Validate(cfg *Config) error {
 	}
 	if cfg.Plugins.Timeout < 0 {
 		return fmt.Errorf("validation error: plugins timeout must not be negative (got %d)", cfg.Plugins.Timeout)
+	}
+	if _, err := cfg.TimezoneLocation(); err != nil {
+		return fmt.Errorf("validation error: %w", err)
 	}
 	// A collection's order is "asc" or "desc"; empty means "desc"
 	// (issue #1418). Names in order, so the same config fails the same way.
