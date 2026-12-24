@@ -226,6 +226,33 @@ var _ = Describe("The site's time zone (issue #1553)", func() {
 			"builds mustn't depend on the machine having a time zone database")
 	})
 
+	// YAML that reaches a date by an unusual route (found in review of #1570).
+	// America/Los_Angeles is UTC-7 on May 1, during daylight saving.
+	Context("YAML dates reached by other routes", func() {
+		const la = "timezone: America/Los_Angeles\n"
+
+		It("shows a date in a map with a non-string key in the site's zone", func() {
+			root := newSite(la, map[string]string{
+				"content/_data.yaml": "nested: {1: 2026-05-01}\n",
+				"content/index.md":   page("", `<p id="raw">{{ page.nested[1] }}</p>`),
+			})
+			Expect(built(root, "index.html")).To(ContainSubstring(`<p id="raw">2026-05-01 00:00:00 -0700</p>`),
+				"midnight on May 1 in Los Angeles, printed as is, not 07:00 UTC")
+		})
+
+		It("reads a date that's an alias to a date-shaped key in the site's zone", func() {
+			root := newSite(la, map[string]string{
+				"content/index.md": "---\ntitle: P\nlayout: default\n&release 2026-05-01: release\ndate: *release\n---\n" +
+					`<p id="d">{{ page.date | date: "` + withZone + `" }}</p>` + "\n" +
+					`<p id="k">{{ page["2026-05-01"] }}</p>` + "\n",
+			})
+			html := built(root, "index.html")
+			Expect(html).To(ContainSubstring(`<p id="d">2026-05-01 00:00 -0700</p>`),
+				"the alias is the date with no offset, read in Los Angeles, not 2026-04-30 17:00")
+			Expect(html).To(ContainSubstring(`<p id="k">release</p>`), "the key it points to keeps its value")
+		})
+	})
+
 	// Guards: without `timezone`, dates are read and shown in UTC, as before.
 	Context("without a timezone", func() {
 		It("reads and shows dates in UTC", func() {
