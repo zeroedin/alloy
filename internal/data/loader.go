@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/ordered"
 )
 
@@ -33,30 +34,41 @@ func LoadFile(path string) (map[string]interface{}, error) {
 func LoadFileAny(path string) (interface{}, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, fileError(path, nil, err, err)
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".yaml", ".yml":
 		result, err := decodeYAMLOrdered(b)
 		if err != nil {
-			return nil, fmt.Errorf("parsing YAML %s: %w", path, err)
+			return nil, fileError(path, b, err, fmt.Errorf("parsing YAML %s: %w", path, err))
 		}
 		return result, nil
 	case ".toml":
 		result, err := decodeTOMLOrdered(b)
 		if err != nil {
-			return nil, fmt.Errorf("parsing TOML %s: %w", path, err)
+			return nil, fileError(path, b, err, fmt.Errorf("parsing TOML %s: %w", path, err))
 		}
 		return result, nil
 	case ".json":
 		result, err := ordered.UnmarshalJSONValue(b)
 		if err != nil {
-			return nil, fmt.Errorf("parsing JSON %s: %w", path, err)
+			return nil, fileError(path, b, err, fmt.Errorf("parsing JSON %s: %w", path, err))
 		}
 		return result, nil
 	default:
 		return nil, fmt.Errorf("unsupported data file format: %s", ext)
+	}
+}
+
+// fileError adds to err the data file at path, and the line of its source
+// src that cause, the parser's error, is about.
+func fileError(path string, src []byte, cause, err error) error {
+	return &builderr.Error{
+		Stage: builderr.StageData,
+		File:  path,
+		Line:  builderr.LineOf(cause, src),
+		Err:   err,
 	}
 }
 
@@ -171,7 +183,7 @@ func LoadCSV(path string) ([]map[string]string, error) {
 	r := csv.NewReader(f)
 	records, err := r.ReadAll()
 	if err != nil {
-		return nil, fmt.Errorf("parsing CSV %s: %w", path, err)
+		return nil, fileError(path, nil, err, fmt.Errorf("parsing CSV %s: %w", path, err))
 	}
 	if len(records) < 2 {
 		return nil, nil

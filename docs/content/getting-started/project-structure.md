@@ -181,8 +181,42 @@ Alloy creates this directory at runtime for caches, build artifacts, and runtime
 | `.alloy/wasm-cache/` | `alloy build`, `alloy dev`, `alloy serve` (when WASM plugins exist) | Compiled WASM module cache |
 | `.alloy/profiles/` | `alloy build --profile` | pprof CPU and memory profiles |
 | `.alloy/server.lock` | `alloy dev`, `alloy serve` | Dev server lockfile for concurrent process detection |
+| `.alloy/build-errors.json` | `alloy build`, `alloy dev`, `alloy serve` | [The last build's errors](/cli/#for-editors-and-ci), for editors, CI and other tools |
+| `.alloy/page-manifest.json` | `alloy build`, `alloy dev`, `alloy serve` | [Each page's URL and source file](#page-manifest), for editors and other tools |
 
 Subdirectories are created on demand -- only the ones relevant to your project appear.
+
+### Page manifest
+
+Every build, and every rebuild in `alloy dev` and `alloy serve`, writes `.alloy/page-manifest.json`. It lists each page the build made, with its URL and the file to edit to change it. An editor or other tool can use it to open a page's source from its URL, or find a page's URL from its file.
+
+This one is from a site with a post that has an alias and a JSON output, a `tags` taxonomy, and a team page paginated into two pages, shown with one page per line:
+
+```json
+{
+  "version": 1,
+  "pages": [
+    {"url": "/post/", "source": "content/post.md", "aliases": ["/old/"], "outputs": ["/post/index.json"]},
+    {"url": "/tags/", "source": "layouts/tags.liquid"},
+    {"url": "/tags/news/", "source": "layouts/tags.liquid"},
+    {"url": "/team/", "source": "content/team.md"},
+    {"url": "/team/page/2/", "source": "content/team.md"}
+  ]
+}
+```
+
+| Field | Description |
+|---|---|
+| `url` | The page's final URL, the same as `page.url`. |
+| `source` | The file to edit, from the project root with forward slashes: the content file, the layout for a [taxonomy](/collections/taxonomies/) page, or the plugin's file for a page a plugin adds. |
+| `aliases` | The page's aliases, if it has any. |
+| `outputs` | The URLs of its other formats, if it has any. |
+| `lang` | The page's language, on multilingual sites only. A page a plugin adds has it only when its front matter sets `lang`. |
+
+- Pages are sorted by URL, so the same site gives the same file.
+- A page with `permalink: false` isn't listed. Drafts are listed in `alloy dev`, which builds them, and not in `alloy build`.
+- A failed build leaves the last good file in place.
+- The format is stable: `version` goes up if a change could break a tool that reads it.
 
 ## Custom directory structure
 
