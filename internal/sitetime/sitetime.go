@@ -158,6 +158,13 @@ func inZone(v interface{}) interface{} {
 			val[k] = inZone(item)
 		}
 		return val
+	case map[interface{}]interface{}:
+		// yaml.v3 decodes a nested map with a key that isn't a string,
+		// such as 1 or a date, to this. Only its values change.
+		for k, item := range val {
+			val[k] = inZone(item)
+		}
+		return val
 	case []interface{}:
 		for i, item := range val {
 			val[i] = inZone(item)
