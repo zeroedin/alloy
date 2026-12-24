@@ -1534,7 +1534,7 @@ After `loadSiteData()` loads local data files, the pipeline must iterate `cfg.So
 - `FilterByLanguage(pages []*content.Page, langCode string) []*content.Page`: Filters pages by `lang` front matter field.
 - `LinkTranslations(pages []*content.Page, languages []string) error`: Groups pages by relative path (stripping language prefix), links matching pages as translations.
 - `GetTranslations(page *content.Page) []TranslationInfo`: Returns URL + language code for each linked translation.
-- **Paginated pages (issue #1657)**: in `LinkTranslations`, group by the page number as well as the path. `processPagination` keeps it in `_paginationCtx.pageNumber`; a page without it is number 1. Spec: PLAN.md → "Paginated pages (issue #1657)". Tests: `test/integration/paginated_translations_test.go` (all 3 fail before the change). They check the order of the entries: the languages by weight, as today. A `patch` changeset.
+- **Paginated pages (issue #1657)**: in `LinkTranslations`, group by the page number as well as the path. `processPagination` sets it in a field on the page, `PageNumber`; a page without it is number 1. Don't read it from `_paginationCtx`: content hooks send that to the plugin and back, so a plugin could change or drop it. Spec: PLAN.md → "Paginated pages (issue #1657)". Tests: `test/integration/paginated_translations_test.go` (all 3 fail before the change). They check the order of the entries: the languages by weight, as today. A `patch` changeset.
 - `BuildTaxonomiesForLanguage(langCode string, pages []*content.Page) map[string]interface{}`: Generates per-language taxonomy maps from language-scoped pages.
 
 #### i18n pipeline wiring (issue #70)
