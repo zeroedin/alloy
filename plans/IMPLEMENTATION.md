@@ -343,6 +343,15 @@ Implement all 50+ filter functions and `ApplyFilter` dispatch table. **Package-l
 - `ResolveFromCascade(page, cascadeData, renderer ...PermalinkRenderer)`: The production permalink resolution path. Lookup order: (1) front matter permalink — static string returned verbatim, `permalink: false` returns `("", nil)`, template `{{ }}` rendered through renderer; (2) index file bypass — `isIndexFile(page.RelPath)` skips to `DefaultFromPath`, preventing cascade patterns from turning `index.md` into `/home/` (issue #39); front matter `permalink:` (step 1) still overrides index bypass, enabling subdirectory deployments; (3) cascade `"permalink"` pattern from `_data.yaml` — token patterns resolved via `ResolveTokens`, template `{{ }}` patterns rendered through renderer; (4) `DefaultFromPath` fallback. Accepts nil `cascadeData` (common when `FindCascadeData` finds no ancestor `_data.yaml`). Empty/whitespace render results produce a fatal error, distinct from `permalink: false`. `ResolveForSection` was removed in issue #915 — it used a flat `map[string]string` section→pattern lookup that was superseded by per-page cascade resolution in issue #910.
 - `ResolveAliases`: Return page's Aliases slice
 
+- **`page.slug` (issue #1569)**: `page.slug` gives the `:slug` token's value everywhere it's read. Spec: PLAN.md → "`page.slug` (issue #1569)". Tests: `test/integration/page_slug_test.go` (14 fail before the change, 1 guard passes). They run the real binary and cover: a template permalink with no front matter slug (slugified title), with no title (file name), the same URL as `:slug` from `_data.yaml`, a layout, a collection list, and the guard that a front matter slug still wins. Two specs cover a number slug (`slug: 2024`), in a template permalink and layout, and in the `:slug` token and a list; a throwaway that turns an `int` slug into its text where front matter is read (`content/frontmatter.go`) passed all 15. Seven more fail before the change: no page in `site.pages` has an empty slug in a multi-language build with a taxonomy; directory data sets the title (`page.slug` still matches `:slug`), a paginated page, the pagination pages (`perPage` 2 and 1) of a page with no title under directory data that sets one, taxonomy pages, and a slug set by an `onContentLoaded` hook in the layout and `site.pages`.
+  - Why it happens: `Page.Slug` is set only from front matter (`internal/content/frontmatter.go`). `resolveSlug` (`internal/permalink/permalink.go`) works out the token's value, but `buildPermalinkContext` and the layout context (`PageContext` in `internal/template/context.go`, which has no slug) don't use it.
+  - One way that works, tried in a throwaway (not committed; the 6 specs passed, and so did `go test -race ./...`):
+    - export `resolveSlug` as `permalink.ResolveSlug`;
+    - in `applyBatchContext` (`internal/pipeline/build.go`), right after the cascade is applied, set `page.Slug = permalink.ResolveSlug(page)` when it's empty, so lists get it through `ToTemplateMap`;
+    - use `resolveSlug(page)` for `page.slug` in `buildPermalinkContext`;
+    - give `PageContext` a `Slug` field, set from `page.Slug` in `BuildTemplateContext`, and put it in `ToMap` as `page.slug`.
+  - A `patch` changeset.
+
 ### 3B: `internal/collection` — 38 tests
 **Files**: `collection.go`, `taxonomy.go`
 
@@ -1546,6 +1555,12 @@ Version update checking via the GitHub Releases API. Two modes: explicit (`alloy
 - **`ShouldCheck(cached CacheResult) bool`**: Return `true` if `CheckedAt` is zero, `LatestVersion` is empty, or `time.Since(CheckedAt) >= 24 * time.Hour`.
 - **`CacheDir() string`**: Return `filepath.Join(xdgConfigHome, "alloy")` where `xdgConfigHome` is `$XDG_CONFIG_HOME` if set, otherwise `~/.config` (via `os.UserHomeDir()`).
 - Use `bytedance/sonic` for JSON (project convention — not `encoding/json`).
+
+- **`--base-url` (issue #1555)**: a flag on `alloy build`, `alloy dev` and `alloy serve` that replaces `cfg.BaseURL` for one run. Spec: PLAN.md → "`--base-url` (issue #1555)". Tests: `test/integration/base_url_flag_test.go` (8 specs fail before the change, 1 guard passes). They run the real binary: `site.baseURL`, `absolute_url` and the sitemap with the option, a build with `--base-url X` byte-for-byte equal to one with `baseURL: X` (path included), the config file unchanged, a QuickJS plugin's `onConfig` seeing the value, an invalid value, a config without `baseURL`, and `alloy dev` and `alloy serve` serving the value.
+  - Where: `Config.BaseURL` is the one source. `RegisterURLFilters` (from `internal/pipeline/state.go`), `site.baseURL` (`internal/pipeline/render.go`) and `GenerateSitemap` (from `internal/pipeline/build.go`) all read it, and so does `onConfig`. Setting the field once, before `pipeline.Build`, reaches them all.
+  - Order: each command calls `config.Validate(cfg)` after `MergeFlags`. Validate first, then apply the option, so a config without `baseURL` still fails.
+  - One way that works, tried in a throwaway (not committed; the 9 specs passed, and so did `go test -race ./cmd/`): register `cmd.Flags().String("base-url", ...)` on the three commands, and right after `config.Validate(cfg)` call a shared helper that, when the flag is set, rejects a value without `http://` or `https://` (`invalid --base-url "<value>": must start with http:// or https://`) and sets `cfg.BaseURL`.
+  - A `minor` changeset.
 
 ### 5D: `cmd/` + `main.go` — 15 tests
 **Files**: `main.go`, `root.go`, `build.go`, `serve.go`, `init.go`, `version.go`

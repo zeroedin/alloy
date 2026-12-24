@@ -100,10 +100,11 @@ Permalinks containing `{{ }}` are rendered as Liquid template expressions. Templ
 ```yaml
 ---
 title: "My Post"
-slug: "my-post"
 permalink: "/articles/{{ page.slug }}/"
 ---
 ```
+
+This page builds to `/articles/my-post/`. `page.slug` is the same value `:slug` gives: the front matter `slug`, else the slugified title, else the file name.
 
 Template permalinks render through Liquid. The `page` object contains front matter fields, date, slug, summary, and collection:
 

@@ -539,6 +539,8 @@ A missing field renders as an empty string, following Liquid's default.
 
 `:filename` has no direct template equivalent — use `{{ page.slug }}` or a custom front matter field instead.
 
+**`page.slug` (issue #1569).** `page.slug` gives the same value as the `:slug` token: the front matter `slug`, else the slugified title, else the file name without its extension. A number `slug`, such as `slug: 2024`, counts as its text everywhere: `page.slug`, a template permalink and the `:slug` token all give `2024`. Before #1569, the `:slug` token skipped a number slug and used the title, so such a page under a `:slug` pattern moves, for example from `/blog/2026/hello-there/` to `/blog/2026/2024/`. It holds wherever `page.slug` is read: a template permalink, a layout, and each page in a collection (`collections.*`). Before #1569, `page.slug` was empty unless front matter set `slug`, so `"/articles/{{ page.slug }}/"` built `/articles/` and a layout printed nothing. A layout that used `{% if page.slug %}` to see whether front matter set a slug now always sees one. A `patch` changeset: a template permalink with `{{ page.slug }}` on a page without `slug:` now has the slug in its URL, so that URL changes. It also holds on pages whose slug comes from elsewhere: when directory data sets `title`, `page.slug` is still the `:slug` in the page's URL (the page's own title, else its file name); on pagination pages, only a one-item page (`perPage: 1`) whose URL comes from its own permalink template gets its own slug, from its rendered title (`Person {{ person.name }}` → `person-alpha`); every other pagination page takes the source page's slug, even when directory data sets a title (`content/posts.md` under `title: News` gives `posts` on `/posts/`, `/posts/page/2/` and so on), and so does a one-item page whose title or slug alone has template syntax, since it keeps the source page's URL; a taxonomy page gets its URL's last part (`/tags/` → `tags`, `/tags/news/` → `news`), in every list it's in, in every language; and a slug an `onContentLoaded` hook sets is what the layout and `site.pages` show. A hook's slug doesn't move the page: its URL was already worked out, as before #1569.
+
 **Template context** contains `page.*` — all front matter fields plus `date`, `slug`, `collection`, and `summary`. `page.url` is **not** available (it is the value being computed). `site.*` and `collections.*` are not available — permalink resolution runs before the full site context is built.
 
 **Static front matter overrides** are also token-free fast path:
@@ -4171,7 +4173,23 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
+--base-url         Override baseURL for this run — alloy build, alloy dev and alloy serve (issue #1555)
 ```
+
+**`--base-url` (issue #1555).** One site is often built for more than one address: production, staging, a branch preview, a phone on the local network. `baseURL` holds one of them, so `--base-url` replaces it for one run of `alloy build`, `alloy dev` or `alloy serve`:
+
+```sh
+alloy build --base-url https://staging.example.com
+alloy dev --base-url http://192.168.1.20:3000
+```
+
+- **It replaces `baseURL` everywhere the run uses it:** `site.baseURL`, the `url` and `absolute_url` filters, and the sitemap. A run with `--base-url X` builds exactly what a config with `baseURL: X` builds, a path such as `https://example.com/blog` included.
+- **Plugins see it.** The config passed to `onConfig` has the option's value as `baseURL`, since that's the site's address for this run. `baseURL` stays outside the `onConfig` mutable allowlist.
+- **It follows the config key's rules:** it must start with `http://` or `https://`. Any other value stops the command, before anything is built, with an error that names `--base-url` and the value.
+- **The config still needs a valid `baseURL` of its own.** The option overrides it and doesn't stand in for a missing one: a config without `baseURL` fails as it does today, with or without the option. So the config is validated before the option is applied.
+- **The config file isn't changed.** `alloy dev` and `alloy serve` don't reload the config while they run, so the value holds for the whole run.
+- **Without the option,** nothing changes.
+- Docs: the option in `docs/content/cli/index.md`, a note on the `baseURL` row in `docs/content/configuration/index.md`, and the `url` and `absolute_url` filters. A `minor` changeset.
 
 ### Build Progress Output
 
