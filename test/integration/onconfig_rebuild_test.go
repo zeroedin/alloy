@@ -137,4 +137,23 @@ var _ = Describe("onConfig on a rebuild (issue #1640)", func() {
 		edit("plugins/copy.js", adds(`{ from: "fonts", to: "fonts" }`), "/fonts/font.txt", "200 a font")
 		Expect(get("/vendor/lib.txt")).To(HavePrefix("404"))
 	})
+
+	// The server read build.output only at startup, so it kept showing the
+	// old folder.
+	It("follows build.output when an edited plugin sets it, and when it stops", func() {
+		start("dev")
+		moves := `export default function(alloy) {
+  alloy.hook("onConfig", {}, (config) => {
+    config.build.output = "public";
+    return config;
+  });
+}
+`
+		edit("plugins/copy.js", moves, "/vendor/lib.txt", "404")
+		edit("content/index.md", page("in public"), "/", "<p>in public</p>")
+		Expect(filepath.Join(root, "public", "index.html")).To(BeAnExistingFile())
+
+		edit("plugins/copy.js", adds(`{ from: "fonts", to: "fonts" }`), "/fonts/font.txt", "200 a font")
+		edit("content/index.md", page("back in _site"), "/", "<p>back in _site</p>")
+	})
 })
