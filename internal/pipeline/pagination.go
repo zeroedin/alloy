@@ -94,6 +94,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				URL:         paths[i],
 				Layout:      page.Layout,
 				Kind:        "page",
+				Origin:      page.Origin,
 			}
 			vp.PaginatedFrom = page.SourcePath
 			// Store pagination context for top-level template injection.

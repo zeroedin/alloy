@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,16 +25,30 @@ type FetchResult struct {
 	Source   string
 }
 
+// requestTimeout is how long a rest or graphql request can take.
+const requestTimeout = 30 * time.Second
+
+// send makes a source's request, with its headers (issue #1559).
+func send(req *http.Request, headers []Header) (*http.Response, error) {
+	setHeaders(req, headers)
+	client := &http.Client{Timeout: requestTimeout, CheckRedirect: checkRedirect(headers)}
+	return client.Do(req)
+}
+
 // FetchREST fetches data from a REST endpoint and parses the JSON response.
-func FetchREST(url string) (interface{}, error) {
-	resp, err := http.Get(url)
+func FetchREST(url string, headers ...Header) (interface{}, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("fetch request failed for %s: %w", url, err)
+	}
+	resp, err := send(req, headers)
 	if err != nil {
 		return nil, fmt.Errorf("fetch request failed for %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("fetch HTTP %d from %s", resp.StatusCode, url)
+		return nil, fmt.Errorf("fetch HTTP %d from %s%s", resp.StatusCode, url, refused(resp.StatusCode, headers))
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -49,29 +64,40 @@ func FetchREST(url string) (interface{}, error) {
 	return result, nil
 }
 
-// graphQLClient is an HTTP client with a reasonable timeout for GraphQL requests.
-var graphQLClient = &http.Client{Timeout: 30 * time.Second}
-
 // FetchGraphQL sends a GraphQL query and returns the unwrapped data.
-func FetchGraphQL(endpoint, query string) (interface{}, error) {
+func FetchGraphQL(endpoint, query string, headers ...Header) (interface{}, error) {
 	reqBody, err := jsonCodec.Marshal(map[string]string{"query": query})
 	if err != nil {
 		return nil, fmt.Errorf("graphql request encoding error: %w", err)
 	}
 
-	resp, err := graphQLClient.Post(endpoint, "application/json", bytes.NewReader(reqBody))
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, fmt.Errorf("graphql request failed for %s: %w", endpoint, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := send(req, headers)
 	if err != nil {
 		return nil, fmt.Errorf("graphql request failed for %s: %w", endpoint, err)
 	}
 	defer resp.Body.Close()
 
+	body, readErr := io.ReadAll(resp.Body)
+
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("graphql HTTP %d from %s", resp.StatusCode, endpoint)
+		// A server can say why in an errors array, as for a query it
+		// can't parse. A body that isn't GraphQL leaves only the status.
+		var raw map[string]interface{}
+		if readErr == nil && jsonCodec.Unmarshal(body, &raw) == nil {
+			if err := graphQLErrors(raw); err != nil {
+				return nil, fmt.Errorf("graphql HTTP %d from %s%s: %w", resp.StatusCode, endpoint, refused(resp.StatusCode, headers), err)
+			}
+		}
+		return nil, fmt.Errorf("graphql HTTP %d from %s%s", resp.StatusCode, endpoint, refused(resp.StatusCode, headers))
 	}
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("graphql read error for %s: %w", endpoint, err)
+	if readErr != nil {
+		return nil, fmt.Errorf("graphql read error for %s: %w", endpoint, readErr)
 	}
 
 	var raw map[string]interface{}
@@ -175,8 +201,33 @@ func ParseCSVResponse(data []byte) ([]map[string]string, error) {
 	return rows, nil
 }
 
+// graphQLErrors returns an error with the messages in a GraphQL response's
+// errors array, or nil when the array is missing or empty.
+func graphQLErrors(raw map[string]interface{}) error {
+	errs, _ := raw["errors"].([]interface{})
+	if len(errs) == 0 {
+		return nil
+	}
+	var messages []string
+	for _, e := range errs {
+		entry, _ := e.(map[string]interface{})
+		if msg, _ := entry["message"].(string); msg != "" {
+			messages = append(messages, msg)
+		}
+	}
+	if len(messages) == 0 {
+		return errors.New("graphql response has errors")
+	}
+	return fmt.Errorf("graphql response has errors: %s", strings.Join(messages, "; "))
+}
+
 // UnwrapGraphQLData extracts the "data" field from a GraphQL JSON response.
+// A response with errors is an error even when it has data: a server sends
+// null, or only part of the data, for the fields that failed (issue #1576).
 func UnwrapGraphQLData(raw map[string]interface{}) (interface{}, error) {
+	if err := graphQLErrors(raw); err != nil {
+		return nil, err
+	}
 	data, ok := raw["data"]
 	if !ok {
 		return nil, fmt.Errorf("graphql response missing 'data' field")
@@ -255,25 +306,6 @@ func readCacheData(name, cacheDir string, ttlSeconds int) (json.RawMessage, bool
 	}
 
 	return entry.Data, true
-}
-
-// FetchRESTWithRefetch fetches from a REST endpoint, bypassing cache when refetch is true.
-// On success the result is saved to cache so subsequent non-refetch calls can use it.
-func FetchRESTWithRefetch(url string, cacheDir string, refetch bool) (interface{}, error) {
-	if !refetch {
-		data, found := GetCached(url, cacheDir, 3600)
-		if found {
-			return data, nil
-		}
-	}
-
-	data, err := FetchREST(url)
-	if err != nil {
-		return nil, err
-	}
-
-	_ = SaveCache(url, cacheDir, data)
-	return data, nil
 }
 
 // PluginSourceHandler is a function provided by a plugin to fetch data.

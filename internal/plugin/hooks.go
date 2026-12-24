@@ -201,7 +201,7 @@ func (r *HookRegistry) RegisterBatchWithOptions(event HookName, singleFn HookFun
 // RegisterSourced adds a hook and records which plugin registered it, so a
 // malformed return can be blamed on the right plugin (issue #1179), and that
 // plugin's file, which its name alone can't tell: inject.js and inject.ts are
-// both named inject (issue #1542). batchFn and scope may be nil.
+// both named inject (issue #1557). batchFn and scope may be nil.
 func (r *HookRegistry) RegisterSourced(event HookName, source, file string, fn HookFunc, batchFn BatchHookFunc, scope *HookScope, priority int) {
 	r.insertHook(event, priorityHook{fn: fn, batchFn: batchFn, priority: priority, scope: scope, source: source, file: file})
 }
@@ -218,6 +218,25 @@ func (r *HookRegistry) ScopeFor(event HookName) []*HookScope {
 		scopes[i] = h.scope
 	}
 	return scopes
+}
+
+// FilesFor returns the file of the plugin that registered each hook on the
+// event, from the project root with forward slashes, in priority order, the
+// order RunEachWithTimeout calls them in. A hook registered without a file
+// gives its source instead. Returns nil when no hooks are registered.
+func (r *HookRegistry) FilesFor(event HookName) []string {
+	hooks := r.hooks[event]
+	if len(hooks) == 0 {
+		return nil
+	}
+	files := make([]string, len(hooks))
+	for i, h := range hooks {
+		files[i] = h.file
+		if h.file == "" {
+			files[i] = h.source
+		}
+	}
+	return files
 }
 
 // pagelessHooks are hooks whose payload does not contain pages.

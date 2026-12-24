@@ -55,6 +55,12 @@ tags: ["blog"]
 
 Every page under `content/blog/` inherits these values. A page's own front matter can override any of them.
 
+`slug` is the exception: it can only be set in a page's own front matter. In a `_data.yaml` it has no effect, and the build warns about it:
+
+```text
+warning: slug in content/blog/_data.yaml has no effect: a page's slug comes from its own front matter, its title or its file name
+```
+
 `alloy dev` picks up a `_data.yaml` edit without a restart: adding, changing or deleting one re-renders every page in that folder and its subfolders.
 
 ### Inheritance across directories
