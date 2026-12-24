@@ -164,6 +164,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		loc = nil
 	}
 	sitetime.Set(loc)
+	// Every build and rebuild filters pages against the same time, and
+	// templates see it as "now" (issue #1554).
+	sitetime.SetNow(cfg.Datetime)
 
 	// Intentional mutation: downstream code (resolveDir, layout resolution,
 	// output writing, cache persistence) reads cfg.ProjectRoot pervasively.
@@ -455,7 +458,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 
 		// Lifecycle filter
-		batchPages = content.FilterByLifecycle(batchPages, time.Now(), cfg.IncludeDrafts)
+		batchPages = content.FilterByLifecycle(batchPages, sitetime.Now(), cfg.IncludeDrafts)
 
 		plRenderer := newPermalinkRenderer(engine)
 
