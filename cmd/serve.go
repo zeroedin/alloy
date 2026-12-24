@@ -228,6 +228,7 @@ func newServeCommand() *cobra.Command {
 				} else if err := pipeline.CheckOutput(cfg); err != nil {
 					// A copied file can have a value that a source sends in
 					// its headers. A build checks that itself (issue #1559).
+					pipeline.WriteBuildErrors(cfg.ProjectRoot, err)
 					fail(err)
 					return
 				}
