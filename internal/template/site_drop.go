@@ -29,22 +29,16 @@ func NewSitePages() *SitePages {
 }
 
 // templateMaps returns the template map of each of pages, built once for
-// the same list of pages. A list that starts with the pages of the last one,
-// as when a language's taxonomy pages are added to it, reuses their maps.
+// the same list of pages.
 func (s *SitePages) templateMaps(pages []*content.Page) []interface{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.list != nil && samePages(s.pages, pages) {
 		return s.list
 	}
-	reused := 0
-	if s.list != nil && startsWith(pages, s.pages) {
-		reused = len(s.pages)
-	}
 	list := make([]interface{}, len(pages))
-	copy(list, s.list[:reused])
-	for i := reused; i < len(pages); i++ {
-		list[i] = pages[i].ToTemplateMap()
+	for i, p := range pages {
+		list[i] = p.ToTemplateMap()
 	}
 	s.pages, s.list = pages, list
 	return list
@@ -54,19 +48,6 @@ func (s *SitePages) templateMaps(pages []*content.Page) []interface{} {
 // same backing array.
 func samePages(a, b []*content.Page) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
-}
-
-// startsWith reports whether pages begins with the pages of prefix.
-func startsWith(pages, prefix []*content.Page) bool {
-	if len(pages) < len(prefix) {
-		return false
-	}
-	for i, p := range prefix {
-		if pages[i] != p {
-			return false
-		}
-	}
-	return true
 }
 
 // siteDrop is site in a template's context. It gives the same keys as the

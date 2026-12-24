@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
 // Collection represents a group of related pages (e.g., blog posts).
@@ -368,8 +368,7 @@ func (c *Collection) AddPage(page *content.Page) error {
 // devMode=true includes drafts; devMode=false excludes them.
 // collectionNames lists sections that are explicitly declared as collections.
 func BuildCollectionsWithMode(pages []*content.Page, permalinkCfg map[string]string, collectionNames []string, devMode bool) map[string]*Collection {
-	now := time.Now()
-	filtered := content.FilterByLifecycle(pages, now, devMode)
+	filtered := content.FilterByLifecycle(pages, sitetime.Now(), devMode)
 	return buildCollectionsIncludeAll(filtered, permalinkCfg, collectionNames)
 }
 

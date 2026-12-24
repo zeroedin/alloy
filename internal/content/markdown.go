@@ -14,6 +14,7 @@ import (
 	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+	"github.com/zeroedin/alloy/internal/builderr"
 )
 
 // HookRenderer renders a hook template with the given context variables.
@@ -680,7 +681,7 @@ func RenderMarkdownAt(source []byte, md goldmark.Markdown, firstLine int) ([]byt
 	doc := md.Parser().Parse(reader, parser.WithContext(pc))
 
 	if rec, ok := pc.Get(unterminatedRawBlockKey).(*unterminatedRawBlock); ok && rec != nil {
-		return nil, nil, rec.ErrorAt(firstLine)
+		return nil, nil, &builderr.Error{Line: rec.Line + max(firstLine, 1) - 1, Err: rec.ErrorAt(firstLine)}
 	}
 
 	var buf bytes.Buffer

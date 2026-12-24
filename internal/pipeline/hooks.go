@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/ordered"
@@ -432,7 +433,7 @@ func fireContentTransformedHooks(pages []*content.Page, hooks *plugin.HookRegist
 		validate := hookReturnValidator(wantsHTML, func(int) *content.Page { return page })
 		result, err := hooks.RunWithTimeoutValidated(plugin.OnContentTransformed, payload, validate)
 		if err != nil {
-			return fmt.Errorf("plugin hook onContentTransformed (%s): %w", page.RelPath, err)
+			return &builderr.Error{Page: pageFile(page), Err: fmt.Errorf("plugin hook onContentTransformed (%s): %w", page.RelPath, err)}
 		}
 
 		if modified, ok := toGoMap(result); ok {
@@ -586,11 +587,15 @@ func runOnPagesReady(pages []*content.Page, ps *PipelineState) ([]*content.Page,
 		}
 	}
 
+	// A page a hook adds records that hook's plugin file as its origin, the
+	// file to edit to change it (issue #1557).
+	hookFiles := ps.Hooks.FilesFor(plugin.OnPagesReady)
+
 	err := ps.Hooks.RunEachWithTimeout(plugin.OnPagesReady,
 		func(_ int, _ *plugin.HookScope) interface{} {
 			return buildPagesReadyPayload(pages, unionScope, ps.SiteData)
 		},
-		func(_ int, _ *plugin.HookScope, result interface{}) error {
+		func(i int, _ *plugin.HookScope, result interface{}) error {
 			resultMap, ok := toGoMap(result)
 			if !ok {
 				return nil
@@ -618,6 +623,7 @@ func runOnPagesReady(pages []*content.Page, ps *PipelineState) ([]*content.Page,
 						return fmt.Errorf("virtual page URL %q collides with existing page %s", vp.URL, existingPath)
 					}
 					urlIndex[vp.URL] = vp.RelPath
+					vp.Origin = hookFiles[i]
 					pages = append(pages, vp)
 				}
 				return nil
@@ -637,6 +643,7 @@ func runOnPagesReady(pages []*content.Page, ps *PipelineState) ([]*content.Page,
 						return fmt.Errorf("virtual page URL %q collides with existing page %s", vp.URL, existingPath)
 					}
 					urlIndex[vp.URL] = vp.RelPath
+					vp.Origin = hookFiles[i]
 					pages = append(pages, vp)
 				}
 				return nil
@@ -917,7 +924,7 @@ func dispatchPostRenderHooks(
 					},
 				)
 				if hookErr != nil {
-					if err := handleErr(fmt.Errorf("plugin hook onFormatRendered (%s, %s): %w", page.RelPath, format, hookErr)); err != nil {
+					if err := handleErr(&builderr.Error{Page: pageFile(page), Err: fmt.Errorf("plugin hook onFormatRendered (%s, %s): %w", page.RelPath, format, hookErr)}); err != nil {
 						return err
 					}
 				}

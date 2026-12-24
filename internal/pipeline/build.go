@@ -1,13 +1,17 @@
 package pipeline
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +30,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/static"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -137,7 +142,16 @@ type RenderContext struct {
 
 // Build runs the complete build pipeline (Phase 0 through Phase 3).
 // Pass BuildOptions to control pipeline behavior (e.g., SkipSSR for dev mode).
+// It writes .alloy/build-errors.json, whether or not the build passed.
 func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
+	result, err := runBuild(cfg, opts...)
+	if cfg.ProjectRoot != "" {
+		WriteBuildErrors(cfg.ProjectRoot, err)
+	}
+	return result, err
+}
+
+func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if len(opts) > 1 {
 		return nil, fmt.Errorf("accepts at most one BuildOptions value, got %d", len(opts))
 	}
@@ -151,6 +165,21 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	reporter := options.Reporter
 
 	config.ApplyDefaults(cfg)
+
+	// The site's time zone, for every date this build reads and shows
+	// (issue #1553). It's set on every build, so a site without the key
+	// gets UTC even after one with it.
+	loc, err := cfg.TimezoneLocation()
+	if err != nil {
+		return nil, fmt.Errorf("validation error: %w", err)
+	}
+	if cfg.Timezone == "" {
+		loc = nil
+	}
+	sitetime.Set(loc)
+	// Every build and rebuild filters pages against the same time, and
+	// templates see it as "now" (issue #1554).
+	sitetime.SetNow(cfg.Datetime)
 
 	// Intentional mutation: downstream code (resolveDir, layout resolution,
 	// output writing, cache persistence) reads cfg.ProjectRoot pervasively.
@@ -212,7 +241,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			return nil, fmt.Errorf("plugin hook onConfig: %w", err)
 		}
 		if err := applyOnConfigResult(cfg, result); err != nil {
-			return nil, fmt.Errorf("plugin hook onConfig: %w", err)
+			return nil, hookError(plugin.OnConfig, fmt.Errorf("plugin hook onConfig: %w", err))
 		}
 		hooks.SetTimeout(cfg.Plugins.Timeout)
 	}
@@ -280,14 +309,40 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			siteData = make(map[string]interface{})
 		}
 		cacheDir := resolveDir(cfg.ProjectRoot, ".alloy/fetch-cache")
+		headers, err := expandSourceHeaders(cfg)
+		if err != nil {
+			return nil, err
+		}
 		for name, src := range cfg.Sources {
+			if headers[name].missing {
+				continue // alloy dev: no data, and the warning is logged
+			}
 			var fetched interface{}
 			var fetchErr error
 			switch src.Type {
-			case "rest":
-				fetched, fetchErr = fetch.FetchRESTWithRefetch(src.URL, cacheDir, cfg.Refetch)
-			case "graphql":
-				fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query)
+			case "rest", "graphql":
+				entry := sourceCacheEntry(src)
+				if src.Cache > 0 && !cfg.Refetch {
+					if cached, found := fetch.GetCached(entry, cacheDir, src.Cache); found {
+						fetched = cached
+						break
+					}
+				}
+				if src.Type == "rest" {
+					fetched, fetchErr = fetch.FetchREST(src.URL, headers[name].headers...)
+				} else {
+					fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query, headers[name].headers...)
+				}
+				fetchErr = fetch.Redact(fetchErr, headers[name].variables)
+				if fetchErr == nil && src.Cache > 0 {
+					if variable := fetch.FindVariable(fetched, headers[name].variables); variable != "" {
+						log.Printf("warning: source %q isn't cached: its reply has the value of %s", name, variable)
+						break
+					}
+					if cacheErr := fetch.SaveCache(entry, cacheDir, fetched); cacheErr != nil {
+						log.Printf("warning: caching source %s: %v", name, cacheErr)
+					}
+				}
 			case "plugin":
 				if !cfg.Refetch && src.Cache > 0 {
 					if cached, found := fetch.GetCachedPluginSource(src.Plugin, cacheDir, src.Cache); found {
@@ -308,15 +363,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 					}
 				}
 			default:
-				log.Printf("warning: unknown source type %q for %s", src.Type, name)
-				continue
+				return nil, fmt.Errorf("source %q: unknown type %q: use rest, graphql or plugin", name, src.Type)
 			}
 			if fetchErr != nil {
 				if src.Type == "plugin" {
 					return nil, fmt.Errorf("source %q (plugin %q): %w", name, src.Plugin, fetchErr)
 				}
-				log.Printf("warning: fetching source %s: %v", name, fetchErr)
-				continue
+				// A page that reads the source would render with nothing
+				// there, so the build stops (issue #1576).
+				return nil, fmt.Errorf("source %q: %w", name, fetchErr)
 			}
 			key := src.As
 			if key == "" {
@@ -442,7 +497,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 
 		// Lifecycle filter
-		batchPages = content.FilterByLifecycle(batchPages, time.Now(), cfg.IncludeDrafts)
+		batchPages = content.FilterByLifecycle(batchPages, sitetime.Now(), cfg.IncludeDrafts)
 
 		plRenderer := newPermalinkRenderer(engine)
 
@@ -461,7 +516,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				url, err := resolvePagePermalink(page, ps, plRenderer, origRelPath)
 				page.RelPath = origRelPath
 				if err != nil {
-					return nil, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err)
+					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
 				if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
 					page.URL = url
@@ -471,7 +526,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			} else {
 				url, err := resolvePagePermalink(page, ps, plRenderer)
 				if err != nil {
-					return nil, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err)
+					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
 				page.URL = url
 			}
@@ -790,6 +845,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				return nil, fmt.Errorf("copying passthrough files: %w", err)
 			}
 		}
+		if err := CheckOutput(cfg); err != nil {
+			return nil, err
+		}
 		timer.Stop()
 		r := &BuildResult{
 			OutputDir:    cfg.Build.Output,
@@ -804,6 +862,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			OutputClaims: outputEntries,
 			CopyOrigins:  copyOrigins,
 		}
+		writePageManifest(cfg.ProjectRoot, nil)
 		return r, nil
 	}
 
@@ -824,15 +883,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		if returnedPages, ok := contentResult.([]interface{}); ok {
 			inputLen := len(contentPayload)
 			if len(returnedPages) > inputLen {
-				return nil, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnContentLoaded, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen))
 			}
 			if len(returnedPages) < inputLen {
-				return nil, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnContentLoaded, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen))
 			}
 			// Each entry goes to the page with its path and url (issue #1391).
 			matches, err := matchHookEntries(pages, pagePayloadKeys(contentPayload), returnedPages)
 			if err != nil {
-				return nil, fmt.Errorf("plugin hook onContentLoaded: %w", err)
+				return nil, hookError(plugin.OnContentLoaded, fmt.Errorf("plugin hook onContentLoaded: %w", err))
 			}
 			for n, rp := range returnedPages {
 				applyContentLoadedEntry(pages[matches[n]], rp)
@@ -849,15 +908,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		if returnedPages, ok := cascadeResult.([]interface{}); ok {
 			inputLen := len(cascadePayload)
 			if len(returnedPages) > inputLen {
-				return nil, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnDataCascadeReady, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen))
 			}
 			if len(returnedPages) < inputLen {
-				return nil, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnDataCascadeReady, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen))
 			}
 			// Each entry goes to the page with its path and url (issue #1391).
 			matches, err := matchHookEntries(pages, cascadePayloadKeys(cascadePayload), returnedPages)
 			if err != nil {
-				return nil, fmt.Errorf("plugin hook onDataCascadeReady: %w", err)
+				return nil, hookError(plugin.OnDataCascadeReady, fmt.Errorf("plugin hook onDataCascadeReady: %w", err))
 			}
 			for n, rp := range returnedPages {
 				applyCascadeEntry(pages[matches[n]], rp)
@@ -900,6 +959,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	layoutCache := make(map[string]tmpl.Template)
 	// A new list for this pass: the hooks above may have changed pages.
 	layoutSitePages := tmpl.NewSitePages()
+	// Added to pages after the loop: site.pages has no taxonomy pages, in any
+	// language (issue #1573).
+	var taxonomyPages []*content.Page
 	for _, batch := range batches {
 		rc := &RenderContext{
 			Cfg:            cfg,
@@ -925,7 +987,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				// A layout the page names (front matter or _data.yaml
 				// cascade) that doesn't exist fails the build (issue #1296).
 				if namesLayout(page) {
-					return nil, err
+					return nil, pageError(page, err)
 				}
 				layoutPageIdx++
 				if reporter != nil {
@@ -963,9 +1025,10 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			if err != nil {
 				return nil, err
 			}
-			pages = append(pages, taxPages...)
+			taxonomyPages = append(taxonomyPages, taxPages...)
 		}
 	}
+	pages = append(pages, taxonomyPages...)
 	reportEndStage(reporter)
 
 	// Wait for worker pool before dispatching hooks.
@@ -1156,6 +1219,11 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 
 	reportEndStage(reporter)
 
+	timer.Start("Output check")
+	if err := CheckOutput(cfg); err != nil {
+		return nil, err
+	}
+
 	timer.Stop()
 
 	result := &BuildResult{
@@ -1182,6 +1250,28 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if _, err := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); err != nil {
 		return nil, fmt.Errorf("plugin hook onBuildComplete: %w", err)
 	}
+
+	// List each page this build made, with the file it came from, in
+	// .alloy/page-manifest.json (issue #1557). A failed build returned
+	// above, so the last good manifest stays in place.
+	var manifestLangs []string
+	if multiLang {
+		manifestLangs = langCodes
+	}
+	manifest := manifestPages(cfg, pages, manifestLangs, layoutsDir, permalinkCfg)
+	if engine != nil {
+		for i := range batches {
+			if batches[i].taxonomies == nil {
+				continue
+			}
+			var taxLangCtx *i18n.LanguageContext
+			if multiLang {
+				taxLangCtx = &batches[i].ctx
+			}
+			manifest = append(manifest, taxonomyManifestPages(cfg, batches[i].taxonomies, taxLangCtx, layoutsDir)...)
+		}
+	}
+	writePageManifest(cfg.ProjectRoot, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {
@@ -1279,6 +1369,14 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 		}
 	}
 
+	// A page whose URL wasn't resolved here, such as one onPagesReady
+	// added, gets its slug now, so lists of pages have it (issue #1569).
+	for _, page := range pages {
+		if page.Slug == "" {
+			page.Slug = permalink.ResolveSlug(page)
+		}
+	}
+
 	bc := &batchContext{}
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
@@ -1308,6 +1406,12 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 		lookupPath = cascadeLookupPath[0]
 	}
 	pageCascade := cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, lookupPath)
+	// page.slug is the :slug token's value (issue #1569), so it's worked out
+	// here, from what the URL is worked out from, before directory data is
+	// merged in.
+	if page.Slug == "" {
+		page.Slug = permalink.ResolveSlug(page)
+	}
 	return permalink.ResolveFromCascade(page, pageCascade, renderer)
 }
 
@@ -1579,4 +1683,22 @@ func formatConflicts(conflicts []validation.Conflict) error {
 	}
 	b.WriteString("\nResolve by renaming one source, adjusting a passthrough \"to\" path, or removing one source.")
 	return errors.New(b.String())
+}
+
+// sourceCacheEntry names a rest or graphql source's entry in
+// .alloy/fetch-cache/: its type, then a hash of the type, URL, endpoint,
+// query and headers as written, so with the names of the headers' variables
+// and not their values. The name is safe as a file name on every platform,
+// and a change to any of them starts a new entry (issue #1560).
+func sourceCacheEntry(src *config.SourceConfig) string {
+	h := sha256.New()
+	parts := []string{src.Type, src.URL, src.Endpoint, src.Query}
+	for _, name := range slices.Sorted(maps.Keys(src.Headers)) {
+		parts = append(parts, name, src.Headers[name])
+	}
+	for _, part := range parts {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return src.Type + "-" + hex.EncodeToString(h.Sum(nil))
 }
