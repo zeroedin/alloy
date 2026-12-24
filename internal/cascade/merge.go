@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
 // DeepMerge merges overlay into base following Alloy's rules:
@@ -87,9 +87,11 @@ func LoadDirectoryCascade(contentDir string) (map[string]map[string]interface{},
 			return err
 		}
 		var data map[string]interface{}
-		if err := yaml.Unmarshal(b, &data); err != nil {
+		// Dates without an offset are read in the site's zone (issue #1553).
+		if err := sitetime.UnmarshalYAML(b, &data); err != nil {
 			return err
 		}
+		sitetime.InZone(data)
 
 		dir := filepath.Dir(path)
 		rel, err := filepath.Rel(filepath.Dir(contentDir), dir)
