@@ -4146,6 +4146,14 @@ Starts the development server with live reload. Phase 1 only, in-memory, drafts 
 5. Print startup message: `Serving at http://localhost:<actual-port>` (always shows the actual port, which may differ from `--port` if auto-increment kicked in).
 6. Block until interrupted (Ctrl+C).
 
+**Live reload behind an HTTPS proxy (issue #1556).** `alloy dev` serves plain HTTP and handles no certificates, but a reverse proxy, a tunnel or a hosted development environment can put HTTPS in front of it, so the page the browser sees is `https://`. Browsers block a `ws://` WebSocket from an `https://` page: the constructor throws, and the page never reloads. The live-reload script injected into each page (and into the 404 overlay page, issue #1316) therefore connects with the scheme that matches the page:
+
+- **`wss://` when `location.protocol` is `https:`,** to `location.host`, port included. The proxy takes the `wss://` connection and passes it on to `alloy dev` as a plain WebSocket.
+- **`ws://` otherwise,** as before. On `http://localhost` nothing changes.
+- **Reloading is unchanged:** a `{"type":"reload"}` message reloads the page, and so does a dropped connection, after a second.
+
+The proxy has to pass WebSocket connections to `/_alloy/ws` through. `wsUpgrader` accepts any origin, so a proxied connection isn't refused for its `Origin` header. The `alloy dev` docs say that it works behind an HTTPS proxy and that the proxy must pass WebSocket connections through.
+
 #### `alloy serve`
 
 Starts the production server. Same pipeline as `alloy build` but keeps serving with file watching. Writes to `_site/`, runs SSR if configured, excludes drafts.
