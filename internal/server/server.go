@@ -147,9 +147,11 @@ var wsUpgrader = websocket.Upgrader{
 }
 
 // liveReloadScript is the JavaScript injected before </body> in dev mode
-// to establish a WebSocket connection for live reload.
+// to establish a WebSocket connection for live reload. It connects with
+// wss:// on an https: page, so it works behind an HTTPS proxy (issue
+// #1556): a browser blocks ws:// from an https: page.
 const liveReloadScript = `<script>
-(function(){var ws=new WebSocket("ws://"+location.host+"/_alloy/ws");ws.onmessage=function(e){var d=JSON.parse(e.data);if(d.type==="reload")location.reload()};ws.onclose=function(){setTimeout(function(){location.reload()},1000)}})();
+(function(){var ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/_alloy/ws");ws.onmessage=function(e){var d=JSON.parse(e.data);if(d.type==="reload")location.reload()};ws.onclose=function(){setTimeout(function(){location.reload()},1000)}})();
 </script>`
 
 func (s *Server) startOnAddr(addr string) error {
