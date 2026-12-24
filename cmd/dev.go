@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/fileutil"
@@ -396,11 +397,10 @@ func newDevCommand() *cobra.Command {
 				if needsRestart {
 					if err := registry.RestartNodeRuntimes(); err != nil {
 						log.Printf("warning: restarting Node bridge: %v", err)
-						pipeline.WriteBuildErrors(cfg.ProjectRoot, err)
-						check.rebuildErrs = []error{err}
-						srv.Overlay().SetErrors([]server.BuildError{
-							overlayError(cfg, err, "runtime restart"),
-						})
+						var shown []server.BuildError
+						check.rebuildErrs, shown = rebuildErrors(cfg, err, ps.RecheckData(cfg), "runtime restart")
+						pipeline.WriteBuildErrors(cfg.ProjectRoot, check.rebuildErrs...)
+						srv.Overlay().SetErrors(shown)
 						srv.BroadcastReload()
 						return
 					}
@@ -410,9 +410,11 @@ func newDevCommand() *cobra.Command {
 					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter}); err != nil {
 						fullBuildFailed = true
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
-						srv.Overlay().SetErrors([]server.BuildError{
-							overlayError(cfg, err, "rebuild"),
-						})
+						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "rebuild")
+						if len(errs) > 1 { // Build has written the first
+							pipeline.WriteBuildErrors(cfg.ProjectRoot, errs...)
+						}
+						srv.Overlay().SetErrors(shown)
 					} else {
 						fullBuildFailed = false
 						check.rebuildErrs = nil
@@ -479,13 +481,12 @@ func newDevCommand() *cobra.Command {
 						changedFiles = append(changedFiles, filepath.ToSlash(filepath.Clean(dp)))
 					}
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
-						check.rebuildErrs = []error{err}
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
+						var shown []server.BuildError
+						check.rebuildErrs, shown = rebuildErrors(cfg, err, ps.DataError(), "rebuild")
 						// A file with a leaked value is still in the output,
 						// or this batch copied one.
-						srv.Overlay().SetErrors(append([]server.BuildError{
-							overlayError(cfg, err, "rebuild"),
-						}, check.errors()...))
+						srv.Overlay().SetErrors(append(shown, check.errors()...))
 					} else {
 						if incrResult != nil && incrResult.Cache != nil {
 							previousCache = incrResult.Cache
@@ -505,6 +506,13 @@ func newDevCommand() *cobra.Command {
 							}
 							for _, e := range incrResult.Errors {
 								if e == nil {
+									continue
+								}
+								// A broken data file, which the rebuild has
+								// logged: the pages keep the last good data
+								// (issue #1608).
+								if e == ps.DataError() {
+									claimErrs = append(claimErrs, overlayError(cfg, e, dataStage))
 									continue
 								}
 								log.Printf("warning: %v", e)
@@ -571,11 +579,27 @@ func newDevCommand() *cobra.Command {
 	return cmd
 }
 
-// The stages of errors that a copied file can cause, without a rebuild.
+// The stages of errors that don't fail a rebuild. A copied file can cause the
+// first two without one.
 const (
 	conflictStage = "output path conflict"
 	secretStage   = "output check"
+	dataStage     = "data files"
 )
+
+// rebuildErrors returns err, which failed a rebuild at stage, and how the
+// overlay shows it. When a data file was broken before and still is, that
+// error, dataErr, comes after it: fixing err doesn't fix the file
+// (issue #1608).
+func rebuildErrors(cfg *config.Config, err, dataErr error, stage string) ([]error, []server.BuildError) {
+	errs, shown := []error{err}, []server.BuildError{overlayError(cfg, err, stage)}
+	isDataErr := builderr.Describe(err, cfg.ProjectRoot).Stage == builderr.StageData
+	if dataErr != nil && !isDataErr {
+		errs = append(errs, dataErr)
+		shown = append(shown, overlayError(cfg, dataErr, dataStage))
+	}
+	return errs, shown
+}
 
 // outputCheck looks for the values that sources send in their headers in the
 // output, after a copy or a rebuild that isn't a full build, which checks it
