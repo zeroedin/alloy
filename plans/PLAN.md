@@ -1046,6 +1046,8 @@ All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
 
+**A source that fails to fetch fails the build (issue #1576).** A source whose data the build doesn't get stops the build, whatever its type, as a `plugin` source already did: a `rest` or `graphql` source that can't be fetched (an HTTP error status, for example), and a `graphql` response with a non-empty `errors` array, with or without `data`. The error names the source (`source "gq": …`), and for GraphQL includes the server's messages. Nothing is cached for it, so the next build fetches it again. Before #1576, `rest` and `graphql` failures printed `warning: fetching source <name>: …` and the build went on without the data, and a GraphQL response with `errors` was used as if it were good. A `minor` changeset with a migration note: a build that passed with a failing source now fails.
+
 ### Dev Mode Behavior
 
 - **Cache-first** — never refetch unless TTL has expired
