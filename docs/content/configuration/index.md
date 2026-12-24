@@ -31,6 +31,8 @@ When `true`, Alloy checks GitHub Releases for a newer version each time `alloy d
 
 Alloy caches the result at `~/.config/alloy/update-check.json` (respects `XDG_CONFIG_HOME`) for 24 hours. Within that window, Alloy reads the cache instead of making a network request. Running `alloy version --check` queries GitHub immediately and overwrites the cache, resetting the 24-hour TTL.
 
+To turn the check off for one run without editing the config, pass [`--no-update-check`](/cli/#passive-update-notifications).
+
 ```yaml
 updateCheck: true
 ```

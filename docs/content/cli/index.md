@@ -157,6 +157,14 @@ updateCheck: true
 
 Alloy caches the result for 24 hours at `~/.config/alloy/update-check.json` (respects `XDG_CONFIG_HOME`) and runs the check in the background without blocking server startup. `alloy build` never checks for updates. Update checking defaults to off.
 
+To turn the check off for one run, whatever the config says, pass `--no-update-check`:
+
+```bash
+alloy dev --no-update-check
+```
+
+Use it where a request to GitHub at startup isn't wanted, or where you can't edit the site's config, such as hosted previews and scripts. With it, Alloy makes no request and doesn't read or write its update cache. Every command takes the flag, so a script can pass it to any of them. `alloy version --check` still checks.
+
 ### `alloy help`
 
 Prints usage information for all commands and flags.
@@ -170,6 +178,7 @@ Prints usage information for all commands and flags.
 | `--output` | `-o` | Output directory (default: `_site`) | all |
 | `--verbose` | `-v` | Verbose per-file logging | all |
 | `--quiet` | `-q` | Suppress all output except errors | all |
+| `--no-update-check` | | Turn off the update check for this run | all |
 | `--port` | `-p` | Server port (default: 3000) | dev, serve |
 | `--no-drafts` | | Hide draft content (drafts visible by default) | dev |
 | `--refetch` | | Bypass source cache TTL, fetch fresh data | dev, serve |
