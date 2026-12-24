@@ -83,7 +83,7 @@ type BuildResult struct {
 	PagesRendered       []string                     // source paths of pages that were rendered
 	RenderedContent     map[string]string            // page key → final rendered HTML (RelPath for regular pages, URL for generated pages)
 	FormatContent       map[string]map[string]string // page key → format → rendered content (non-HTML format bodies, issue #1102)
-	ContentPassthroughs []string                     // relative paths of non-content files copied from content/ to output
+	ContentPassthroughs []string                     // output paths of non-content files copied from content/
 	StageTimings        []StageTiming                // per-stage durations (populated when BuildOptions.Profile is true)
 	Cache               *cache.Cache                 // in-memory cache with content hashes for incremental rebuild (issue #639)
 	SiteData            map[string]interface{}       // enriched site data (data files + external sources + hooks)
@@ -462,7 +462,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	var batches []langBatch
 	var pages []*content.Page
 	var rendered []string
-	var contentPassthroughs []string
+	var contentPassthroughs []static.PlannedCopy
 
 	// ── Pass 1a: discover + prepare per batch (steps 3-9) ──
 	timer.Start("Pass 1a: discovery+collections")
@@ -488,7 +488,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			}
 			return nil, fmt.Errorf("content discovery (%s): %w", lc.Code, err)
 		}
-		contentPassthroughs = append(contentPassthroughs, batchPassthroughs...)
+		contentPassthroughs = append(contentPassthroughs,
+			planContentFiles(batchContentDir, i18n.OutputPrefix(lc.Code, lc.Root), batchPassthroughs)...)
 
 		// Set lang + prefix RelPath for multi-language translation linking.
 		// Single-language builds skip this to avoid injecting i18n context
@@ -1177,15 +1178,13 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 
 	// Copy content-colocated passthrough files (depends on content discovery)
-	if len(contentPassthroughs) > 0 {
-		for _, relPath := range contentPassthroughs {
-			src := filepath.Join(contentDir, relPath)
-			dst := filepath.Join(outputDir, relPath)
-			if err := fileutil.CopyFile(src, dst); err != nil {
-				reportEndStage(reporter)
-				return nil, fmt.Errorf("copying content passthrough %s: %w", relPath, err)
-			}
+	var contentPassthroughPaths []string
+	for _, f := range contentPassthroughs {
+		if err := fileutil.CopyFile(f.Src, filepath.Join(outputDir, f.Rel)); err != nil {
+			reportEndStage(reporter)
+			return nil, fmt.Errorf("copying content passthrough %s: %w", f.Rel, err)
 		}
+		contentPassthroughPaths = append(contentPassthroughPaths, f.Rel)
 	}
 	reportEndStage(reporter)
 
@@ -1242,7 +1241,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		PagesRendered:       rendered,
 		RenderedContent:     renderedContent,
 		FormatContent:       formatContent,
-		ContentPassthroughs: contentPassthroughs,
+		ContentPassthroughs: contentPassthroughPaths,
 		StageTimings:        timer.Timings(),
 		Cache:               buildCache,
 		SiteData:            siteData,
@@ -1287,6 +1286,16 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 
 	return result, nil
+}
+
+// planContentFiles pairs each non-content file that discovery found in dir with
+// its place in the output, where prefix is the language's (issue #1655).
+func planContentFiles(dir, prefix string, rels []string) []static.PlannedCopy {
+	files := make([]static.PlannedCopy, 0, len(rels))
+	for _, rel := range rels {
+		files = append(files, static.PlannedCopy{Src: filepath.Join(dir, rel), Rel: prefix + rel})
+	}
+	return files
 }
 
 // BuildWithContent runs the pipeline with injected content for testing.
