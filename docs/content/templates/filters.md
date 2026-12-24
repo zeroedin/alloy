@@ -66,7 +66,7 @@ The `date` filter formats dates with Ruby's `strftime` directives, as Shopify Li
 </time>
 ```
 
-It accepts a date from front matter or a string such as `2026-04-10` or `2026-04-10 14:30:00`. `date` with no format fails the build:
+It accepts a date from front matter or a string such as `2026-04-10` or `2026-04-10 14:30:00`, and shows it in the site's [`timezone`](/configuration/#timezone). `date` with no format fails the build:
 
 ```text
 Error: template rendering: liquid render error in index.html: Liquid error: wrong number of arguments (given 1, expected 2)

@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -26,6 +28,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/static"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -151,6 +154,21 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	reporter := options.Reporter
 
 	config.ApplyDefaults(cfg)
+
+	// The site's time zone, for every date this build reads and shows
+	// (issue #1553). It's set on every build, so a site without the key
+	// gets UTC even after one with it.
+	loc, err := cfg.TimezoneLocation()
+	if err != nil {
+		return nil, fmt.Errorf("validation error: %w", err)
+	}
+	if cfg.Timezone == "" {
+		loc = nil
+	}
+	sitetime.Set(loc)
+	// Every build and rebuild filters pages against the same time, and
+	// templates see it as "now" (issue #1554).
+	sitetime.SetNow(cfg.Datetime)
 
 	// Intentional mutation: downstream code (resolveDir, layout resolution,
 	// output writing, cache persistence) reads cfg.ProjectRoot pervasively.
@@ -284,10 +302,24 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			var fetched interface{}
 			var fetchErr error
 			switch src.Type {
-			case "rest":
-				fetched, fetchErr = fetch.FetchRESTWithRefetch(src.URL, cacheDir, cfg.Refetch)
-			case "graphql":
-				fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query)
+			case "rest", "graphql":
+				entry := sourceCacheEntry(src)
+				if src.Cache > 0 && !cfg.Refetch {
+					if cached, found := fetch.GetCached(entry, cacheDir, src.Cache); found {
+						fetched = cached
+						break
+					}
+				}
+				if src.Type == "rest" {
+					fetched, fetchErr = fetch.FetchREST(src.URL)
+				} else {
+					fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query)
+				}
+				if fetchErr == nil && src.Cache > 0 {
+					if cacheErr := fetch.SaveCache(entry, cacheDir, fetched); cacheErr != nil {
+						log.Printf("warning: caching source %s: %v", name, cacheErr)
+					}
+				}
 			case "plugin":
 				if !cfg.Refetch && src.Cache > 0 {
 					if cached, found := fetch.GetCachedPluginSource(src.Plugin, cacheDir, src.Cache); found {
@@ -308,15 +340,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 					}
 				}
 			default:
-				log.Printf("warning: unknown source type %q for %s", src.Type, name)
-				continue
+				return nil, fmt.Errorf("source %q: unknown type %q: use rest, graphql or plugin", name, src.Type)
 			}
 			if fetchErr != nil {
 				if src.Type == "plugin" {
 					return nil, fmt.Errorf("source %q (plugin %q): %w", name, src.Plugin, fetchErr)
 				}
-				log.Printf("warning: fetching source %s: %v", name, fetchErr)
-				continue
+				// A page that reads the source would render with nothing
+				// there, so the build stops (issue #1576).
+				return nil, fmt.Errorf("source %q: %w", name, fetchErr)
 			}
 			key := src.As
 			if key == "" {
@@ -442,7 +474,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 
 		// Lifecycle filter
-		batchPages = content.FilterByLifecycle(batchPages, time.Now(), cfg.IncludeDrafts)
+		batchPages = content.FilterByLifecycle(batchPages, sitetime.Now(), cfg.IncludeDrafts)
 
 		plRenderer := newPermalinkRenderer(engine)
 
@@ -1302,6 +1334,14 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 		}
 	}
 
+	// A page whose URL wasn't resolved here, such as one onPagesReady
+	// added, gets its slug now, so lists of pages have it (issue #1569).
+	for _, page := range pages {
+		if page.Slug == "" {
+			page.Slug = permalink.ResolveSlug(page)
+		}
+	}
+
 	bc := &batchContext{}
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
@@ -1331,6 +1371,12 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 		lookupPath = cascadeLookupPath[0]
 	}
 	pageCascade := cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, lookupPath)
+	// page.slug is the :slug token's value (issue #1569), so it's worked out
+	// here, from what the URL is worked out from, before directory data is
+	// merged in.
+	if page.Slug == "" {
+		page.Slug = permalink.ResolveSlug(page)
+	}
 	return permalink.ResolveFromCascade(page, pageCascade, renderer)
 }
 
@@ -1602,4 +1648,17 @@ func formatConflicts(conflicts []validation.Conflict) error {
 	}
 	b.WriteString("\nResolve by renaming one source, adjusting a passthrough \"to\" path, or removing one source.")
 	return errors.New(b.String())
+}
+
+// sourceCacheEntry names a rest or graphql source's entry in
+// .alloy/fetch-cache/: its type, then a hash of the type, URL, endpoint and
+// query as written. The name is safe as a file name on every platform, and
+// a change to any of them starts a new entry (issue #1560).
+func sourceCacheEntry(src *config.SourceConfig) string {
+	h := sha256.New()
+	for _, part := range []string{src.Type, src.URL, src.Endpoint, src.Query} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return src.Type + "-" + hex.EncodeToString(h.Sum(nil))
 }

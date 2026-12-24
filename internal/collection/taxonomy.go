@@ -82,8 +82,11 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 
 	// Index page at /<taxonomy-name>/
 	indexURL := "/" + taxonomy.Name + "/"
+	// Each taxonomy page has its slug, the one its URL uses, so lists of
+	// pages have it too (issue #1569).
 	indexPage := &content.Page{
 		URL:  indexURL,
+		Slug: taxonomy.Name,
 		Kind: "taxonomy",
 		FrontMatter: map[string]interface{}{
 			"title": taxonomy.Name,
@@ -101,6 +104,7 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 
 		termPage := &content.Page{
 			URL:  termURL,
+			Slug: termSlug,
 			Kind: "taxonomy_term",
 			FrontMatter: map[string]interface{}{
 				"title": term,

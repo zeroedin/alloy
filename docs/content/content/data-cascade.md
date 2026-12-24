@@ -55,6 +55,12 @@ tags: ["blog"]
 
 Every page under `content/blog/` inherits these values. A page's own front matter can override any of them.
 
+`slug` is the exception: it can only be set in a page's own front matter. In a `_data.yaml` it has no effect, and the build warns about it:
+
+```text
+warning: slug in content/blog/_data.yaml has no effect: a page's slug comes from its own front matter, its title or its file name
+```
+
 `alloy dev` picks up a `_data.yaml` edit without a restart: adding, changing or deleting one re-renders every page in that folder and its subfolders.
 
 ### Inheritance across directories
@@ -129,9 +135,9 @@ So memory grows with the number of top-level keys, not with the size of the data
 
 ## Plugin hooks
 
-Plugins can mutate page data at three points during the build. Unlike the cascade levels above, hooks do not deep-merge -- they replace the page's front matter with whatever the plugin returns. These are advanced use cases; most sites only need the three cascade levels.
+Plugins can add pages before the build sorts them into lists, and change page data at two points after. Unlike the cascade levels above, hooks do not deep-merge -- `onContentTransformed` and `onContentLoaded` replace the page's front matter with whatever the plugin returns. These are advanced use cases; most sites only need the three cascade levels.
 
-**`onPagesReady`**: Fires before taxonomy collection. Plugins can inject virtual pages or modify front matter. Data set here participates in taxonomy grouping.
+**`onPagesReady`**: Fires before taxonomy collection. Plugins can add virtual pages, and the front matter they give them takes part in taxonomy grouping. It can't change a page that's already there. A page joins tag and collection lists by its own front matter, so to move it to another list, change its file. To change what an existing page shows, use `onContentTransformed` or `onContentLoaded`: they run after the lists are built, so a change there doesn't move the page.
 
 **`onContentTransformed`**: Fires after Markdown rendering, per-page. Plugins can modify a page's front matter, rendered HTML, and TOC data.
 
