@@ -1049,7 +1049,7 @@ All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk
 **Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
 
 - **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
-- **A source without `cache` is fetched on every build,** as all three types are in practice today, and nothing is written for it.
+- **A source without `cache` is fetched on every build,** as all three types are in practice today, and nothing is written for it. `cache: 0` or a negative `cache` works the same way.
 - **An entry's identity** is a hash of the source's type, its URL or endpoint, its query, and its headers as written in the config (issue #1559): a header value such as `Bearer ${WEATHER_KEY}` counts with the variable's name, never its value, so no secret reaches the cache's file names or contents. So:
   - two sources never share an entry by mistake: two `graphql` sources with the same endpoint and different queries, or (with #1559) the same URL and different headers, get separate entries;
   - changing the address or query starts a new entry, so the old address's data isn't served;
