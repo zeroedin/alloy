@@ -21,7 +21,7 @@ Both `title` and `baseURL` are required. Other fields default to sensible values
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `title` | string | — (required) | Site title. Available in templates as `site.title`. |
-| `baseURL` | string | — (required) | Full URL including protocol. Used by `absolute_url` filter and sitemap generation. |
+| `baseURL` | string | — (required) | Full URL including protocol. Used by the `url` and `absolute_url` filters and sitemap generation. [`--base-url`](/cli/#--base-url-flag) overrides it for one run. |
 | `language` | string | `"en"` | Default site language code. Available as `site.language`. |
 | `updateCheck` | boolean | `false` | Check for newer Alloy versions when `alloy dev` or `alloy serve` starts. See below. |
 
