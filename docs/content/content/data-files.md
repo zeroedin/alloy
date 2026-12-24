@@ -319,7 +319,7 @@ To fetch every source now and save fresh copies, add `--refetch`:
 alloy build --refetch
 ```
 
-`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result.
+`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result. A multilingual site is different: with [`languages`](/configuration/#languages) in the config, every rebuild in `alloy dev` is a full one.
 
 ### When a source fails
 
