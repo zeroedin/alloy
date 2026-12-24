@@ -10,7 +10,10 @@ Error: source "weather": fetch HTTP 503 from http://localhost:4000/weather.json
 
 A GraphQL response with an `errors` array fails the build too, even when it also has some of the data. The error includes the server's messages. Before, Alloy used whatever data came back, without a warning. A failed response is never cached, so the next build fetches the source again.
 
-**Migration:** a build that passed with a failing source now fails. The error names the source to fix. While a source is down, `alloy serve` doesn't start, and `alloy dev` starts but shows the error instead of the site.
+**Migration:** a build that passed with a failing source now fails. The error names the source to fix. While a source is down:
+
+- `alloy serve` doesn't start. A running `alloy serve` fetches its sources again on each rebuild, so it stops with the error the next time a file changes. Start it again once the source is back.
+- `alloy dev` starts, but shows the error instead of the site. Once the source is back, the next file change builds the site.
 
 If your site should still build without the data, fetch it in a [plugin source](https://alloyssg.dev/plugins/node/#data-source-plugins) that catches the error:
 
