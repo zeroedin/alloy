@@ -62,6 +62,9 @@ func newServeCommand() *cobra.Command {
 			if err := config.Validate(cfg); err != nil {
 				return err
 			}
+			if err := applyBaseURLFlag(cmd, cfg); err != nil {
+				return err
+			}
 
 			// Check for another running alloy instance (issue #1094)
 			if warnings := server.CheckAndWarnLockfile(cfg.ProjectRoot); len(warnings) > 0 {
@@ -254,6 +257,7 @@ func newServeCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringP("port", "p", "3000", "Port to serve on")
+	addBaseURLFlag(cmd)
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
 
 	return cmd

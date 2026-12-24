@@ -59,7 +59,7 @@ func ResolveTokens(pattern string, page *content.Page) string {
 
 	// :slug - slugified title, or filename, or front matter slug
 	if strings.Contains(result, ":slug") {
-		slug := resolveSlug(page)
+		slug := ResolveSlug(page)
 		result = strings.ReplaceAll(result, ":slug", slug)
 	}
 
@@ -182,9 +182,9 @@ func buildPermalinkContext(page *content.Page) map[string]interface{} {
 	if !page.Date.IsZero() {
 		pageCtx["date"] = page.Date
 	}
-	if page.Slug != "" {
-		pageCtx["slug"] = page.Slug
-	}
+	// page.slug is the :slug token's value, with or without a front
+	// matter slug (issue #1569).
+	pageCtx["slug"] = ResolveSlug(page)
 	if page.Summary != "" {
 		pageCtx["summary"] = page.Summary
 	}
@@ -199,11 +199,12 @@ func buildPermalinkContext(page *content.Page) map[string]interface{} {
 	}
 }
 
-// resolveSlug determines the slug for a page. Priority:
+// ResolveSlug determines the slug for a page, the value of the :slug token
+// and of page.slug (issue #1569). Priority:
 // 1. Front matter slug field
 // 2. Slugified title from front matter
 // 3. Filename without extension
-func resolveSlug(page *content.Page) string {
+func ResolveSlug(page *content.Page) string {
 	// Front matter slug override
 	if page.Slug != "" {
 		return page.Slug
