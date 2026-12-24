@@ -4179,6 +4179,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
+--no-update-check  Skip the update check for this run, whatever updateCheck says (issue #1552)
 --base-url         Override baseURL for this run — alloy build, alloy dev and alloy serve (issue #1555)
 ```
 
@@ -4343,6 +4344,22 @@ Design constraints:
 - Network errors, rate limits, and timeouts are silently swallowed — the user sees nothing
 - If the user is already on the latest version, nothing is printed
 - Suppressed by `--quiet`
+- Turned off for one run by `--no-update-check`, whatever the config says (see below)
+
+**`--no-update-check` (issue #1552).** A global flag that turns the passive check off for one run. It's for runs where the person running Alloy isn't the site's author, or where a request at startup isn't wanted: hosted previews, CI, and scripts that start `alloy dev` or `alloy serve`. The config file belongs to the site, so editing it to turn the check off isn't an option there.
+
+| Config `updateCheck` | `--no-update-check` | Result |
+|---|---|---|
+| `true` | given | No check |
+| `true` | not given | Check |
+| `false` or not set | given | No check |
+| `false` or not set | not given | No check |
+
+- **With the flag, `alloy dev` and `alloy serve` make no request to GitHub, read and write no update cache, and print no "Update available" line.** It overrides the config as `--output` overrides `build.output`.
+- **It's a persistent flag on the root command,** so every command takes it and a script can pass it to any of them. Only `alloy dev` and `alloy serve` have a passive check for it to turn off: `alloy build` never checks, and on `alloy init` it does nothing.
+- **`alloy version --check` still checks.** That is an explicit check, asked for on the command line, and the flag doesn't stop it.
+- **There's no flag that turns the check on.** The config is the only way to turn it on.
+- Docs: a row in the flag table in `docs/content/cli/index.md`, and a note under `updateCheck` in `docs/content/configuration/index.md` that the flag overrides it. A `minor` changeset.
 
 **Cache:** Results are cached at `~/.config/alloy/update-check.json` (respects `XDG_CONFIG_HOME`). Cache TTL is 24 hours. `--check` always bypasses the cache for reads (always fetches from the API) but writes the result to the shared cache file. Passive checks (`alloy dev`/`alloy serve`) read the cache first and only fetch from the API when the TTL has expired, then write the result. Cache errors (corrupt JSON, permission denied) are silently ignored — treated as cache miss.
 

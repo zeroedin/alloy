@@ -128,7 +128,10 @@ func newServeCommand() *cobra.Command {
 
 			if !cfg.Quiet {
 				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
-				if cfg.UpdateCheckValue() {
+				// --no-update-check turns the check off for this run,
+				// whatever updateCheck says (issue #1552).
+				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+				if cfg.UpdateCheckValue() && !noUpdateCheck {
 					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
 				}
 			}
