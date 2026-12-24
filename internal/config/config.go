@@ -23,6 +23,7 @@ type Config struct {
 	Quiet         bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only, set via MergeFlags
 	Refetch       bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: --refetch bypasses fetch cache
 	IncludeDrafts bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: dev server includes drafts
+	Datetime      time.Time                    `yaml:"-" toml:"-" json:"-"` // CLI-only: alloy dev --datetime; zero means the current time
 	Data          DataConfig                   `yaml:"data" toml:"data" json:"data"`
 	Build         BuildConfig                  `yaml:"build" toml:"build" json:"build"`
 	Content       ContentConfig                `yaml:"content" toml:"content" json:"content"`

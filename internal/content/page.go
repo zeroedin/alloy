@@ -93,7 +93,9 @@ func (p *Page) ToTemplateMap() map[string]interface{} {
 	}
 	// A front matter slug wins over p.Slug: a content hook can change it
 	// after p.Slug was worked out (issue #1569).
-	if s, _ := m["slug"].(string); s == "" && p.Slug != "" {
+	if s := SlugText(m["slug"]); s != "" {
+		m["slug"] = s
+	} else if p.Slug != "" {
 		m["slug"] = p.Slug
 	}
 	return m

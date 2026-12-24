@@ -242,6 +242,44 @@ var _ = Describe("page.slug is the page's slug wherever it's read (issue #1569)"
 		})
 	})
 
+	// A plugin's number slug counts as its text too. A hook's numbers don't
+	// go through the front matter reader (issue #1600).
+	Context("with a number slug from a plugin", func() {
+		const shown = `<html><body><p id="slug">[{{ page.slug }}]</p>` +
+			`<p id="list">{% for p in site.pages %}{% if p.title == "Hello" %}{{ p.slug }}{% endif %}{% endfor %}</p>{{ content }}</body></html>`
+
+		It("gives the number on a page onPagesReady adds", func() {
+			root := newSite(shown)
+			write(root, "plugins/add.js", "export default function(alloy) {\n"+
+				"  alloy.hook(\"onPagesReady\", { pages: true, pageFields: [\"*\"] }, (payload) => {\n"+
+				"    payload.pages.push({ path: \"demo.md\", url: \"/demo/\", frontMatter: { title: \"Hello\", slug: 2024, layout: \"default\" }, content: \"Demo\" });\n"+
+				"    return payload;\n"+
+				"  });\n"+
+				"}\n")
+			build(root)
+
+			got := built(root, "demo/index.html")
+			Expect(got).To(ContainSubstring(`<p id="slug">[2024]</p>`))
+			Expect(got).To(ContainSubstring(`<p id="list">2024</p>`))
+		})
+
+		It("gives the number an onContentLoaded hook sets", func() {
+			root := newSite(shown)
+			write(root, "plugins/slug.js", "export default function(alloy) {\n"+
+				"  alloy.hook(\"onContentLoaded\", { pages: true, pageFields: [\"*\"] }, (pages) => {\n"+
+				"    for (const p of pages) { if (p.frontMatter.title === \"Hello\") p.frontMatter.slug = 2024; }\n"+
+				"    return pages;\n"+
+				"  });\n"+
+				"}\n")
+			write(root, "content/post.md", "---\ntitle: Hello\nlayout: default\n---\nPost\n")
+			build(root)
+
+			got := built(root, "post/index.html")
+			Expect(got).To(ContainSubstring(`<p id="slug">[2024]</p>`))
+			Expect(got).To(ContainSubstring(`<p id="list">2024</p>`))
+		})
+	})
+
 	// Guards: a front matter slug still wins everywhere.
 	It("keeps a front matter slug", func() {
 		root := newSite(`<html><body><p id="slug">[{{ page.slug }}]</p>{{ content }}</body></html>`)

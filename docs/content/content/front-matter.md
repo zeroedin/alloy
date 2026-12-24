@@ -146,6 +146,8 @@ slug: "custom-url-segment"
 
 A number, such as `slug: 2024`, counts as its text: the slug is `2024`.
 
+Set it in the page's own front matter. A `slug` in a [`_data.yaml`](/content/data-cascade/#directory-data-with--datayaml) has no effect, and the build prints a warning that names the file.
+
 ### description
 
 A short description of the page. Available as `{{ page.description }}` in templates. Alloy does not use this field internally, but it is conventional for SEO meta tags and feed entries.
@@ -214,11 +216,11 @@ The date when the page becomes published. Pages with a future `publishDate` are 
 publishDate: 2026-05-01
 ```
 
-To preview a future-dated page in dev mode, set `draft: true` -- the draft flag overrides date filtering in dev mode.
+To preview a future-dated page in dev mode, start [`alloy dev` with `--datetime`](/content/lifecycle/#previewing-a-date), or set `draft: true` -- the draft flag overrides date filtering in dev mode.
 
 ### expiryDate
 
-The date when the page expires. Pages with a past `expiryDate` are excluded from all build modes.
+The date when the page expires. From then on, the page is excluded from all build modes.
 
 ```yaml
 expiryDate: 2026-12-31
