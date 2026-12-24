@@ -398,7 +398,7 @@ func newDevCommand() *cobra.Command {
 					if err := registry.RestartNodeRuntimes(); err != nil {
 						log.Printf("warning: restarting Node bridge: %v", err)
 						var shown []server.BuildError
-						check.rebuildErrs, shown = rebuildErrors(cfg, ps, err, "runtime restart")
+						check.rebuildErrs, shown = rebuildErrors(cfg, err, ps.RecheckData(cfg), "runtime restart")
 						pipeline.WriteBuildErrors(cfg.ProjectRoot, check.rebuildErrs...)
 						srv.Overlay().SetErrors(shown)
 						srv.BroadcastReload()
@@ -410,7 +410,7 @@ func newDevCommand() *cobra.Command {
 					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter}); err != nil {
 						fullBuildFailed = true
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
-						errs, shown := rebuildErrors(cfg, ps, err, "rebuild")
+						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "rebuild")
 						if len(errs) > 1 { // Build has written the first
 							pipeline.WriteBuildErrors(cfg.ProjectRoot, errs...)
 						}
@@ -483,7 +483,7 @@ func newDevCommand() *cobra.Command {
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						var shown []server.BuildError
-						check.rebuildErrs, shown = rebuildErrors(cfg, ps, err, "rebuild")
+						check.rebuildErrs, shown = rebuildErrors(cfg, err, ps.DataError(), "rebuild")
 						// A file with a leaked value is still in the output,
 						// or this batch copied one.
 						srv.Overlay().SetErrors(append(shown, check.errors()...))
@@ -589,11 +589,12 @@ const (
 
 // rebuildErrors returns err, which failed a rebuild at stage, and how the
 // overlay shows it. When a data file was broken before and still is, that
-// error comes after it: fixing err doesn't fix the file (issue #1608).
-func rebuildErrors(cfg *config.Config, ps *pipeline.PipelineState, err error, stage string) ([]error, []server.BuildError) {
+// error, dataErr, comes after it: fixing err doesn't fix the file
+// (issue #1608).
+func rebuildErrors(cfg *config.Config, err, dataErr error, stage string) ([]error, []server.BuildError) {
 	errs, shown := []error{err}, []server.BuildError{overlayError(cfg, err, stage)}
 	isDataErr := builderr.Describe(err, cfg.ProjectRoot).Stage == builderr.StageData
-	if dataErr := ps.RecheckData(cfg); dataErr != nil && !isDataErr {
+	if dataErr != nil && !isDataErr {
 		errs = append(errs, dataErr)
 		shown = append(shown, overlayError(cfg, dataErr, dataStage))
 	}
