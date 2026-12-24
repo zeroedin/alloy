@@ -31,6 +31,6 @@ For editors, CI and other tools, every build and every `alloy dev` rebuild now w
 }
 ```
 
-- `errors` is empty when the build passed. A build still stops at its first error.
+- `errors` is empty when the build passed. A build still stops at its first error. A rebuild in `alloy dev` can also list a problem that doesn't stop it, such as a broken data file, which stays listed until it's fixed.
 - `stage` is `config`, `content`, `data`, `hook` or `render`. A hook error also has `hook`, such as `onPagesReady`, and its `file` is the plugin's.
 - Paths are from the project root, with forward slashes. A field that isn't known is left out.

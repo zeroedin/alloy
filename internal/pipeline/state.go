@@ -39,10 +39,11 @@ type PipelineState struct {
 	// data files (the data directory and data.files), as last loaded. A
 	// data hook's result reads size and first by them (issue #1396).
 	dataFileKeys map[string]bool
-	// dataErr is why the data files didn't load when a rebuild last read
-	// them, nil once they load. SiteData then still holds the last good data
-	// (issue #1608).
-	dataErr error
+	// dataErr is why the data files don't load, nil once they do. SiteData
+	// then still holds the last good data, until a rebuild has loaded the
+	// new: dataPending is set until then (issue #1608).
+	dataErr     error
+	dataPending bool
 
 	// OutputClaims is every output path claimed by the last full build, with
 	// the source that claimed it. It outlives Build() so the dev server's
@@ -62,6 +63,18 @@ type PipelineState struct {
 func (ps *PipelineState) DataError() error {
 	if ps == nil {
 		return nil
+	}
+	return ps.dataErr
+}
+
+// RecheckData returns DataError as it is now, after a rebuild that failed: it
+// can have stopped before it read the data files, which may be fixed since.
+func (ps *PipelineState) RecheckData(cfg *config.Config) error {
+	if ps == nil {
+		return nil
+	}
+	if ps.dataPending {
+		_, ps.dataErr = loadSiteData(cfg)
 	}
 	return ps.dataErr
 }

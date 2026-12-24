@@ -44,7 +44,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 			// output path conflicts.
 			errs = append(errs, result.Errors...)
 		} else if len(opts) == 1 {
-			errs = append(errs, opts[0].PipelineState.DataError())
+			errs = append(errs, opts[0].PipelineState.RecheckData(cfg))
 		}
 		WriteBuildErrors(cfg.ProjectRoot, errs...)
 	}
@@ -327,7 +327,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	dataPrefix := filepath.ToSlash(dataDir) + "/"
 	// After a failed reload, every rebuild tries again: the error can be about
 	// a file outside the data directory, which isn't watched (issue #1608).
-	hasDataChange := ps.dataErr != nil
+	hasDataChange := ps.dataPending
 	for _, f := range changedFiles {
 		if strings.HasPrefix(filepath.ToSlash(f), dataPrefix) {
 			hasDataChange = true
@@ -345,7 +345,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				dataDirGone = true
 			}
 		}
-		ps.dataErr = err
+		ps.dataErr, ps.dataPending = err, err != nil
 		if err != nil {
 			log.Printf("warning: reloading site data: %v%s", err, builderr.Describe(err, cfg.ProjectRoot).Details())
 		} else if dataDirGone && len(ps.SourceData) == 0 {
