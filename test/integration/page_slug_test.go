@@ -111,6 +111,58 @@ var _ = Describe("page.slug is the page's slug wherever it's read (issue #1569)"
 		Expect(built(root, "index.html")).To(ContainSubstring(`<p id="list">first-post;custom;</p>`))
 	})
 
+	Context("on pages whose slug comes from elsewhere", func() {
+		const shown = `<html><body><p id="slug">[{{ page.slug }}]</p>{{ content }}</body></html>`
+
+		It("matches :slug when directory data sets the title", func() {
+			root := newSite(shown)
+			write(root, "content/blog/_data.yaml", "title: Shared Title\npermalink: \"/blog/:slug/\"\n")
+			write(root, "content/blog/post.md", "---\nlayout: default\n---\nPost\n")
+			build(root)
+
+			Expect(built(root, "blog/post/index.html")).To(ContainSubstring(`<p id="slug">[post]</p>`),
+				"page.slug is the same value as the :slug in the page's URL")
+		})
+
+		It("gives a paginated page the slug of its own title", func() {
+			root := newSite(shown)
+			write(root, "data/people.yaml", "- name: Alpha\n- name: Beta\n")
+			write(root, "content/people.md", "---\ntitle: \"Person {{ person.name }}\"\nlayout: default\npagination:\n  data: site.data.people\n  perPage: 1\n  as: person\npermalink: \"/people/{{ person.name | slugify }}/\"\n---\nPerson\n")
+			build(root)
+
+			Expect(built(root, "people/alpha/index.html")).To(ContainSubstring(`<p id="slug">[person-alpha]</p>`))
+			Expect(built(root, "people/beta/index.html")).To(ContainSubstring(`<p id="slug">[person-beta]</p>`))
+		})
+
+		It("gives taxonomy pages their slug", func() {
+			root := newSite(plain)
+			write(root, "alloy.config.yaml", "title: X\nbaseURL: https://example.com\ntaxonomies:\n  tags: {}\n")
+			write(root, "layouts/taxonomies/tags.liquid", `<html><body><p id="slug">[{{ page.slug }}]</p></body></html>`)
+			write(root, "content/post.md", "---\ntitle: Post\nlayout: default\ntags: [news]\n---\nPost\n")
+			build(root)
+
+			Expect(built(root, "tags/index.html")).To(ContainSubstring(`<p id="slug">[tags]</p>`))
+			Expect(built(root, "tags/news/index.html")).To(ContainSubstring(`<p id="slug">[news]</p>`))
+		})
+
+		It("gives the slug a content hook set", func() {
+			root := newSite(`<html><body><p id="slug">[{{ page.slug }}]</p>` +
+				`<p id="list">{% for p in site.pages %}{% if p.title == "Post" %}{{ p.slug }}{% endif %}{% endfor %}</p>{{ content }}</body></html>`)
+			write(root, "plugins/slug.js", "export default function(alloy) {\n"+
+				"  alloy.hook(\"onContentLoaded\", { pages: true, pageFields: [\"*\"] }, (pages) => {\n"+
+				"    for (const p of pages) { if (p.frontMatter.title === \"Post\") p.frontMatter.slug = \"custom\"; }\n"+
+				"    return pages;\n"+
+				"  });\n"+
+				"}\n")
+			write(root, "content/post.md", "---\ntitle: Post\nslug: original\nlayout: default\n---\nPost\n")
+			build(root)
+
+			got := built(root, "post/index.html")
+			Expect(got).To(ContainSubstring(`<p id="slug">[custom]</p>`))
+			Expect(got).To(ContainSubstring(`<p id="list">custom</p>`))
+		})
+	})
+
 	// Guards: a front matter slug still wins everywhere.
 	It("keeps a front matter slug", func() {
 		root := newSite(`<html><body><p id="slug">[{{ page.slug }}]</p>{{ content }}</body></html>`)
