@@ -46,11 +46,11 @@ For a page that shows `{{ page.date | date: "%B %-d, %Y %H:%M %Z" }}`:
 
 Without `timezone`:
 
-- A date without an offset is UTC. The exception is a TOML date without quotes, such as `date = 2026-05-01`: it's in the time zone of the machine that runs the build.
+- A date without an offset is UTC. The exception is a TOML date without quotes, such as `date = 2026-05-01`: it gets the offset the build machine has at the time of the build.
 - A date with an offset is shown with that offset.
-- `"now"` is in the time zone of the machine that runs the build.
+- `"now"` has the build machine's offset too.
 
-So the same site can build differently on two machines. Set `timezone`, even to `UTC`, to get the same dates everywhere.
+So the same site can build differently on two machines, or before and after a clock change. Set `timezone`, even to `UTC`, to get the same dates everywhere.
 
 If you add `timezone` to an existing site, its dates without an offset move to the new zone, and its dates with one are shown in it. A `publishDate` or `expiryDate` without an offset then takes effect at that time in your zone. A date near midnight can move to another day, on the page and in a URL built from `:year`, `:month` and `:day`.
 
