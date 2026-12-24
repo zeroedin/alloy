@@ -21,6 +21,10 @@ func siteDateFilter(_ *liquid.Context, input interface{}, args ...interface{}) (
 		return nil, liquid.NewArgumentError(fmt.Sprintf("wrong number of arguments (given %d, expected 2)", len(args)+1))
 	}
 	sf := &liquid.StandardFilters{}
+	// An empty format gives the input back as it is, as liquidgo's does.
+	if liquid.ToS(args[0], nil) == "" {
+		return input, nil
+	}
 	return sf.Date(dateInSiteZone(input), args[0]), nil
 }
 

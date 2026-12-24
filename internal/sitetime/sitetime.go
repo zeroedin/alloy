@@ -16,17 +16,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// current is the site's zone, nil when the site sets none.
 var current atomic.Pointer[time.Location]
 
-// Set makes loc the site's zone. nil means UTC.
+// Set makes loc the site's zone. nil means the site sets none: dates are
+// read and shown in UTC, as before the key existed. A site that sets
+// `timezone: UTC` passes time.UTC, and its dates are shown in UTC.
 func Set(loc *time.Location) {
-	if loc == nil {
-		loc = time.UTC
-	}
 	current.Store(loc)
 }
 
-// Location returns the site's zone: UTC until Set is called.
+// Location returns the site's zone: UTC when it sets none.
 func Location() *time.Location {
 	if loc := current.Load(); loc != nil {
 		return loc
@@ -34,10 +34,10 @@ func Location() *time.Location {
 	return time.UTC
 }
 
-// Zoned reports whether the site sets a zone other than UTC. Readers leave
+// Zoned reports whether the site sets a zone, UTC included. Readers leave
 // their values as they were when it's false.
 func Zoned() bool {
-	return Location() != time.UTC
+	return current.Load() != nil
 }
 
 // In returns t shown in the site's zone: the same moment.
@@ -98,7 +98,18 @@ func relocateYAML(n *yaml.Node, seen map[*yaml.Node]bool) {
 	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!timestamp" && !HasOffset(n.Value) {
 		var t time.Time
 		if err := n.Decode(&t); err == nil {
-			n.Value = WallClock(t).Format(time.RFC3339Nano)
+			// Written in UTC, so the moment is exact: RFC 3339 has no
+			// seconds in an offset, and a zone's old local mean time can
+			// have them (Los Angeles in 1880 was -07:52:58).
+			n.Value = WallClock(t).UTC().Format(time.RFC3339Nano)
+		}
+		return
+	}
+	if n.Kind == yaml.MappingNode {
+		// Only the values: a key such as 2026-05-01 decodes to the text
+		// written, and rewriting it would change the key.
+		for i := 1; i < len(n.Content); i += 2 {
+			relocateYAML(n.Content[i], seen)
 		}
 		return
 	}

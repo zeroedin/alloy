@@ -160,6 +160,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("validation error: %w", err)
 	}
+	if cfg.Timezone == "" {
+		loc = nil
+	}
 	sitetime.Set(loc)
 
 	// Intentional mutation: downstream code (resolveDir, layout resolution,
