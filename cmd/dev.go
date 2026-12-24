@@ -481,9 +481,11 @@ func newDevCommand() *cobra.Command {
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
 						check.rebuildErrs = []error{err}
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
-						srv.Overlay().SetErrors([]server.BuildError{
+						// A file with a leaked value is still in the output,
+						// or this batch copied one.
+						srv.Overlay().SetErrors(append([]server.BuildError{
 							overlayError(cfg, err, "rebuild"),
-						})
+						}, check.errors()...))
 					} else {
 						if incrResult != nil && incrResult.Cache != nil {
 							previousCache = incrResult.Cache
