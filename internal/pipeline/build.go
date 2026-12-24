@@ -526,11 +526,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				if err != nil {
 					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
-				if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
-					page.URL = url
-					continue
-				}
-				page.URL = "/" + prefix + strings.TrimPrefix(url, "/")
+				page.URL = withLanguagePrefix(url, prefix)
 			} else {
 				url, err := resolvePagePermalink(page, ps, plRenderer)
 				if err != nil {
@@ -553,7 +549,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 
 		// Pagination
-		batchPages, err = processPagination(batchPages, cfg, siteData, bc.Collections, engine)
+		batchPages, err = processPagination(batchPages, cfg, siteData, bc.Collections, engine, prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -1421,6 +1417,15 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 		page.Slug = permalink.ResolveSlug(page)
 	}
 	return permalink.ResolveFromCascade(page, pageCascade, renderer)
+}
+
+// withLanguagePrefix puts prefix, a language's OutputPrefix, in front of a
+// page's URL. An empty URL and one on another site stay as they are.
+func withLanguagePrefix(url, prefix string) string {
+	if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
+		return url
+	}
+	return "/" + prefix + strings.TrimPrefix(url, "/")
 }
 
 // taxonomyOutputPaths returns the output paths, each format included, of the
