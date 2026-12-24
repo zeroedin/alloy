@@ -1441,6 +1441,13 @@ content/
 
 Content pages own their own content — they're written in their language. They don't use translation lookups.
 
+**Files next to pages (issue #1655).** A file that isn't content goes where its language's pages go, under the same name. With `en` as the root language, `content/en/blog/pic.png` is copied to `/blog/pic.png`, and `content/fr/blog/pic.png` to `/fr/blog/pic.png`. A language without `root` has its prefix there too: `/en/blog/pic.png`. Error messages name the file where it is: `content/en/blog/pic.png`.
+
+- As for pages, only the languages' folders count: a file in `content/` itself, outside them, isn't copied.
+- Before #1655, Alloy looked for the file in `content/` without the language, so the build stopped with "no such file or directory", or copied another file with the same name.
+
+A `patch` changeset.
+
 ### Output
 
 Each language outputs under its own prefix:
