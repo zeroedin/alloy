@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -103,19 +104,20 @@ func manifestLangCodes(cfg *config.Config) []string {
 }
 
 // pageLang returns the language a page is built with on a multilingual site.
-// A content page's is the language folder its file is in, whatever its front
-// matter says. A page a plugin added has only its lang front matter: its path
-// isn't a file's, so a folder in it gives no language.
+// A content page's is its lang when that's one of the site's languages: Build
+// sets it from the page's folder, and a hook can change it. A rebuild doesn't
+// set it, so any other lang there, such as fr-FR, gives way to the folder's.
+// A page a plugin added has only its lang front matter: its path isn't a
+// file's, so a folder in it gives no language.
 func pageLang(page *content.Page, langCodes []string) string {
-	if page.Origin == "" {
-		rel := filepath.ToSlash(page.RelPath)
-		for _, code := range langCodes {
-			if strings.HasPrefix(rel, code+"/") {
-				return code
-			}
-		}
-	}
 	lang, _ := page.FrontMatter["lang"].(string)
+	if page.Origin != "" || slices.Contains(langCodes, lang) {
+		return lang
+	}
+	folder, _, _ := strings.Cut(filepath.ToSlash(page.RelPath), "/")
+	if slices.Contains(langCodes, folder) {
+		return folder
+	}
 	return lang
 }
 
