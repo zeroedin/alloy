@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -84,6 +85,7 @@ func newDevCommand() *cobra.Command {
 
 			noDrafts, _ := cmd.Flags().GetBool("no-drafts")
 			cfg.IncludeDrafts = !noDrafts
+			cfg.Dev = true
 
 			// Set up progress reporter for all builds (initial + watcher rebuilds)
 			var reporter pipeline.ProgressReporter
@@ -362,9 +364,13 @@ func newDevCommand() *cobra.Command {
 				}
 
 				if !needsRebuild {
-					if conflicts := blockedCopyErrors(stillBlocked); len(conflicts) > 0 {
-						srv.Overlay().SetErrors(conflicts)
-					}
+					// Errors from the last rebuild stay: copying a file
+					// doesn't fix them. Those of a copy are judged again.
+					conflicts := blockedCopyErrors(stillBlocked)
+					errs := slices.DeleteFunc(srv.Overlay().Errors(), func(e server.BuildError) bool {
+						return e.Stage == secretStage || e.Stage == conflictStage && len(conflicts) > 0
+					})
+					srv.Overlay().SetErrors(append(append(errs, conflicts...), secretErrors(cfg)...))
 					srv.BroadcastReload()
 					return
 				}
@@ -494,7 +500,7 @@ func newDevCommand() *cobra.Command {
 								log.Printf("warning: %v", e)
 								claimErrs = append(claimErrs, server.BuildError{
 									Message: e.Error(),
-									Stage:   "output path conflict",
+									Stage:   conflictStage,
 								})
 							}
 						}
@@ -516,6 +522,7 @@ func newDevCommand() *cobra.Command {
 							outputClaims, copyOrigins, stillBlocked = settleBlockedCopies(retry, outputClaims, copyOrigins, copyBlocked)
 							claimErrs = append(claimErrs, blockedCopyErrors(stillBlocked)...)
 						}
+						claimErrs = append(claimErrs, secretErrors(cfg)...)
 						if len(claimErrs) > 0 {
 							srv.Overlay().SetErrors(claimErrs)
 						} else {
@@ -552,6 +559,24 @@ func newDevCommand() *cobra.Command {
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
 
 	return cmd
+}
+
+// The stages of errors that a copied file can cause, without a rebuild.
+const (
+	conflictStage = "output path conflict"
+	secretStage   = "output check"
+)
+
+// secretErrors checks the output after a rebuild that isn't a full build,
+// which checks it itself, for the values that sources send in their headers
+// (issue #1559).
+func secretErrors(cfg *config.Config) []server.BuildError {
+	err := pipeline.CheckOutput(cfg)
+	if err == nil {
+		return nil
+	}
+	log.Printf("rebuild failed: %v", err)
+	return []server.BuildError{{Message: err.Error(), Stage: secretStage}}
 }
 
 // blockedCopy is a watcher recopy that another source's claim blocked when
@@ -605,7 +630,7 @@ func blockedCopyErrors(still []blockedCopy) []server.BuildError {
 		errs = append(errs, server.BuildError{
 			FilePath: b.source,
 			Message:  msg,
-			Stage:    "output path conflict",
+			Stage:    conflictStage,
 		})
 	}
 	return errs

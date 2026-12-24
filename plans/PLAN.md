@@ -1066,6 +1066,38 @@ GraphQL responses are automatically unwrapped — the `data` envelope is strippe
         Build aborted.
 ```
 
+### Source headers from environment variables (issue #1559)
+
+A `rest` or `graphql` source can send request headers. Secret values come from environment variables, so the config holds only their names:
+
+```yaml
+sources:
+  weather:
+    type: "rest"
+    url: "https://api.example.com/forecast"
+    headers:
+      Authorization: "Bearer ${WEATHER_KEY}"
+    as: "weather"
+```
+
+```sh
+WEATHER_KEY=abc123 alloy build
+```
+
+- **`headers`** is a map of header names to values, on `rest` and `graphql` sources. Without it, nothing changes.
+- **`${NAME}` in a value** is replaced with that environment variable when the request is made. `$${` writes a literal `${`. Alloy doesn't read a `.env` file.
+- **A missing or empty variable** stops `alloy build` and `alloy serve`, before any request, with an error that names the source, the header and the variable. That holds even when the source has a saved copy. **`alloy dev` warns instead,** naming the same three, and leaves that source's data empty, so the rest of the site can be worked on. It does so with `--no-drafts` too. A `${` without a name and a `}` is a mistake in the config, and stops the build.
+- **The value is never shown** in errors, warnings, `--verbose` output or the fetch cache (neither an entry's name nor its contents, issue #1560). That includes messages the service sends, such as a GraphQL error: they show `${NAME}` in its place. A reply that contains the value isn't cached, and a warning says so, also when the value is short or comes back as a number.
+- **Plugins see `${NAME}`,** not the value, in the config passed to `onConfig`. Templates, QuickJS plugins and WASM plugins still can't read environment variables.
+- **No plain HTTP:** a header with a variable is never sent to an `http://` address, except to `localhost` and loopback addresses. The build stops with an error that names the source and says the address must use `https://`.
+- **Redirects:** on a redirect to another host, Alloy drops all of the source's headers, not only `Authorization` and `Cookie` as Go's client does. Another port counts as another host, and so does a step from `https` to `http`. A `Host` header follows the same rule: a redirect to the same host keeps it.
+- **A 401 or 403 reply** fails the build, as any failed fetch does (issue #1576), and the error gives the status and says that the service refused the credentials.
+- **Requests have a timeout** of 30 seconds, for `rest` as `graphql` already had.
+
+**Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild or recopied file in `alloy dev` and `alloy serve`, Alloy checks every file in the output, pages and copied files alike, on a site with no pages too, for the value of each variable named in `headers`. It looks at the files' names too, and for the value escaped for HTML, JSON or a URL. The check runs before `onBuildComplete`, so a plugin that deploys the site never gets one with a key in it. A match fails the build with a message that names the output file and the variable, never the value: `alloy serve` stops, and `alloy dev` shows a build error. Copying a file there keeps the last rebuild's error on the page. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them. The check can't tell a key from a common word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. A value that isn't secret goes straight in the config.
+
+Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
+
 ### Plugin Sources
 
 For anything beyond a simple single-request fetch — paginated APIs, authenticated endpoints, databases, CMS adapters — use `type: "plugin"`. The plugin registers a source handler and owns the full data acquisition lifecycle.
