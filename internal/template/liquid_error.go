@@ -222,13 +222,34 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 		if markup := token[m[8]:m[9]]; markup != "" {
 			statements = strings.Split(markup, "\n")
 		}
+		nested := 0 // the count a liquid statement left for the next statement only
 		for i, statement := range statements {
 			counted++
-			if name := statementName.FindString(strings.TrimSpace(statement)); name != "" {
-				tags = append(tags, countedTag{name: name, first: at + i, last: at + i, counted: counted, liquid: liquids})
+			statement = strings.TrimSpace(statement)
+			if statement == "" {
+				continue
+			}
+			if statement[0] == '#' { // a comment: it can't fail
+				nested = 0
+				continue
+			}
+			name := statementName.FindString(statement)
+			t := countedTag{name: name, first: at + i, last: at + i, counted: counted, liquid: liquids}
+			if nested > 0 {
+				t.counted = nested
+			}
+			tags = append(tags, t)
+			nested = 0
+			if name == "liquid" {
+				nested = t.counted
 			}
 		}
-		if isOwn {
+		if nested > 0 {
+			own = nested
+			if !isOwn {
+				count = counted
+			}
+		} else if isOwn {
 			own = counted
 		} else {
 			count = counted
@@ -238,5 +259,5 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 }
 
 // statementName matches the name a statement in a {% liquid %} tag starts
-// with. A "#" comment has none.
+// with.
 var statementName = regexp.MustCompile(`^\w+`)

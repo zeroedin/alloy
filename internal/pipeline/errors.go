@@ -127,12 +127,15 @@ var liquidMarkup = regexp.MustCompile(`(?s)\{\{.*?\}\}|\{%.*?%\}`)
 // bodyLine, of the Liquid tag that ends on the given line of rendered, the
 // body as HTML. Markdown moves the lines but writes a tag as it is, so the
 // tag is matched by its text: the second {{ x }} in the HTML is the second
-// in the file. Without one clear match it returns 0, and the tag itself when
-// there's only one on that line.
+// in the file. That holds only when both have as many: the HTML leaves out a
+// raw HTML block when unsafe is off, and a render hook can repeat text. A
+// footnote moves to the end, so it changes the order. Without one clear match
+// it returns 0, and the tag itself when there's only one on that line.
 func sourceLine(raw []byte, bodyLine int, rendered []byte, line int) (int, string) {
 	// Tags in code samples are escaped in the HTML and attribute values can
 	// be, so both sides are compared unescaped.
-	source := html.UnescapeString(string(raw))
+	source := unescapeLines(string(raw))
+	text := html.UnescapeString(string(rendered))
 	body := 0
 	for i := 1; i < bodyLine; i++ {
 		next := strings.IndexByte(source[body:], '\n')
@@ -142,6 +145,8 @@ func sourceLine(raw []byte, bodyLine int, rendered []byte, line int) (int, strin
 		body += next + 1
 	}
 
+	footnotes := strings.Contains(source[body:], "[^")
+
 	found, markup := 0, ""
 	for _, span := range liquidMarkup.FindAllIndex(rendered, -1) {
 		if 1+bytes.Count(rendered[:span[1]], []byte("\n")) != line {
@@ -149,7 +154,12 @@ func sourceLine(raw []byte, bodyLine int, rendered []byte, line int) (int, strin
 		}
 		tag := html.UnescapeString(string(rendered[span[0]:span[1]]))
 		nth := strings.Count(html.UnescapeString(string(rendered[:span[0]])), tag)
-		at := nthIndex(source[body:], tag, nth)
+		at := -1
+		if n := strings.Count(source[body:], tag); n == 1 {
+			at = strings.Index(source[body:], tag)
+		} else if n == strings.Count(text, tag) && !footnotes {
+			at = nthIndex(source[body:], tag, nth)
+		}
 		if at < 0 {
 			return 0, onlyTag(rendered, line)
 		}
@@ -178,13 +188,19 @@ func onlyTag(rendered []byte, line int) string {
 	return tag
 }
 
-// nthIndex returns the index of the nth sub in s, counting from 0. When s
-// has only one, that's the one: a render hook can repeat text in the HTML.
-// It returns -1 when there's no nth.
-func nthIndex(s, sub string, nth int) int {
-	if strings.Count(s, sub) == 1 {
-		return strings.Index(s, sub)
+// unescapeLines unescapes the HTML entities in s and keeps its lines: a line
+// break written as an entity, such as &#10;, becomes a space.
+func unescapeLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = strings.ReplaceAll(html.UnescapeString(line), "\n", " ")
 	}
+	return strings.Join(lines, "\n")
+}
+
+// nthIndex returns the index of the nth sub in s, counting from 0, or -1 when
+// there's no nth.
+func nthIndex(s, sub string, nth int) int {
 	at := 0
 	for {
 		next := strings.Index(s[at:], sub)
