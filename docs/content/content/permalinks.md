@@ -36,7 +36,7 @@ Tokens in permalink patterns are replaced with values from the page's front matt
 | `:section` | Top-level content directory | `blog` |
 | `:filename` | Source filename without extension | `my-first-post` |
 
-`:year`, `:month` and `:day` use the site's [`timezone`](/configuration/#timezone), which is UTC by default.
+`:year`, `:month` and `:day` use the site's [`timezone`](/configuration/#timezone).
 
 ### Blog with date-based URLs
 
