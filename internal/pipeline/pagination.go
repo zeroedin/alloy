@@ -97,6 +97,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				Origin:      page.Origin,
 			}
 			vp.PaginatedFrom = page.SourcePath
+			vp.PageNumber = pctx.PageNumber
 			// Store pagination context for top-level template injection.
 			// Keys prefixed with "_pagination" are hoisted by buildTemplateContext
 			// to the top level (not nested under page.*) per spec §1c.
