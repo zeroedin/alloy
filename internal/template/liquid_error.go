@@ -245,8 +245,8 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 		nested, isNested := 0, false // the count a liquid statement left for the next statement only
 		for i := 0; i < len(statements); i++ {
 			counted++
-			statement := strings.TrimSpace(statements[i])
-			if statement == "" {
+			name, markup, ok := splitStatement(statements[i])
+			if !ok {
 				continue
 			}
 			t := countedTag{first: at + i, last: at + i, counted: counted, liquid: liquids}
@@ -254,20 +254,21 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 				t.counted = nested
 			}
 			isNested = false
-			if inner := strings.TrimSpace(nestedLiquid.ReplaceAllString(statement, "")); inner != statement {
+			for ok && name == "liquid" {
+				t.nested = true
+				name, markup, ok = splitStatement(markup)
+			}
+			if t.nested {
 				isNested, nested = true, t.counted
-				if inner == "" { // it can't fail
+				if !ok { // the last liquid is empty: it can't fail
 					nested--
 					continue
 				}
-				statement, t.nested = inner, true
 			}
-			t.name = statementName.FindString(statement)
+			t.name = name
 			switch t.name {
-			case "": // a comment, which can't fail, or not a statement
-				if statement[0] == '#' {
-					continue
-				}
+			case "#": // a comment: it can't fail
+				continue
 			case "comment":
 				end := len(statements)
 				if !t.nested {
@@ -303,7 +304,8 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 func commentStatementEnd(statements []string, i int) int {
 	depth := 0
 	for ; i < len(statements); i++ {
-		switch statementName.FindString(strings.TrimSpace(statements[i])) {
+		name, _, _ := splitStatement(statements[i])
+		switch name {
 		case "comment":
 			depth++
 		case "endcomment":
@@ -317,9 +319,19 @@ func commentStatementEnd(statements []string, i int) int {
 	return len(statements)
 }
 
-// nestedLiquid matches the liquid at the start of a statement, once or more.
-var nestedLiquid = regexp.MustCompile(`^(?:liquid(?:\s+|$))+`)
+// liquidStatement is liquidgo's pattern of a statement in a {% liquid %} tag:
+// its name and its markup.
+var liquidStatement = regexp.MustCompile(`^\s*(#|\w+)\s*(.*)$`)
 
-// statementName matches the name a statement in a {% liquid %} tag starts
-// with.
-var statementName = regexp.MustCompile(`^\w+`)
+// splitStatement returns the name and the markup of a statement in a
+// {% liquid %} tag. ok is false when there's only space, and the name is ""
+// when liquidgo can't read it, which is an error.
+func splitStatement(statement string) (name, markup string, ok bool) {
+	if strings.Trim(statement, " \t\n\f\r") == "" { // what \s matches
+		return "", "", false
+	}
+	if m := liquidStatement.FindStringSubmatch(statement); m != nil {
+		return m[1], m[2], true
+	}
+	return "", "", true
+}
