@@ -63,6 +63,9 @@ func newBuildCommand() *cobra.Command {
 			}
 
 			if err := config.Validate(cfg); err != nil {
+				return configError(cfg.ProjectRoot, cfg.File, err)
+			}
+			if err := applyBaseURLFlag(cmd, cfg); err != nil {
 				return err
 			}
 
@@ -97,7 +100,7 @@ func newBuildCommand() *cobra.Command {
 				if profiler != nil {
 					profiler.StopProfiling()
 				}
-				return err
+				return withDetails(cfg, err)
 			}
 
 			if profiler != nil {
@@ -121,6 +124,7 @@ func newBuildCommand() *cobra.Command {
 			return nil
 		},
 	}
+	addBaseURLFlag(cmd)
 	cmd.Flags().Bool("profile", false, "Enable pprof profiling and print per-stage timing breakdown")
 	cmd.Flags().String("profile-dir", ".alloy/profiles", "Directory for profile output files")
 	return cmd

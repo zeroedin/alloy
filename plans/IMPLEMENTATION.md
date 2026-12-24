@@ -331,6 +331,17 @@ Implement all 50+ filter functions and `ApplyFilter` dispatch table. **Package-l
 
 ## Phase 3: Mid-Level Packages (~79 tests)
 
+- **The site's time zone (issue #1553)**: a top-level `timezone` key (IANA name). Every date without an offset is read in that zone, and every date is shown in it. Spec: PLAN.md → "The site's time zone (issue #1553)". Tests: `test/integration/timezone_test.go` (12 specs fail before the change, 3 guards pass). They run the real binary with `timezone: Pacific/Honolulu` (UTC-10 all year, no daylight saving) and check: YAML, TOML and JSON front matter dates, a date with no time, a date with an offset, a custom front matter date, `data/` and `_data.yaml` dates, a string given to the `date` filter, `"now"`, the `:day` permalink token, `publishDate` without an offset, an unknown zone, and that `time/tzdata` is in the binary. Each date is printed with `%z`, so the offset shows which zone it was read in. Today they print `+0000`.
+  - No throwaway was tried for this one: the change touches several readers. What each needs:
+  - **Config:** a `Timezone string` field (`yaml/toml/json: "timezone"`). `Validate` (or the load) calls `time.LoadLocation` and fails with the key and the value. Hold the `*time.Location` somewhere the readers can reach; `UTC` when the key isn't set.
+  - **YAML** (front matter, `data/`, `_data.yaml`): yaml.v3 decodes an unquoted timestamp to a `time.Time` in UTC, so `2026-05-01` and `2026-05-01T00:00:00Z` look the same afterwards. The walk in `internal/data/keyorder.go` already goes through `yaml.Node`: a `!!timestamp` scalar whose raw text has no offset gets its wall-clock fields re-read in the site's zone (`time.Date(..., loc)`).
+  - **TOML:** BurntSushi/toml decodes local dates and date-times into `time.Time` values whose location is one of its local-time zones (`toml.LocalDate`, `toml.LocalDatetime`). Those are offset-less: re-read the wall clock in the site's zone.
+  - **JSON and strings:** `parseDate` (`internal/content/frontmatter.go`) uses `time.Parse` for offset-less layouts; use `time.ParseInLocation` with the site's zone. `ParseDate` (used by `internal/pipeline/hooks.go` for a date a plugin returns) goes through the same code.
+  - **Showing:** Liquid's `date` filter is liquidgo's `StandardFilters.Date`, and `"now"` comes from `ToDate` (`liquid/utils.go` in the `zeroedin/liquidgo` fork), which uses `time.Now()`, the process's local zone. Strings are parsed there too. Either Alloy overrides `date` with its own (`DateFormat` in `internal/template/filters.go` is close) or the fork takes a location. Converting every time to the site's zone with `.In(loc)` before formatting covers values that came in with an offset. Permalink tokens use `page.Date.Year()`, `Month()` and `Day()` (`internal/permalink/permalink.go`), so they follow once `page.Date` is in the site's zone.
+  - **Going live:** `FilterByLifecycle` compares moments with `time.Now()`, so it needs no change once the dates are read right.
+  - **tzdata:** `import _ "time/tzdata"` in `main.go`.
+  - A `minor` changeset.
+
 ### 3A: `internal/permalink` — 44 tests
 **File**: `internal/permalink/permalink.go`
 
@@ -341,6 +352,15 @@ Implement all 50+ filter functions and `ApplyFilter` dispatch table. **Package-l
 - `DefaultFromPath`: `blog/my-post.md` -> `/blog/my-post/`. Handles index files: `index.md` → `/`, `blog/index.md` → `/blog/`, `blog/post/index.md` → `/blog/post/` (strips `/index` suffix).
 - `ResolveFromCascade(page, cascadeData, renderer ...PermalinkRenderer)`: The production permalink resolution path. Lookup order: (1) front matter permalink — static string returned verbatim, `permalink: false` returns `("", nil)`, template `{{ }}` rendered through renderer; (2) index file bypass — `isIndexFile(page.RelPath)` skips to `DefaultFromPath`, preventing cascade patterns from turning `index.md` into `/home/` (issue #39); front matter `permalink:` (step 1) still overrides index bypass, enabling subdirectory deployments; (3) cascade `"permalink"` pattern from `_data.yaml` — token patterns resolved via `ResolveTokens`, template `{{ }}` patterns rendered through renderer; (4) `DefaultFromPath` fallback. Accepts nil `cascadeData` (common when `FindCascadeData` finds no ancestor `_data.yaml`). Empty/whitespace render results produce a fatal error, distinct from `permalink: false`. `ResolveForSection` was removed in issue #915 — it used a flat `map[string]string` section→pattern lookup that was superseded by per-page cascade resolution in issue #910.
 - `ResolveAliases`: Return page's Aliases slice
+
+- **`page.slug` (issue #1569)**: `page.slug` gives the `:slug` token's value everywhere it's read. Spec: PLAN.md → "`page.slug` (issue #1569)". Tests: `test/integration/page_slug_test.go` (14 fail before the change, 1 guard passes). They run the real binary and cover: a template permalink with no front matter slug (slugified title), with no title (file name), the same URL as `:slug` from `_data.yaml`, a layout, a collection list, and the guard that a front matter slug still wins. Two specs cover a number slug (`slug: 2024`), in a template permalink and layout, and in the `:slug` token and a list; a throwaway that turns an `int` slug into its text where front matter is read (`content/frontmatter.go`) passed all 15. Seven more fail before the change: no page in `site.pages` has an empty slug in a multi-language build with a taxonomy; directory data sets the title (`page.slug` still matches `:slug`), a paginated page, the pagination pages (`perPage` 2 and 1) of a page with no title under directory data that sets one, taxonomy pages, and a slug set by an `onContentLoaded` hook in the layout and `site.pages`.
+  - Why it happens: `Page.Slug` is set only from front matter (`internal/content/frontmatter.go`). `resolveSlug` (`internal/permalink/permalink.go`) works out the token's value, but `buildPermalinkContext` and the layout context (`PageContext` in `internal/template/context.go`, which has no slug) don't use it.
+  - One way that works, tried in a throwaway (not committed; the 6 specs passed, and so did `go test -race ./...`):
+    - export `resolveSlug` as `permalink.ResolveSlug`;
+    - in `applyBatchContext` (`internal/pipeline/build.go`), right after the cascade is applied, set `page.Slug = permalink.ResolveSlug(page)` when it's empty, so lists get it through `ToTemplateMap`;
+    - use `resolveSlug(page)` for `page.slug` in `buildPermalinkContext`;
+    - give `PageContext` a `Slug` field, set from `page.Slug` in `BuildTemplateContext`, and put it in `ToMap` as `page.slug`.
+  - A `patch` changeset.
 
 ### 3B: `internal/collection` — 38 tests
 **Files**: `collection.go`, `taxonomy.go`
@@ -1566,6 +1586,17 @@ Version update checking via the GitHub Releases API. Two modes: explicit (`alloy
 - **`CacheDir() string`**: Return `filepath.Join(xdgConfigHome, "alloy")` where `xdgConfigHome` is `$XDG_CONFIG_HOME` if set, otherwise `~/.config` (via `os.UserHomeDir()`).
 - Use `bytedance/sonic` for JSON (project convention — not `encoding/json`).
 
+- **`--no-update-check` (issue #1552)**: a persistent flag on the root command. With it, `alloy dev` and `alloy serve` skip `maybeNotifyUpdate`, whatever `updateCheck` says. `alloy version --check` isn't affected. Spec: PLAN.md → "`--no-update-check` (issue #1552)". Tests: `test/integration/no_update_check_test.go` (9 specs fail before the change, 4 guards pass). They run the real binary built with `-X cmd.Version=0.12.1`, with `XDG_CONFIG_HOME` pointing the update cache at a temporary folder, and `HTTPS_PROXY` pointing at a local stand-in that records each attempt to reach `api.github.com` and answers none. No spec needs a network.
+  - Where: `cmd/dev.go` and `cmd/serve.go` call `maybeNotifyUpdate` only when `!cfg.Quiet && cfg.UpdateCheckValue()`.
+  - One way that works, tried in a throwaway (not committed; the 13 specs passed, and so did `go test -race ./cmd/`): register `root.PersistentFlags().Bool("no-update-check", false, ...)` in `cmd/root.go`, and in both commands call `maybeNotifyUpdate` only when the flag isn't set. Reading it into a CLI-only `cfg` field, as `--refetch` is, works too.
+  - A `minor` changeset.
+
+- **`--base-url` (issue #1555)**: a flag on `alloy build`, `alloy dev` and `alloy serve` that replaces `cfg.BaseURL` for one run. Spec: PLAN.md → "`--base-url` (issue #1555)". Tests: `test/integration/base_url_flag_test.go` (8 specs fail before the change, 1 guard passes). They run the real binary: `site.baseURL`, `absolute_url` and the sitemap with the option, a build with `--base-url X` byte-for-byte equal to one with `baseURL: X` (path included), the config file unchanged, a QuickJS plugin's `onConfig` seeing the value, an invalid value, a config without `baseURL`, and `alloy dev` and `alloy serve` serving the value.
+  - Where: `Config.BaseURL` is the one source. `RegisterURLFilters` (from `internal/pipeline/state.go`), `site.baseURL` (`internal/pipeline/render.go`) and `GenerateSitemap` (from `internal/pipeline/build.go`) all read it, and so does `onConfig`. Setting the field once, before `pipeline.Build`, reaches them all.
+  - Order: each command calls `config.Validate(cfg)` after `MergeFlags`. Validate first, then apply the option, so a config without `baseURL` still fails.
+  - One way that works, tried in a throwaway (not committed; the 9 specs passed, and so did `go test -race ./cmd/`): register `cmd.Flags().String("base-url", ...)` on the three commands, and right after `config.Validate(cfg)` call a shared helper that, when the flag is set, rejects a value without `http://` or `https://` (`invalid --base-url "<value>": must start with http:// or https://`) and sets `cfg.BaseURL`.
+  - A `minor` changeset.
+
 ### 5D: `cmd/` + `main.go` — 15 tests
 **Files**: `main.go`, `root.go`, `build.go`, `serve.go`, `init.go`, `version.go`
 
@@ -1826,6 +1857,10 @@ if reporter != nil { reporter.Summary(result.PageCount, result.Duration, result.
 - `DetermineRebuildAction(changedFiles []string) RebuildScope`: Classify file changes as incremental or full rebuild. Many simultaneous changes trigger a full rebuild.
 - `StartWithPortFallback(preferredPort, maxAttempts int) (int, error)`: Try `net.Listen("tcp", ":port")` starting at `preferredPort`. On `EADDRINUSE`, increment port and retry up to `maxAttempts` times. Return the actual port on success. After exhausting all attempts, return error containing `"no available port"` and the range tried. Log a warning when skipping an occupied port. Store the actual port on the Server struct.
 - `Port() int`: Return the actual port the server is listening on. Returns 0 before the server has started.
+- **Live reload behind an HTTPS proxy (issue #1556)**: the injected live-reload script connects with `wss://` on an `https:` page and `ws://` otherwise. Spec: PLAN.md → "Live reload behind an HTTPS proxy (issue #1556)". Tests: `internal/server/live_reload_https_test.go` (4 specs fail before the change, 1 guard on an `http:` page passes). They serve a page from `alloy dev`, take the injected `<script>`, and run it in QuickJS (`fastschema/qjs`, already a dependency) with stand-ins for `location` and `WebSocket`. Like a browser, the `WebSocket` stand-in throws on `ws://` from an `https:` page, so no browser or Node is needed.
+  - Why it happens: `liveReloadScript` (`internal/server/server.go`) always builds `"ws://"+location.host+"/_alloy/ws"`. It's the only place that builds the address.
+  - One way that works, tried in a throwaway (not committed; the 5 specs passed, and so did `go test -race ./internal/server/`): build the address as `(location.protocol==="https:"?"wss://":"ws://")+location.host+"/_alloy/ws"`.
+  - A `patch` changeset: live reload in `alloy dev` now works when the page is reached over HTTPS through a proxy that passes WebSocket connections through.
 - **No custom 404 page**: delete `Serve404Page` from `internal/server/server.go`. Nothing calls it, and a missing page stays `http.NotFound` (PLAN.md → "Missing pages"). Its 3 tests are already removed. The guard "Missing pages" in `internal/server/server_test.go` checks a `404.html` in the output isn't served.
 
 **Test hygiene (issue #59)**: All server tests that call `Start()` must use port 0 (OS-assigned) to avoid collisions when `go test ./...` runs packages in parallel. Every successful `Start()` or `StartWithPortFallback()` must be paired with `defer srv.Stop()` to release the port promptly.

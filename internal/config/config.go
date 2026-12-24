@@ -6,14 +6,17 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"gopkg.in/yaml.v3"
 )
 
 // Config represents the full alloy.config.yaml structure.
 type Config struct {
 	ProjectRoot   string                       `yaml:"-" toml:"-" json:"-"` // set by Load; directory containing the config file
+	File          string                       `yaml:"-" toml:"-" json:"-"` // set by Load; the config file's absolute path
 	Title         string                       `yaml:"title" toml:"title" json:"title"`
 	BaseURL       string                       `yaml:"baseURL" toml:"baseURL" json:"baseURL"`
 	Language      string                       `yaml:"language" toml:"language" json:"language"`
@@ -36,6 +39,22 @@ type Config struct {
 	Collections   map[string]*CollectionConfig `yaml:"collections" toml:"collections" json:"collections"`
 	SSR           *SSRConfig                   `yaml:"ssr" toml:"ssr" json:"ssr"`
 	UpdateCheck   *bool                        `yaml:"updateCheck" toml:"updateCheck" json:"updateCheck"`
+	// Timezone is the IANA zone dates without an offset are read in, and
+	// every date is shown in (issue #1553). Empty means UTC.
+	Timezone string `yaml:"timezone" toml:"timezone" json:"timezone"`
+}
+
+// TimezoneLocation returns the zone Timezone names: UTC when it's empty.
+// An unknown name is an error naming the key and the value.
+func (c *Config) TimezoneLocation() (*time.Location, error) {
+	if c.Timezone == "" {
+		return time.UTC, nil
+	}
+	loc, err := time.LoadLocation(c.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("timezone: unknown time zone %q", c.Timezone)
+	}
+	return loc, nil
 }
 
 // UpdateCheckValue returns the effective UpdateCheck setting.
@@ -237,21 +256,29 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	// The error keeps the line, where the parser gives it (issue #1542).
+	parseError := func(format string, err error) error {
+		return &builderr.Error{
+			Line: builderr.LineOf(err, b),
+			Err:  fmt.Errorf("parsing config %s: %w", format, err),
+		}
+	}
+
 	cfg := &Config{}
 	ext := strings.ToLower(filepath.Ext(path))
 
 	switch ext {
 	case ".yaml", ".yml":
 		if err := yaml.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config YAML: %w", err)
+			return nil, parseError("YAML", err)
 		}
 	case ".toml":
 		if err := toml.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config TOML: %w", err)
+			return nil, parseError("TOML", err)
 		}
 	case ".json":
 		if err := jsonCodec.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config JSON: %w", err)
+			return nil, parseError("JSON", err)
 		}
 	default:
 		return nil, fmt.Errorf("unsupported config file format: %s", ext)
@@ -260,6 +287,7 @@ func Load(path string) (*Config, error) {
 	absPath, err := filepath.Abs(path)
 	if err == nil {
 		cfg.ProjectRoot = filepath.Dir(absPath)
+		cfg.File = absPath
 	}
 
 	return cfg, nil
@@ -402,6 +430,9 @@ func Validate(cfg *Config) error {
 	}
 	if cfg.Plugins.Timeout < 0 {
 		return fmt.Errorf("validation error: plugins timeout must not be negative (got %d)", cfg.Plugins.Timeout)
+	}
+	if _, err := cfg.TimezoneLocation(); err != nil {
+		return fmt.Errorf("validation error: %w", err)
 	}
 	// A collection's order is "asc" or "desc"; empty means "desc"
 	// (issue #1418). Names in order, so the same config fails the same way.

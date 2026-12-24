@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/ordered"
 )
 
@@ -84,6 +85,7 @@ type priorityHook struct {
 	index    int        // registration order for stable sort
 	scope    *HookScope // nil = unscoped (full payload)
 	source   string     // plugin that registered it, for error messages
+	file     string     // that plugin's file, from the project root; "" for a built-in hook
 }
 
 // BuiltinHookSource names hooks registered directly from Go rather than by a
@@ -139,6 +141,17 @@ func (r *HookRegistry) addWarning(msg string) {
 	r.warnings = append(r.warnings, msg)
 }
 
+// failed adds the event and the file of the plugin that registered h to err,
+// an error from h.
+func (h priorityHook) failed(event HookName, err error) error {
+	return &builderr.Error{
+		Stage: builderr.StageHook,
+		Hook:  string(event),
+		File:  h.file,
+		Err:   err,
+	}
+}
+
 // HasHooks returns true if any hooks are registered for the given event.
 func (r *HookRegistry) HasHooks(event HookName) bool {
 	return len(r.hooks[event]) > 0
@@ -166,30 +179,31 @@ func (r *HookRegistry) insertHook(event HookName, h priorityHook) {
 // RegisterBatchWithPriority adds a hook with both single and batch dispatch functions.
 // The batch function is used by RunBatchWithTimeout to distribute work across workers.
 func (r *HookRegistry) RegisterBatchWithPriority(event HookName, fn HookFunc, batchFn BatchHookFunc, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, fn, batchFn, nil, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", fn, batchFn, nil, priority)
 }
 
 // RegisterWithPriority adds a hook function for the given event with explicit priority.
 // Lower priority runs first. Hooks with the same priority preserve registration order.
 func (r *HookRegistry) RegisterWithPriority(event HookName, fn HookFunc, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, fn, nil, nil, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", fn, nil, nil, priority)
 }
 
 // RegisterWithOptions adds a hook with scope and explicit priority.
 func (r *HookRegistry) RegisterWithOptions(event HookName, fn HookFunc, scope HookScope, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, fn, nil, &scope, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", fn, nil, &scope, priority)
 }
 
 // RegisterBatchWithOptions adds a batch-capable hook with scope and explicit priority.
 func (r *HookRegistry) RegisterBatchWithOptions(event HookName, singleFn HookFunc, batchFn BatchHookFunc, scope HookScope, priority int) {
-	r.RegisterSourced(event, BuiltinHookSource, singleFn, batchFn, &scope, priority)
+	r.RegisterSourced(event, BuiltinHookSource, "", singleFn, batchFn, &scope, priority)
 }
 
 // RegisterSourced adds a hook and records which plugin registered it, so a
-// malformed return can be blamed on the right plugin (issue #1179). batchFn
-// and scope may be nil.
-func (r *HookRegistry) RegisterSourced(event HookName, source string, fn HookFunc, batchFn BatchHookFunc, scope *HookScope, priority int) {
-	r.insertHook(event, priorityHook{fn: fn, batchFn: batchFn, priority: priority, scope: scope, source: source})
+// malformed return can be blamed on the right plugin (issue #1179), and that
+// plugin's file, which its name alone can't tell: inject.js and inject.ts are
+// both named inject (issue #1542). batchFn and scope may be nil.
+func (r *HookRegistry) RegisterSourced(event HookName, source, file string, fn HookFunc, batchFn BatchHookFunc, scope *HookScope, priority int) {
+	r.insertHook(event, priorityHook{fn: fn, batchFn: batchFn, priority: priority, scope: scope, source: source, file: file})
 }
 
 // ScopeFor returns the scope for each hook registered on the event, in priority order.
@@ -420,11 +434,11 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 			continue
 		}
 		if res.err != nil {
-			return nil, res.err
+			return nil, h.failed(event, res.err)
 		}
 		if validate != nil {
 			if err := validate(h.source, 0, res.val); err != nil {
-				return nil, err
+				return nil, h.failed(event, err)
 			}
 		}
 		if cc.has {
@@ -513,10 +527,10 @@ func (r *HookRegistry) RunEachWithTimeout(event HookName,
 			continue
 		}
 		if res.err != nil {
-			return res.err
+			return h.failed(event, res.err)
 		}
 		if err := resultFn(i, h.scope, res.val); err != nil {
-			return err
+			return h.failed(event, err)
 		}
 	}
 	return nil
@@ -591,18 +605,18 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 				continue
 			}
 			if res.err != nil {
-				return nil, res.err
+				return nil, h.failed(event, res.err)
 			}
 			if len(res.val) != itemCount {
-				return nil, fmt.Errorf("batch hook %s returned %d results for %d inputs",
-					string(event), len(res.val), itemCount)
+				return nil, h.failed(event, fmt.Errorf("batch hook %s returned %d results for %d inputs",
+					string(event), len(res.val), itemCount))
 			}
 			// Every item, not a sample: the malformed return may be any
 			// page in the batch, and the error must name that page.
 			if validate != nil {
 				for i, v := range res.val {
 					if err := validate(h.source, i, v); err != nil {
-						return nil, err
+						return nil, h.failed(event, err)
 					}
 				}
 			}
@@ -638,11 +652,11 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 						string(event), j, r.timeout))
 				} else {
 					if res.err != nil {
-						return nil, fmt.Errorf("%s item %d: %w", string(event), j, res.err)
+						return nil, h.failed(event, fmt.Errorf("%s item %d: %w", string(event), j, res.err))
 					}
 					if validate != nil {
 						if err := validate(h.source, j, res.val); err != nil {
-							return nil, err
+							return nil, h.failed(event, err)
 						}
 					}
 					if contexts[j].has {

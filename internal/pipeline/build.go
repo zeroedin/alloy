@@ -26,6 +26,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/static"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -137,7 +138,16 @@ type RenderContext struct {
 
 // Build runs the complete build pipeline (Phase 0 through Phase 3).
 // Pass BuildOptions to control pipeline behavior (e.g., SkipSSR for dev mode).
+// It writes .alloy/build-errors.json, whether or not the build passed.
 func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
+	result, err := runBuild(cfg, opts...)
+	if cfg.ProjectRoot != "" {
+		WriteBuildErrors(cfg.ProjectRoot, err)
+	}
+	return result, err
+}
+
+func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if len(opts) > 1 {
 		return nil, fmt.Errorf("accepts at most one BuildOptions value, got %d", len(opts))
 	}
@@ -151,6 +161,18 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	reporter := options.Reporter
 
 	config.ApplyDefaults(cfg)
+
+	// The site's time zone, for every date this build reads and shows
+	// (issue #1553). It's set on every build, so a site without the key
+	// gets UTC even after one with it.
+	loc, err := cfg.TimezoneLocation()
+	if err != nil {
+		return nil, fmt.Errorf("validation error: %w", err)
+	}
+	if cfg.Timezone == "" {
+		loc = nil
+	}
+	sitetime.Set(loc)
 
 	// Intentional mutation: downstream code (resolveDir, layout resolution,
 	// output writing, cache persistence) reads cfg.ProjectRoot pervasively.
@@ -212,7 +234,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			return nil, fmt.Errorf("plugin hook onConfig: %w", err)
 		}
 		if err := applyOnConfigResult(cfg, result); err != nil {
-			return nil, fmt.Errorf("plugin hook onConfig: %w", err)
+			return nil, hookError(plugin.OnConfig, fmt.Errorf("plugin hook onConfig: %w", err))
 		}
 		hooks.SetTimeout(cfg.Plugins.Timeout)
 	}
@@ -461,7 +483,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				url, err := resolvePagePermalink(page, ps, plRenderer, origRelPath)
 				page.RelPath = origRelPath
 				if err != nil {
-					return nil, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err)
+					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
 				if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
 					page.URL = url
@@ -471,7 +493,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			} else {
 				url, err := resolvePagePermalink(page, ps, plRenderer)
 				if err != nil {
-					return nil, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err)
+					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
 				page.URL = url
 			}
@@ -824,15 +846,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		if returnedPages, ok := contentResult.([]interface{}); ok {
 			inputLen := len(contentPayload)
 			if len(returnedPages) > inputLen {
-				return nil, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnContentLoaded, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen))
 			}
 			if len(returnedPages) < inputLen {
-				return nil, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnContentLoaded, fmt.Errorf("plugin hook onContentLoaded: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen))
 			}
 			// Each entry goes to the page with its path and url (issue #1391).
 			matches, err := matchHookEntries(pages, pagePayloadKeys(contentPayload), returnedPages)
 			if err != nil {
-				return nil, fmt.Errorf("plugin hook onContentLoaded: %w", err)
+				return nil, hookError(plugin.OnContentLoaded, fmt.Errorf("plugin hook onContentLoaded: %w", err))
 			}
 			for n, rp := range returnedPages {
 				applyContentLoadedEntry(pages[matches[n]], rp)
@@ -849,15 +871,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		if returnedPages, ok := cascadeResult.([]interface{}); ok {
 			inputLen := len(cascadePayload)
 			if len(returnedPages) > inputLen {
-				return nil, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnDataCascadeReady, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — virtual page injection must use onPagesReady instead", len(returnedPages), inputLen))
 			}
 			if len(returnedPages) < inputLen {
-				return nil, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen)
+				return nil, hookError(plugin.OnDataCascadeReady, fmt.Errorf("plugin hook onDataCascadeReady: returned %d pages but input had %d — plugins must not remove pages", len(returnedPages), inputLen))
 			}
 			// Each entry goes to the page with its path and url (issue #1391).
 			matches, err := matchHookEntries(pages, cascadePayloadKeys(cascadePayload), returnedPages)
 			if err != nil {
-				return nil, fmt.Errorf("plugin hook onDataCascadeReady: %w", err)
+				return nil, hookError(plugin.OnDataCascadeReady, fmt.Errorf("plugin hook onDataCascadeReady: %w", err))
 			}
 			for n, rp := range returnedPages {
 				applyCascadeEntry(pages[matches[n]], rp)
@@ -925,7 +947,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				// A layout the page names (front matter or _data.yaml
 				// cascade) that doesn't exist fails the build (issue #1296).
 				if namesLayout(page) {
-					return nil, err
+					return nil, pageError(page, err)
 				}
 				layoutPageIdx++
 				if reporter != nil {
@@ -1279,6 +1301,14 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 		}
 	}
 
+	// A page whose URL wasn't resolved here, such as one onPagesReady
+	// added, gets its slug now, so lists of pages have it (issue #1569).
+	for _, page := range pages {
+		if page.Slug == "" {
+			page.Slug = permalink.ResolveSlug(page)
+		}
+	}
+
 	bc := &batchContext{}
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
@@ -1308,6 +1338,12 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 		lookupPath = cascadeLookupPath[0]
 	}
 	pageCascade := cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, lookupPath)
+	// page.slug is the :slug token's value (issue #1569), so it's worked out
+	// here, from what the URL is worked out from, before directory data is
+	// merged in.
+	if page.Slug == "" {
+		page.Slug = permalink.ResolveSlug(page)
+	}
 	return permalink.ResolveFromCascade(page, pageCascade, renderer)
 }
 

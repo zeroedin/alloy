@@ -66,6 +66,9 @@ func newDevCommand() *cobra.Command {
 			}
 
 			if err := config.Validate(cfg); err != nil {
+				return configError(cfg.ProjectRoot, cfg.File, err)
+			}
+			if err := applyBaseURLFlag(cmd, cfg); err != nil {
 				return err
 			}
 
@@ -92,7 +95,7 @@ func newDevCommand() *cobra.Command {
 
 			initialResult, initialBuildErr := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter})
 			if initialBuildErr != nil {
-				log.Printf("warning: initial build failed: %v", initialBuildErr)
+				log.Printf("warning: initial build failed: %v", withDetails(cfg, initialBuildErr))
 			}
 			var previousCache *cache.Cache
 			// A full build empties _site before it renders, so after one
@@ -121,7 +124,7 @@ func newDevCommand() *cobra.Command {
 
 			if initialBuildErr != nil {
 				srv.Overlay().SetErrors([]server.BuildError{
-					{Message: initialBuildErr.Error(), Stage: "initial build"},
+					overlayError(cfg, initialBuildErr, "initial build"),
 				})
 			}
 
@@ -148,7 +151,10 @@ func newDevCommand() *cobra.Command {
 
 			if !cfg.Quiet {
 				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
-				if cfg.UpdateCheckValue() {
+				// --no-update-check turns the check off for this run,
+				// whatever updateCheck says (issue #1552).
+				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+				if cfg.UpdateCheckValue() && !noUpdateCheck {
 					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
 				}
 			}
@@ -377,8 +383,9 @@ func newDevCommand() *cobra.Command {
 				if needsRestart {
 					if err := registry.RestartNodeRuntimes(); err != nil {
 						log.Printf("warning: restarting Node bridge: %v", err)
+						pipeline.WriteBuildErrors(cfg.ProjectRoot, err)
 						srv.Overlay().SetErrors([]server.BuildError{
-							{Message: err.Error(), Stage: "runtime restart"},
+							overlayError(cfg, err, "runtime restart"),
 						})
 						srv.BroadcastReload()
 						return
@@ -388,9 +395,9 @@ func newDevCommand() *cobra.Command {
 				if fullBuildFailed || hasFullRebuildChange || rebuildScope == server.RebuildFull {
 					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter}); err != nil {
 						fullBuildFailed = true
-						log.Printf("rebuild failed: %v", err)
+						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						srv.Overlay().SetErrors([]server.BuildError{
-							{Message: err.Error(), Stage: "rebuild"},
+							overlayError(cfg, err, "rebuild"),
 						})
 					} else {
 						fullBuildFailed = false
@@ -416,9 +423,10 @@ func newDevCommand() *cobra.Command {
 							// shows why, and the next change runs a full rebuild
 							// that loads the plugins again (issue #1474).
 							fullBuildFailed = true
-							log.Printf("rebuild failed: %v", reloadErr)
+							log.Printf("rebuild failed: %v", withDetails(cfg, reloadErr))
+							pipeline.WriteBuildErrors(cfg.ProjectRoot, reloadErr)
 							srv.Overlay().SetErrors([]server.BuildError{
-								{Message: reloadErr.Error(), Stage: "rebuild"},
+								overlayError(cfg, reloadErr, "rebuild"),
 							})
 							srv.BroadcastReload()
 							return
@@ -456,9 +464,9 @@ func newDevCommand() *cobra.Command {
 						changedFiles = append(changedFiles, filepath.ToSlash(filepath.Clean(dp)))
 					}
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
-						log.Printf("rebuild failed: %v", err)
+						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						srv.Overlay().SetErrors([]server.BuildError{
-							{Message: err.Error(), Stage: "rebuild"},
+							overlayError(cfg, err, "rebuild"),
 						})
 					} else {
 						if incrResult != nil && incrResult.Cache != nil {
@@ -534,6 +542,7 @@ func newDevCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringP("port", "p", "3000", "Port to serve on")
+	addBaseURLFlag(cmd)
 	cmd.Flags().Bool("no-drafts", false, "Exclude draft content")
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
 
