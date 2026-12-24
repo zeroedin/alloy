@@ -103,6 +103,8 @@ date: 2026-04-10
 date: 2026-04-10T14:30:00Z
 ```
 
+A date without an offset is read in the site's [`timezone`](/configuration/#timezone). That section also says what happens when the config doesn't set one. The same goes for `publishDate`, `expiryDate` and your own date fields.
+
 When two pages in a collection share the same date, the full datetime is compared. If the datetime is identical or has no time component, filename alphabetical order is the tiebreaker.
 
 ### layout
@@ -127,7 +129,7 @@ permalink: "/team/{{ member.slug }}/"
 A front matter permalink is used as written, so tokens such as `:year` and `:slug` aren't expanded here. They work in a `_data.yaml` permalink pattern. To build a page's URL from its own data in front matter, use a template:
 
 ```yaml
-permalink: "/blog/{{ page.date | date: '%Y/%m' }}/{{ page.title | slugify }}/"
+permalink: "/blog/{{ page.date | date: '%Y/%m' }}/{{ page.slug }}/"
 ```
 
 For "My Post", dated 2026-04-10, that's `/blog/2026/04/my-post/`.
@@ -136,11 +138,15 @@ Set `permalink: false` to process the page (include it in collections) without w
 
 ### slug
 
-Overrides the `:slug` permalink token. By default, `:slug` is derived from the filename.
+Sets the page's slug: the value of the `:slug` permalink token and of `{{ page.slug }}`. Without it, the slug is the slugified title, or the file name when the page has no title.
 
 ```yaml
 slug: "custom-url-segment"
 ```
+
+A number, such as `slug: 2024`, counts as its text: the slug is `2024`.
+
+Set it in the page's own front matter. A `slug` in a [`_data.yaml`](/content/data-cascade/#directory-data-with--datayaml) has no effect, and the build prints a warning that names the file.
 
 ### description
 
@@ -210,11 +216,11 @@ The date when the page becomes published. Pages with a future `publishDate` are 
 publishDate: 2026-05-01
 ```
 
-To preview a future-dated page in dev mode, set `draft: true` -- the draft flag overrides date filtering in dev mode.
+To preview a future-dated page in dev mode, start [`alloy dev` with `--datetime`](/content/lifecycle/#previewing-a-date), or set `draft: true` -- the draft flag overrides date filtering in dev mode.
 
 ### expiryDate
 
-The date when the page expires. Pages with a past `expiryDate` are excluded from all build modes.
+The date when the page expires. From then on, the page is excluded from all build modes.
 
 ```yaml
 expiryDate: 2026-12-31

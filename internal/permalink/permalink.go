@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
 // PermalinkRenderer renders a template permalink string with a page context.
@@ -38,28 +39,30 @@ func Resolve(pattern string, page *content.Page, renderers ...PermalinkRenderer)
 // ResolveTokens performs fast token replacement on a permalink pattern.
 func ResolveTokens(pattern string, page *content.Page) string {
 	result := pattern
+	// The date tokens show the page's date in the site's zone (issue #1553).
+	date := sitetime.In(page.Date)
 
 	// :year - 4-digit year from page date
 	if strings.Contains(result, ":year") {
-		year := fmt.Sprintf("%04d", page.Date.Year())
+		year := fmt.Sprintf("%04d", date.Year())
 		result = strings.ReplaceAll(result, ":year", year)
 	}
 
 	// :month - 2-digit month
 	if strings.Contains(result, ":month") {
-		month := fmt.Sprintf("%02d", int(page.Date.Month()))
+		month := fmt.Sprintf("%02d", int(date.Month()))
 		result = strings.ReplaceAll(result, ":month", month)
 	}
 
 	// :day - 2-digit day
 	if strings.Contains(result, ":day") {
-		day := fmt.Sprintf("%02d", page.Date.Day())
+		day := fmt.Sprintf("%02d", date.Day())
 		result = strings.ReplaceAll(result, ":day", day)
 	}
 
 	// :slug - slugified title, or filename, or front matter slug
 	if strings.Contains(result, ":slug") {
-		slug := resolveSlug(page)
+		slug := ResolveSlug(page)
 		result = strings.ReplaceAll(result, ":slug", slug)
 	}
 
@@ -182,9 +185,9 @@ func buildPermalinkContext(page *content.Page) map[string]interface{} {
 	if !page.Date.IsZero() {
 		pageCtx["date"] = page.Date
 	}
-	if page.Slug != "" {
-		pageCtx["slug"] = page.Slug
-	}
+	// page.slug is the :slug token's value, with or without a front
+	// matter slug (issue #1569).
+	pageCtx["slug"] = ResolveSlug(page)
 	if page.Summary != "" {
 		pageCtx["summary"] = page.Summary
 	}
@@ -199,16 +202,17 @@ func buildPermalinkContext(page *content.Page) map[string]interface{} {
 	}
 }
 
-// resolveSlug determines the slug for a page. Priority:
+// ResolveSlug determines the slug for a page, the value of the :slug token
+// and of page.slug (issue #1569). Priority:
 // 1. Front matter slug field
 // 2. Slugified title from front matter
 // 3. Filename without extension
-func resolveSlug(page *content.Page) string {
+func ResolveSlug(page *content.Page) string {
 	// Front matter slug override
 	if page.Slug != "" {
 		return page.Slug
 	}
-	if s, ok := page.FrontMatter["slug"].(string); ok && s != "" {
+	if s := content.SlugText(page.FrontMatter["slug"]); s != "" {
 		return s
 	}
 

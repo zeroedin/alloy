@@ -36,6 +36,8 @@ Tokens in permalink patterns are replaced with values from the page's front matt
 | `:section` | Top-level content directory | `blog` |
 | `:filename` | Source filename without extension | `my-first-post` |
 
+`:year`, `:month` and `:day` use the site's [`timezone`](/configuration/#timezone).
+
 ### Blog with date-based URLs
 
 ```yaml
@@ -100,10 +102,11 @@ Permalinks containing `{{ }}` are rendered as Liquid template expressions. Templ
 ```yaml
 ---
 title: "My Post"
-slug: "my-post"
 permalink: "/articles/{{ page.slug }}/"
 ---
 ```
+
+This page builds to `/articles/my-post/`. `page.slug` is the same value `:slug` gives: the front matter `slug`, else the slugified title, else the file name.
 
 Template permalinks render through Liquid. The `page` object contains front matter fields, date, slug, summary, and collection:
 

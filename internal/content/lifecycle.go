@@ -31,8 +31,10 @@ func shouldInclude(page *Page, now time.Time, includeDrafts bool) bool {
 		return false
 	}
 
-	// Exclude pages with past expiryDate (applies in both build and serve modes)
-	if page.ExpiryDate != nil && page.ExpiryDate.Before(now) {
+	// Exclude pages whose expiryDate has been reached (applies in both build
+	// and serve modes). A page is live from its publishDate onward, so an old
+	// page and its replacement are never live together (issue #1554).
+	if page.ExpiryDate != nil && !page.ExpiryDate.After(now) {
 		return false
 	}
 
