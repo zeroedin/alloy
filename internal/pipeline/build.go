@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html"
@@ -297,10 +299,24 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			var fetched interface{}
 			var fetchErr error
 			switch src.Type {
-			case "rest":
-				fetched, fetchErr = fetch.FetchRESTWithRefetch(src.URL, cacheDir, cfg.Refetch)
-			case "graphql":
-				fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query)
+			case "rest", "graphql":
+				entry := sourceCacheEntry(src)
+				if src.Cache > 0 && !cfg.Refetch {
+					if cached, found := fetch.GetCached(entry, cacheDir, src.Cache); found {
+						fetched = cached
+						break
+					}
+				}
+				if src.Type == "rest" {
+					fetched, fetchErr = fetch.FetchREST(src.URL)
+				} else {
+					fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query)
+				}
+				if fetchErr == nil && src.Cache > 0 {
+					if cacheErr := fetch.SaveCache(entry, cacheDir, fetched); cacheErr != nil {
+						log.Printf("warning: caching source %s: %v", name, cacheErr)
+					}
+				}
 			case "plugin":
 				if !cfg.Refetch && src.Cache > 0 {
 					if cached, found := fetch.GetCachedPluginSource(src.Plugin, cacheDir, src.Cache); found {
@@ -321,15 +337,15 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 					}
 				}
 			default:
-				log.Printf("warning: unknown source type %q for %s", src.Type, name)
-				continue
+				return nil, fmt.Errorf("source %q: unknown type %q: use rest, graphql or plugin", name, src.Type)
 			}
 			if fetchErr != nil {
 				if src.Type == "plugin" {
 					return nil, fmt.Errorf("source %q (plugin %q): %w", name, src.Plugin, fetchErr)
 				}
-				log.Printf("warning: fetching source %s: %v", name, fetchErr)
-				continue
+				// A page that reads the source would render with nothing
+				// there, so the build stops (issue #1576).
+				return nil, fmt.Errorf("source %q: %w", name, fetchErr)
 			}
 			key := src.As
 			if key == "" {
@@ -1606,4 +1622,17 @@ func formatConflicts(conflicts []validation.Conflict) error {
 	}
 	b.WriteString("\nResolve by renaming one source, adjusting a passthrough \"to\" path, or removing one source.")
 	return errors.New(b.String())
+}
+
+// sourceCacheEntry names a rest or graphql source's entry in
+// .alloy/fetch-cache/: its type, then a hash of the type, URL, endpoint and
+// query as written. The name is safe as a file name on every platform, and
+// a change to any of them starts a new entry (issue #1560).
+func sourceCacheEntry(src *config.SourceConfig) string {
+	h := sha256.New()
+	for _, part := range []string{src.Type, src.URL, src.Endpoint, src.Query} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return src.Type + "-" + hex.EncodeToString(h.Sum(nil))
 }
