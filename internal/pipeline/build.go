@@ -1279,6 +1279,14 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 		}
 	}
 
+	// A page whose URL wasn't resolved here, such as one onPagesReady
+	// added, gets its slug now, so lists of pages have it (issue #1569).
+	for _, page := range pages {
+		if page.Slug == "" {
+			page.Slug = permalink.ResolveSlug(page)
+		}
+	}
+
 	bc := &batchContext{}
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
@@ -1308,6 +1316,12 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 		lookupPath = cascadeLookupPath[0]
 	}
 	pageCascade := cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, lookupPath)
+	// page.slug is the :slug token's value (issue #1569), so it's worked out
+	// here, from what the URL is worked out from, before directory data is
+	// merged in.
+	if page.Slug == "" {
+		page.Slug = permalink.ResolveSlug(page)
+	}
 	return permalink.ResolveFromCascade(page, pageCascade, renderer)
 }
 
