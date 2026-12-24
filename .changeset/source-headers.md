@@ -35,6 +35,8 @@ WEATHER_KEY=abc123-demo-key alloy build
 
   A key that has to be in the page, such as a browser key for a map, doesn't belong in `headers`. Put it in a data file or in front matter.
 
+  The check can't tell a key from an ordinary word. Write a value that isn't secret, such as `production`, straight in the config instead of in a variable.
+
 **Upgrading:** you don't need to do anything, except in two cases:
 
 - A `headers` block that's already on a `rest` or `graphql` source did nothing before. It's sent now, so remove it if the service shouldn't get it.
