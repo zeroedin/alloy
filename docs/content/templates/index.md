@@ -28,7 +28,7 @@ Every template receives these top-level variables:
 
 | Variable | Description |
 |---|---|
-| `page` | Current page data: `page.title`, `page.url`, `page.date`, `page.summary`, `page.toc`, plus all front matter fields |
+| `page` | Current page data: `page.title`, `page.url`, `page.date`, `page.slug`, `page.summary`, `page.toc`, plus all front matter fields |
 | `content` | The rendered body of the current page (Markdown already converted to HTML) |
 | `site` | Site-wide data: `site.title`, `site.baseURL`, `site.language`, `site.data.*`, `site.pages` |
 | `collections` | Collections from date-based sections and config-declared collections: `collections.blog`, `collections.releases`, etc. |

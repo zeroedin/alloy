@@ -21,6 +21,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/ssr"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -31,7 +32,22 @@ import (
 // Used by alloy dev for incremental rebuilds on file watcher events.
 // When contentMap is nil, content is discovered from the filesystem.
 // If previousCache is nil, all pages are rendered (equivalent to full build).
+// It writes .alloy/build-errors.json, whether or not the rebuild passed,
+// unless contentMap gives the content.
 func BuildIncremental(cfg *config.Config, contentMap map[string]string, previousCache *cache.Cache, changedFiles []string, opts ...BuildOptions) (*BuildResult, error) {
+	result, err := runBuildIncremental(cfg, contentMap, previousCache, changedFiles, opts...)
+	if contentMap == nil && cfg.ProjectRoot != "" {
+		errs := []error{err}
+		if result != nil {
+			// Output path conflicts, which don't stop a rebuild.
+			errs = append(errs, result.Errors...)
+		}
+		WriteBuildErrors(cfg.ProjectRoot, errs...)
+	}
+	return result, err
+}
+
+func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previousCache *cache.Cache, changedFiles []string, opts ...BuildOptions) (*BuildResult, error) {
 	if len(opts) > 1 {
 		return nil, fmt.Errorf("accepts at most one BuildOptions value, got %d", len(opts))
 	}
@@ -71,6 +87,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		allPages, incrementalPassthroughs, err = content.DiscoverWithPassthrough(contentDir, cfg.Content.Formats)
 		if err != nil {
 			if os.IsNotExist(err) {
+				writePageManifest(cfg.ProjectRoot, nil)
 				return &BuildResult{
 					OutputDir:  cfg.Build.Output,
 					PageCount:  0,
@@ -271,7 +288,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	// (issue #1437). Only pages that pass the lifecycle filter count: the
 	// others are never rendered, so they never get a stored hash. The filter
 	// below uses the same time, so both agree on which pages are published.
-	lifecycleNow := time.Now()
+	lifecycleNow := sitetime.Now()
 	listsStale := false
 	if fsMode && previousCache != nil &&
 		(listInputsChanged(previousCache, frontMatterHashes) ||
@@ -404,7 +421,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	for _, page := range allPages {
 		url, err := resolvePagePermalink(page, ps, plRenderer)
 		if err != nil {
-			return nil, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err)
+			return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 		}
 		page.URL = url
 	}
@@ -652,7 +669,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 			// A layout the page names (front matter or _data.yaml cascade)
 			// that doesn't exist fails the build (issue #1296).
 			if namesLayout(page) {
-				return nil, err
+				return nil, pageError(page, err)
 			}
 			continue
 		}
@@ -960,6 +977,21 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	}
 
 	reportSummary(reporter, result.PageCount, result.Duration, result.PagesSkipped)
+
+	// The page manifest lists the whole site, not only the pages this
+	// rebuild rendered: allPages holds every page, so a deleted page leaves
+	// it and an unchanged one stays (issue #1557). A rebuild with a claim
+	// conflict keeps the last good manifest.
+	if fsMode && len(claimConflicts) == 0 {
+		manifest := manifestPages(cfg, allPages, manifestLangCodes(cfg), layoutsDir, permalinkCfg)
+		if bc.Taxonomies != nil && ps.Engine != nil {
+			for _, lt := range langTaxonomies {
+				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
+				manifest = append(manifest, writtenPages(taxPages, buildCache.TaxonomyOutputs())...)
+			}
+		}
+		writePageManifest(cfg.ProjectRoot, manifest)
+	}
 
 	if ps.Hooks != nil && ps.Hooks.HasHooks(plugin.OnBuildComplete) {
 		if _, hookErr := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); hookErr != nil {
