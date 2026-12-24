@@ -217,6 +217,31 @@ var _ = Describe("page.slug is the page's slug wherever it's read (issue #1569)"
 		})
 	})
 
+	// A number slug, such as slug: 2024, counts as its text everywhere: in
+	// page.slug, in a template permalink and in the :slug token.
+	Context("with a number slug", func() {
+		const shown = `<html><body><p id="slug">[{{ page.slug }}]</p>{{ content }}</body></html>`
+
+		It("gives the number in a template permalink and a layout", func() {
+			root := newSite(shown)
+			write(root, "content/post.md", "---\ntitle: Hello There\nslug: 2024\nlayout: default\npermalink: \"/t/{{ page.slug }}/\"\n---\nPost\n")
+			build(root)
+
+			Expect(built(root, "t/2024/index.html")).To(ContainSubstring(`<p id="slug">[2024]</p>`))
+		})
+
+		It("gives the number in the :slug token and a list of pages", func() {
+			root := newSite(`<html><body><p id="slug">[{{ page.slug }}]</p><p id="list">{% for p in collections.blog %}{{ p.slug }};{% endfor %}</p>{{ content }}</body></html>`)
+			write(root, "content/blog/_data.yaml", "permalink: \"/blog/:year/:slug/\"\n")
+			write(root, "content/blog/post.md", "---\ntitle: Hello There\nslug: 2024\nlayout: default\ndate: 2026-01-02\n---\nPost\n")
+			build(root)
+
+			got := built(root, "blog/2026/2024/index.html")
+			Expect(got).To(ContainSubstring(`<p id="slug">[2024]</p>`))
+			Expect(got).To(ContainSubstring(`<p id="list">2024;</p>`))
+		})
+	})
+
 	// Guards: a front matter slug still wins everywhere.
 	It("keeps a front matter slug", func() {
 		root := newSite(`<html><body><p id="slug">[{{ page.slug }}]</p>{{ content }}</body></html>`)
