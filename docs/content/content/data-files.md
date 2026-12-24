@@ -250,22 +250,106 @@ Built-in `rest` and `graphql` types are single-request fetchers. They send one H
 
 | Capability | `rest` / `graphql` | `plugin` |
 |---|---|---|
-| Single unauthenticated GET | yes | yes |
-| Authentication headers | no | yes |
+| Single GET | yes | yes |
+| [Request headers](#request-headers), such as an API key | yes | yes |
 | Pagination | no | yes |
 | Custom HTTP methods | no | yes |
 | Database access | no | yes |
 | Multi-endpoint aggregation | no | yes |
 | Retry / error handling | no | yes |
-| Environment variables | no | yes |
+| Environment variables | in `headers` | yes |
 | Requires Node.js | no | yes |
 | Built-in caching | yes | yes |
 
+### Request headers
+
+A `rest` or `graphql` source can send request headers. Read a key from an environment variable with `${NAME}`, so the config holds only its name:
+
+```yaml
+sources:
+  weather:
+    type: "rest"
+    url: "https://api.example.com/forecast"
+    headers:
+      Authorization: "Bearer ${WEATHER_KEY}"
+    as: "weather"
+```
+
+```bash
+WEATHER_KEY=abc123-demo-key alloy build
+```
+
+Set the variable where you build: in your shell, or in your host's or CI's settings. Alloy doesn't read a `.env` file. To write a literal `${`, use `$${`.
+
+If a variable isn't set, or is empty, `alloy build` and `alloy serve` stop before sending any request:
+
+```text
+Error: source "weather": header "Authorization" needs the environment variable WEATHER_KEY, which isn't set or is empty
+```
+
+`alloy dev` prints a warning instead and leaves that source's data empty, so you can work on the rest of the site without the key.
+
+Alloy keeps the value out of sight:
+
+- It's only sent over `https://`, or to `localhost`. A redirect to another host drops all of the source's headers.
+- Messages, `--verbose` output and saved copies don't show it. The one exception is a value shorter than 8 characters that the service repeats in its own error message.
+- Templates can't read it. Plugins see `${WEATHER_KEY}` in the config, not the value.
+
+A service can still send a key back in its reply, for a page to print. So after each build and rebuild, Alloy looks for the values in every file of the output. If it finds one of 8 characters or more, the build fails:
+
+```text
+Error: the output has the value of the environment variable WEATHER_KEY, which a source sends in its headers, in index.html
+```
+
+- **Put only secrets in variables.** The check can't tell a key from an ordinary word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. Write a value that isn't secret straight in the config.
+- **A key that has to be in the page,** such as a browser key for a map, doesn't belong in `headers`. Put it in a data file or in front matter.
+- **After you change a key,** a source with `cache` still uses its saved copy until that's too old. Run `alloy build --refetch` to fetch with the new key now.
+
 ### Caching
 
-All fetched data is cached to `.alloy/fetch-cache/` on disk. The `cache` value sets the TTL in seconds. Cached data survives process restarts. If the TTL has not expired, the cached data is used without fetching.
+Set `cache` on a source to save a copy of its data in `.alloy/fetch-cache/`. Until the copy is that many seconds old, builds read it instead of fetching the source, so with `cache: 3600` two `alloy build` runs in a row make one request.
 
-In `alloy dev`, sources are fetched at startup and on each full rebuild. Editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result.
+A source without `cache` is fetched on every build.
+
+Changing a source's `url`, `endpoint`, `query` or `headers` fetches it again. Changing only the value of a variable in `headers` doesn't. A plugin source's copy is saved under the plugin's name, so changing the plugin's code doesn't fetch it again.
+
+To fetch every source now and save fresh copies, add `--refetch`:
+
+```bash
+alloy build --refetch
+```
+
+`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result.
+
+### When a source fails
+
+A source that can't be fetched fails the build, and the error names it:
+
+```text
+Error: source "posts": fetch HTTP 503 from https://api.example.com/posts.json
+```
+
+So does a GraphQL response with errors, even when it also has some of the data:
+
+```text
+Error: source "products": graphql response has errors: Cannot query field "nme" on type "Product".
+```
+
+And so does a `type` that isn't `rest`, `graphql` or `plugin`:
+
+```text
+Error: source "posts": unknown type "rset": use rest, graphql or plugin
+```
+
+A failed response is never saved, and a saved copy that is too old isn't used in its place. While a source is down:
+
+- `alloy build` fails.
+- `alloy serve` doesn't start, and a running one stops at the next rebuild that fetches the source.
+- `alloy dev` keeps running and shows the error in the browser. Once the source is back, the next file change builds the site.
+
+A source with a copy that isn't too old doesn't fail, because it isn't fetched, unless you pass `--refetch`.
+
+To build the site without the data, use a [plugin source](/plugins/node/#data-source-plugins) that catches the error and returns a fallback.
 
 ### Combined with virtual pages
 

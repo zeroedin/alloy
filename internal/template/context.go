@@ -151,7 +151,9 @@ func (tc *TemplateContext) ToMap() map[string]interface{} {
 	}
 	// A front matter slug wins: a content hook can change it after the
 	// page's slug was worked out.
-	if s, _ := pageCtx["slug"].(string); s == "" && tc.Page.Slug != "" {
+	if s := content.SlugText(pageCtx["slug"]); s != "" {
+		pageCtx["slug"] = s
+	} else if tc.Page.Slug != "" {
 		pageCtx["slug"] = tc.Page.Slug
 	}
 	if tc.Content != "" {
