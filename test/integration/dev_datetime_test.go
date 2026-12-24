@@ -169,7 +169,19 @@ var _ = Describe("alloy dev --datetime previews the site at a given moment (issu
 		_, before := get(r, "/")
 		Expect(before).To(ContainSubstring(`<p id="now">2099-03-01 00:00</p>`))
 
-		write(root, "content/blog/launch.md", page("Launch", "date: 2099-03-01\npublishDate: 2099-03-01\n", "Launch, edited"))
+		// "Serving at" prints before the watcher has registered its folders,
+		// so a write right after it can be missed. Rewrite the page as it is
+		// until the watcher reports it, then edit it.
+		launch := func(body string) {
+			write(root, "content/blog/launch.md", page("Launch", "date: 2099-03-01\npublishDate: 2099-03-01\n", body))
+		}
+		Eventually(func() bool {
+			launch("Launch")
+			return strings.Contains(string(r.out.Contents()), "rebuilding")
+		}, 15*time.Second, 250*time.Millisecond).Should(BeTrue(),
+			"the watcher must report a change before the test edits the page")
+
+		launch("Launch, edited")
 		Eventually(func() string { _, b := get(r, "/blog/2099/launch/"); return b }, 15*time.Second, 250*time.Millisecond).Should(
 			ContainSubstring("Launch, edited"), "a rebuild must still show the page that publishes on 2099-03-01")
 		_, after := get(r, "/")
