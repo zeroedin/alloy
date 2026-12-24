@@ -88,7 +88,7 @@ my-site/
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
-timezone: "America/Los_Angeles"   # Zone for dates without an offset (default: UTC, issue #1553)
+timezone: "America/Los_Angeles"   # Zone for dates (issue #1553)
 
 build:
   output: "_site"              # Output directory
@@ -852,7 +852,7 @@ Without it, Alloy reads a YAML or JSON date with no offset as UTC, so `publishDa
 
 A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
 
-Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, UTC by default; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, and what they do without one; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
 
 ### Content Summaries
 
