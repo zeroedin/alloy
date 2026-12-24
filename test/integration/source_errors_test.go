@@ -132,6 +132,30 @@ var _ = Describe("a source that fails to fetch fails the build (issue #1576)", f
 		Expect(out).To(ContainSubstring("field r failed"))
 	})
 
+	// A server can refuse a query with an HTTP error and say why in an
+	// errors array, as for a query it can't parse.
+	It("includes the server's messages when a graphql source answers with an error status", func() {
+		srv.answer(http.StatusBadRequest, `{"errors": [{"message": "Cannot query field q"}]}`)
+		root := newSite(graphql(""), `<p>{{ site.data.gq.q }}</p>`)
+
+		out, err := build(root)
+		Expect(err).To(HaveOccurred(), "the build must fail:\n%s", out)
+		Expect(out).To(ContainSubstring(`source "gq"`))
+		Expect(out).To(ContainSubstring("400"))
+		Expect(out).To(ContainSubstring("Cannot query field q"))
+	})
+
+	// A type Alloy doesn't know, such as a typo, is never fetched, so the
+	// build doesn't get its data either.
+	It("fails the build when a source's type is unknown", func() {
+		root := newSite(fmt.Sprintf("  weather:\n    type: rset\n    url: %q\n", srv.URL+"/w.json"), `<p>{{ site.data.weather.t }}</p>`)
+
+		out, err := build(root)
+		Expect(err).To(HaveOccurred(), "the build must fail:\n%s", out)
+		Expect(out).To(ContainSubstring(`source "weather"`))
+		Expect(out).To(ContainSubstring(`"rset"`), "the error names the type to fix")
+	})
+
 	It("caches nothing for a failed source, so the next build fetches it again", func() {
 		srv.answer(http.StatusOK, `{"data": null, "errors": [{"message": "upstream timed out"}]}`)
 		root := newSite(graphql("    cache: 3600\n"), `<p id="q">{{ site.data.gq.q }}</p>`)
