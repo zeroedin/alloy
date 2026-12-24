@@ -2,10 +2,12 @@ package cascade
 
 import (
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -69,6 +71,7 @@ func LoadDirectoryCascade(contentDir string) (map[string]map[string]interface{},
 
 	contentDir = filepath.Clean(contentDir)
 	baseName := filepath.Base(contentDir)
+	var slugFiles []string
 
 	err := filepath.WalkDir(contentDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -91,6 +94,14 @@ func LoadDirectoryCascade(contentDir string) (map[string]map[string]interface{},
 			return err
 		}
 
+		// A folder can't set its pages' slug: each page's URL is worked out
+		// before the folder data reaches its front matter, so page.slug
+		// would differ from the URL (issue #1572).
+		if _, ok := data["slug"]; ok {
+			delete(data, "slug")
+			slugFiles = append(slugFiles, path)
+		}
+
 		dir := filepath.Dir(path)
 		rel, err := filepath.Rel(filepath.Dir(contentDir), dir)
 		if err != nil {
@@ -107,6 +118,7 @@ func LoadDirectoryCascade(contentDir string) (map[string]map[string]interface{},
 	if err != nil {
 		return nil, err
 	}
+	warnSlugFiles(contentDir, slugFiles)
 
 	keys := make([]string, 0, len(raw))
 	for k := range raw {
@@ -135,6 +147,44 @@ func LoadDirectoryCascade(contentDir string) (map[string]map[string]interface{},
 	}
 
 	return result, nil
+}
+
+// slugWarned holds, for each content directory, the _data.yaml files that
+// set slug as of its last load.
+var (
+	slugWarnedMu sync.Mutex
+	slugWarned   = make(map[string]map[string]bool)
+)
+
+// warnSlugFiles warns about each _data.yaml in files, which set slug. alloy
+// dev loads the cascade at startup and again on each rebuild, so a file that
+// already set slug on the last load isn't warned about again.
+func warnSlugFiles(contentDir string, files []string) {
+	slugWarnedMu.Lock()
+	defer slugWarnedMu.Unlock()
+	before := slugWarned[contentDir]
+	now := make(map[string]bool, len(files))
+	for _, path := range files {
+		now[path] = true
+		if !before[path] {
+			log.Printf("warning: slug in %s has no effect: a page's slug comes from its own front matter, its title or its file name", displayPath(path))
+		}
+	}
+	slugWarned[contentDir] = now
+}
+
+// displayPath returns path relative to the current directory when it's
+// inside it, else path as it is.
+func displayPath(path string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return path
+	}
+	rel, err := filepath.Rel(wd, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return path
+	}
+	return rel
 }
 
 // FindCascadeData walks up the directory tree from a page's directory to find
