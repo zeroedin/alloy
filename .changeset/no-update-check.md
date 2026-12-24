@@ -9,7 +9,7 @@ With `updateCheck: true` in `alloy.config.yaml`:
 ```
 $ alloy dev
 Serving at http://localhost:3000
-Update available: 0.11.0 → v0.12.1 — https://alloyproject.org/docs/upgrade/
+Update available: 0.11.0 → v0.12.1 — https://alloyssg.dev/upgrade/
 
 $ alloy dev --no-update-check
 Serving at http://localhost:3000
