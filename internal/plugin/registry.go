@@ -189,7 +189,7 @@ func (r *Registry) Plugins() []PluginInfo {
 
 // registerPlugin registers p's loaded runtime, and records p's file for its
 // hooks, from the project root with forward slashes, such as
-// "plugins/inject.js" (issue #1542).
+// "plugins/inject.js" (issue #1557).
 func (r *Registry) registerPlugin(rt PluginFilterRuntime, p PluginInfo, hooks *HookRegistry) {
 	file := p.Path
 	if r.projectRoot != "" {

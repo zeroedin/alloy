@@ -21,6 +21,7 @@ import (
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/ssr"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
@@ -86,6 +87,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		allPages, incrementalPassthroughs, err = content.DiscoverWithPassthrough(contentDir, cfg.Content.Formats)
 		if err != nil {
 			if os.IsNotExist(err) {
+				writePageManifest(cfg.ProjectRoot, nil)
 				return &BuildResult{
 					OutputDir:  cfg.Build.Output,
 					PageCount:  0,
@@ -286,7 +288,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// (issue #1437). Only pages that pass the lifecycle filter count: the
 	// others are never rendered, so they never get a stored hash. The filter
 	// below uses the same time, so both agree on which pages are published.
-	lifecycleNow := time.Now()
+	lifecycleNow := sitetime.Now()
 	listsStale := false
 	if fsMode && previousCache != nil &&
 		(listInputsChanged(previousCache, frontMatterHashes) ||
@@ -975,6 +977,21 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 
 	reportSummary(reporter, result.PageCount, result.Duration, result.PagesSkipped)
+
+	// The page manifest lists the whole site, not only the pages this
+	// rebuild rendered: allPages holds every page, so a deleted page leaves
+	// it and an unchanged one stays (issue #1557). A rebuild with a claim
+	// conflict keeps the last good manifest.
+	if fsMode && len(claimConflicts) == 0 {
+		manifest := manifestPages(cfg, allPages, manifestLangCodes(cfg), layoutsDir, permalinkCfg)
+		if bc.Taxonomies != nil && ps.Engine != nil {
+			for _, lt := range langTaxonomies {
+				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
+				manifest = append(manifest, writtenPages(taxPages, buildCache.TaxonomyOutputs())...)
+			}
+		}
+		writePageManifest(cfg.ProjectRoot, manifest)
+	}
 
 	if ps.Hooks != nil && ps.Hooks.HasHooks(plugin.OnBuildComplete) {
 		if _, hookErr := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); hookErr != nil {

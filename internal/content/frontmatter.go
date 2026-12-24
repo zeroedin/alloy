@@ -386,6 +386,17 @@ func SplitAtDelimiter(raw []byte, delim string) (before, after []byte, found boo
 	return raw[:idx], raw[idx+len(delimBytes):], true
 }
 
+// SlugText returns a front matter slug as text, a number too, or "" when it's
+// neither. A number from a front matter file is already text by the time it's
+// on a page, but one a plugin sets isn't (issue #1600).
+func SlugText(slug interface{}) string {
+	if text, ok := numberText(slug); ok {
+		return text
+	}
+	s, _ := slug.(string)
+	return s
+}
+
 // numberText returns a front matter number as its text: an int from YAML,
 // an int64 from TOML or a float64 from JSON. 2024 is "2024" in every
 // format.

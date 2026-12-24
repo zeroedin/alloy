@@ -34,9 +34,9 @@ In dev mode, a draft page ignores `publishDate` and `expiryDate` -- it behaves a
 publishDate: 2026-05-01
 ```
 
-Pages with a future `publishDate` are excluded from `alloy build`, `alloy serve`, and `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. A date with no time means midnight in the site's [`timezone`](/configuration/#timezone), which is UTC by default.
+Pages with a future `publishDate` are excluded from `alloy build`, `alloy serve`, and `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. A date with no time means midnight in the site's [`timezone`](/configuration/#timezone).
 
-To preview a future-dated page during development, set `draft: true`. The draft flag overrides date filtering in dev mode.
+To preview a future-dated page during development, start [`alloy dev` with `--datetime`](#previewing-a-date), or set `draft: true`. The draft flag overrides date filtering in dev mode.
 
 ### expiryDate
 
@@ -44,9 +44,36 @@ To preview a future-dated page during development, set `draft: true`. The draft 
 expiryDate: 2026-12-31
 ```
 
-Pages with a past `expiryDate` are excluded from `alloy build`, `alloy serve`, and `alloy dev`. To preview an expired page, set `draft: true`.
+From their `expiryDate` onward, pages are excluded from `alloy build`, `alloy serve`, and `alloy dev`. To preview an expired page, set `draft: true`, or start [`alloy dev` with an earlier `--datetime`](#previewing-a-date).
+
+A page is live from its `publishDate` onward and expired from its `expiryDate` onward. So an old page and its replacement can share a URL: give the old one an `expiryDate` equal to the new one's `publishDate`, and they're never live together.
+
+## Previewing a date
+
+`alloy dev --datetime` shows the site as it will be, or was, at a given moment:
+
+```bash
+alloy dev --datetime 2027-03-01
+```
+
+```text
+Showing the site as of 2027-03-01T00:00:00Z
+Serving at http://localhost:3000
+```
+
+A page with `publishDate: 2027-03-01` now shows, and one with `expiryDate: 2027-03-01` doesn't. Collections, taxonomies and pagination follow, and so does `"now"` in templates. The moment stays fixed while `alloy dev` runs. Drafts show whatever their dates, unless you pass `--no-drafts`. Plugins keep the real time.
+
+| Format | Example |
+|---|---|
+| Date | `2027-03-01` |
+| Date and time | `"2027-03-01 09:00:00"` |
+| Date, time and offset | `2027-03-01T09:00:00-07:00` or `2027-03-01T16:00:00Z` |
+
+A value without an offset is read in the site's [`timezone`](/configuration/#timezone), or UTC without one. `alloy build` and `alloy serve` don't take `--datetime`: they always use the real time.
 
 ## Behavior by build mode
+
+With `--datetime`, `alloy dev` works out "future" and "past" from the moment you give it.
 
 | State | `alloy build` | `alloy serve` | `alloy dev` |
 |---|---|---|---|

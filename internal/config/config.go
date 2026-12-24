@@ -20,10 +20,12 @@ type Config struct {
 	Title         string                       `yaml:"title" toml:"title" json:"title"`
 	BaseURL       string                       `yaml:"baseURL" toml:"baseURL" json:"baseURL"`
 	Language      string                       `yaml:"language" toml:"language" json:"language"`
+	Dev           bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: alloy dev, with or without drafts
 	Verbose       bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only, set via MergeFlags
 	Quiet         bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only, set via MergeFlags
 	Refetch       bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: --refetch bypasses fetch cache
 	IncludeDrafts bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: dev server includes drafts
+	Datetime      time.Time                    `yaml:"-" toml:"-" json:"-"` // CLI-only: alloy dev --datetime; zero means the current time
 	Data          DataConfig                   `yaml:"data" toml:"data" json:"data"`
 	Build         BuildConfig                  `yaml:"build" toml:"build" json:"build"`
 	Content       ContentConfig                `yaml:"content" toml:"content" json:"content"`
@@ -191,13 +193,14 @@ type WatchMapping struct {
 
 // SourceConfig holds external data source settings.
 type SourceConfig struct {
-	Type     string `yaml:"type" toml:"type" json:"type"`
-	URL      string `yaml:"url" toml:"url" json:"url"`
-	Endpoint string `yaml:"endpoint" toml:"endpoint" json:"endpoint"`
-	Query    string `yaml:"query" toml:"query" json:"query"`
-	Plugin   string `yaml:"plugin" toml:"plugin" json:"plugin"`
-	Cache    int    `yaml:"cache" toml:"cache" json:"cache"`
-	As       string `yaml:"as" toml:"as" json:"as"`
+	Type     string            `yaml:"type" toml:"type" json:"type"`
+	URL      string            `yaml:"url" toml:"url" json:"url"`
+	Endpoint string            `yaml:"endpoint" toml:"endpoint" json:"endpoint"`
+	Query    string            `yaml:"query" toml:"query" json:"query"`
+	Headers  map[string]string `yaml:"headers" toml:"headers" json:"headers"` // rest and graphql only, as written: ${NAME}, never its value (issue #1559)
+	Plugin   string            `yaml:"plugin" toml:"plugin" json:"plugin"`
+	Cache    int               `yaml:"cache" toml:"cache" json:"cache"`
+	As       string            `yaml:"as" toml:"as" json:"as"`
 }
 
 // SitemapConfig holds sitemap generation settings.
