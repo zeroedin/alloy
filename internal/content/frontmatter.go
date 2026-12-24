@@ -2,11 +2,13 @@ package content
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -99,7 +101,7 @@ func parseYAMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 	}
 
 	if err := yaml.Unmarshal([]byte(fmContent), &fm); err != nil {
-		return nil, nil, fmt.Errorf("yaml parse error: %w", err)
+		return nil, nil, frontMatterError(s, fmContent, fmt.Errorf("yaml parse error: %w", err))
 	}
 
 	// Convert yaml-specific types
@@ -134,7 +136,7 @@ func parseTOMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 
 	fm := make(map[string]interface{})
 	if err := toml.Unmarshal([]byte(fmContent), &fm); err != nil {
-		return nil, nil, fmt.Errorf("toml parse error: %w", err)
+		return nil, nil, frontMatterError(s, fmContent, fmt.Errorf("toml parse error: %w", err))
 	}
 
 	return fm, []byte(body), nil
@@ -168,10 +170,22 @@ func parseJSONFrontMatter(s string) (map[string]interface{}, []byte, error) {
 
 	fm := make(map[string]interface{})
 	if err := jsonCodec.Unmarshal([]byte(jsonContent), &fm); err != nil {
-		return nil, nil, fmt.Errorf("json parse error: %w", err)
+		return nil, nil, frontMatterError(s, jsonContent, fmt.Errorf("json parse error: %w", err))
 	}
 
 	return fm, []byte(body), nil
+}
+
+// frontMatterError adds to err, from parsing the front matter fm of the file
+// raw, the line in the file.
+func frontMatterError(raw, fm string, err error) error {
+	cause := errors.Unwrap(err)
+	line := builderr.LineOf(cause, []byte(fm))
+	if line > 0 {
+		// The lines before the front matter: the opening delimiter's.
+		line += strings.Count(raw[:strings.Index(raw, fm)], "\n")
+	}
+	return &builderr.Error{Line: line, Err: err}
 }
 
 // normalizeYAMLMap converts yaml-specific types to standard Go types.

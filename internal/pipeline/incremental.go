@@ -31,7 +31,22 @@ import (
 // Used by alloy dev for incremental rebuilds on file watcher events.
 // When contentMap is nil, content is discovered from the filesystem.
 // If previousCache is nil, all pages are rendered (equivalent to full build).
+// It writes .alloy/build-errors.json, whether or not the rebuild passed,
+// unless contentMap gives the content.
 func BuildIncremental(cfg *config.Config, contentMap map[string]string, previousCache *cache.Cache, changedFiles []string, opts ...BuildOptions) (*BuildResult, error) {
+	result, err := runBuildIncremental(cfg, contentMap, previousCache, changedFiles, opts...)
+	if contentMap == nil && cfg.ProjectRoot != "" {
+		errs := []error{err}
+		if result != nil {
+			// Output path conflicts, which don't stop a rebuild.
+			errs = append(errs, result.Errors...)
+		}
+		WriteBuildErrors(cfg.ProjectRoot, errs...)
+	}
+	return result, err
+}
+
+func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previousCache *cache.Cache, changedFiles []string, opts ...BuildOptions) (*BuildResult, error) {
 	if len(opts) > 1 {
 		return nil, fmt.Errorf("accepts at most one BuildOptions value, got %d", len(opts))
 	}
@@ -404,7 +419,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	for _, page := range allPages {
 		url, err := resolvePagePermalink(page, ps, plRenderer)
 		if err != nil {
-			return nil, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err)
+			return nil, permalinkError(cfg, page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 		}
 		page.URL = url
 	}
@@ -652,7 +667,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 			// A layout the page names (front matter or _data.yaml cascade)
 			// that doesn't exist fails the build (issue #1296).
 			if namesLayout(page) {
-				return nil, err
+				return nil, pageError(cfg, page, err)
 			}
 			continue
 		}

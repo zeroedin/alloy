@@ -51,11 +51,11 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 		mdOpts.HookRenderer = func(source string, ctx map[string]interface{}) (string, error) {
 			tpl, err := rc.Engine.Parse("_markup/hook", []byte(source))
 			if err != nil {
-				return "", err
+				return "", renderHookError(layoutsDir, hooks, source, err)
 			}
 			out, err := tpl.Render(ctx)
 			if err != nil {
-				return "", err
+				return "", renderHookError(layoutsDir, hooks, source, err)
 			}
 			return string(out), nil
 		}
@@ -93,7 +93,7 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 			html = body
 		}
 		if err != nil {
-			return nil, fmt.Errorf("content transformation: %s: %w", page.RelPath, err)
+			return nil, contentError(cfg, page, nil, fmt.Errorf("content transformation: %s: %w", page.RelPath, err))
 		}
 
 		if ext == ".md" {
@@ -112,17 +112,17 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 			if rc.Engine != nil {
 				tpl, err := rc.Engine.Parse(page.RelPath, html)
 				if err != nil {
-					return nil, fmt.Errorf("template rendering: %s", err.Error())
+					return nil, contentError(cfg, page, html, fmt.Errorf("template rendering: %w", err))
 				}
 				rendered, err := tpl.Render(ctx)
 				if err != nil {
-					return nil, fmt.Errorf("template rendering: %s", err.Error())
+					return nil, contentError(cfg, page, html, fmt.Errorf("template rendering: %w", err))
 				}
 				html = rendered
 			} else {
 				result, err := tmpl.RenderTemplate(string(html), page.RelPath, ctx)
 				if err != nil {
-					return nil, fmt.Errorf("template rendering: %s", err.Error())
+					return nil, contentError(cfg, page, html, fmt.Errorf("template rendering: %w", err))
 				}
 				html = []byte(result)
 			}
@@ -290,17 +290,17 @@ func renderPageFormats(page *content.Page, layoutsDir string, rc *RenderContext)
 		}
 		fmtLayoutPath, err := tmpl.ResolveLayoutForFormat(page, layoutsDir, format, rc.PermalinkCfg)
 		if err != nil {
-			return fmt.Errorf("no %s layout found for %s: %w", format, page.RelPath, err)
+			return pageError(rc.Cfg, page, fmt.Errorf("no %s layout found for %s: %w", format, page.RelPath, err))
 		}
 		fmtTpl, err := parseLayout(fmtLayoutPath, rc.Engine, rc.LayoutCache)
 		if err != nil {
-			return fmt.Errorf("format layout: %w", err)
+			return layoutError(rc.Cfg, page, fmtLayoutPath, fmt.Errorf("format layout: %w", err))
 		}
 		fmtCtx := rc.templateContext(page).ToMap()
 		fmtCtx["content"] = page.HTML()
 		fmtResult, err := fmtTpl.Render(fmtCtx)
 		if err != nil {
-			return fmt.Errorf("rendering format layout %s: %w", fmtLayoutPath, err)
+			return layoutError(rc.Cfg, page, fmtLayoutPath, fmt.Errorf("rendering format layout %s: %w", fmtLayoutPath, err))
 		}
 		page.FormatBodies[format] = fmtResult
 	}
@@ -313,7 +313,7 @@ func renderPageFormats(page *content.Page, layoutsDir string, rc *RenderContext)
 func renderPageThroughLayouts(page *content.Page, layoutPath, layoutsDir string, rc *RenderContext) error {
 	chain, err := tmpl.ResolveLayoutChain(layoutPath, layoutsDir)
 	if err != nil {
-		return fmt.Errorf("layout chain for %s: %w", page.RelPath, err)
+		return pageError(rc.Cfg, page, fmt.Errorf("layout chain for %s: %w", page.RelPath, err))
 	}
 
 	if rc.TemplateUsage != nil {
@@ -329,14 +329,14 @@ func renderPageThroughLayouts(page *content.Page, layoutPath, layoutsDir string,
 	for _, lp := range chain {
 		tpl, err := parseLayout(lp, rc.Engine, rc.LayoutCache)
 		if err != nil {
-			return err
+			return layoutError(rc.Cfg, page, lp, err)
 		}
 
 		ctx := rc.templateContext(page).ToMap()
 		ctx["content"] = page.HTML()
 		layoutResult, err := tpl.Render(ctx)
 		if err != nil {
-			return fmt.Errorf("rendering layout %s: %w", lp, err)
+			return layoutError(rc.Cfg, page, lp, fmt.Errorf("rendering layout %s: %w", lp, err))
 		}
 		page.SetRenderedBody(layoutResult)
 	}

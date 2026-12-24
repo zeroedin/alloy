@@ -26,7 +26,7 @@ func loadSiteData(cfg *config.Config) (map[string]interface{}, error) {
 		loaded, err := data.LoadDirectory(dataDir)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
-				return nil, fmt.Errorf("data directory %s: %w", dataDir, err)
+				return nil, dataError(fmt.Errorf("data directory %s: %w", dataDir, err))
 			}
 		} else {
 			result = loaded
@@ -36,7 +36,7 @@ func loadSiteData(cfg *config.Config) (map[string]interface{}, error) {
 	if len(cfg.Data.Files) > 0 {
 		external, err := data.LoadExternalFiles(cfg.Data.Files, cfg.ProjectRoot)
 		if err != nil {
-			return nil, fmt.Errorf("external data files: %w", err)
+			return nil, dataError(fmt.Errorf("external data files: %w", err))
 		}
 		if len(external) > 0 {
 			if result == nil {
@@ -49,7 +49,7 @@ func loadSiteData(cfg *config.Config) (map[string]interface{}, error) {
 			sort.Strings(sortedKeys)
 			for _, k := range sortedKeys {
 				if _, exists := result[k]; exists {
-					return nil, fmt.Errorf("external data files: key %q collides with data directory entry", k)
+					return nil, dataError(fmt.Errorf("external data files: key %q collides with data directory entry", k))
 				}
 				result[k] = external[k]
 			}

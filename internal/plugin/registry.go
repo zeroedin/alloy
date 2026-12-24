@@ -617,6 +617,12 @@ func CheckNodeAvailable() error {
 // registerHooks wires rt's hooks into hooks, each name once, skipping the
 // names in done, and returns done with the names it added.
 func (r *Registry) registerHooks(rt PluginFilterRuntime, pluginName string, hooks *HookRegistry, done map[string]bool) map[string]bool {
+	for _, p := range r.plugins {
+		if p.Name == pluginName {
+			hooks.SetSourceFile(pluginName, p.Path)
+			break
+		}
+	}
 	if caller, ok := rt.(interface {
 		CallHook(string, interface{}) (interface{}, error)
 	}); ok {

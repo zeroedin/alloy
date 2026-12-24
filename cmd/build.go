@@ -97,7 +97,7 @@ func newBuildCommand() *cobra.Command {
 				if profiler != nil {
 					profiler.StopProfiling()
 				}
-				return err
+				return withDetails(cfg, err)
 			}
 
 			if profiler != nil {

@@ -88,6 +88,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			vp := &content.Page{
 				RelPath:     page.RelPath,
 				Body:        page.Body,
+				BodyLine:    page.BodyLine,
 				FrontMatter: copyFrontMatter(page.FrontMatter),
 				Section:     page.Section,
 				URL:         paths[i],
@@ -114,7 +115,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				item := convertOrderedValue(pctx.Items[0])
 				vp.FrontMatter["_paginationData"] = item
 				if err := interpolateFrontMatter(vp, asVar, item, engine); err != nil {
-					return nil, err
+					return nil, frontMatterTemplateError(cfg, vp, err)
 				}
 			} else {
 				converted := make([]interface{}, len(pctx.Items))
