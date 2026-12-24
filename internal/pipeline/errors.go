@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/zeroedin/alloy/internal/builderr"
-	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/plugin"
 	tmpl "github.com/zeroedin/alloy/internal/template"
@@ -39,49 +38,40 @@ func WriteBuildErrors(projectRoot string, errs ...error) {
 
 // pageFile returns the content file page comes from, or "" for a page with
 // none: a taxonomy page, or one a plugin added.
-func pageFile(cfg *config.Config, page *content.Page) string {
+func pageFile(page *content.Page) string {
 	if page.SourcePath != "" {
 		return page.SourcePath
 	}
-	if page.RelPath == "" {
-		return ""
-	}
-	// The pages pagination makes have no SourcePath, only their file's
-	// RelPath. A plugin's page has a RelPath that names no file.
-	path := filepath.Join(resolveDir(cfg.ProjectRoot, cfg.Structure.Content), filepath.FromSlash(page.RelPath))
-	if info, err := os.Stat(path); err != nil || info.IsDir() {
-		return ""
-	}
-	return path
+	return page.PaginatedFrom
 }
 
 // pageError adds page to err, a render failure that no template file
 // explains, such as a layout that doesn't exist.
-func pageError(cfg *config.Config, page *content.Page, err error) error {
-	return &builderr.Error{Stage: builderr.StageRender, Page: pageFile(cfg, page), Err: err}
+func pageError(page *content.Page, err error) error {
+	return &builderr.Error{Stage: builderr.StageRender, Page: pageFile(page), Err: err}
 }
 
 // frontMatterTemplateError adds page to err, from a template in page's front
 // matter. Its line isn't known: Liquid counts from the start of the value.
-func frontMatterTemplateError(cfg *config.Config, page *content.Page, err error) error {
-	file := pageFile(cfg, page)
+func frontMatterTemplateError(page *content.Page, err error) error {
+	file := pageFile(page)
 	return &builderr.Error{Stage: builderr.StageRender, File: file, Page: file, Err: err}
 }
 
 // permalinkError adds page to err, from resolving its permalink. The page's
 // file is at fault only when it sets the permalink itself: a _data.yaml can
 // set it too.
-func permalinkError(cfg *config.Config, page *content.Page, err error) error {
+func permalinkError(page *content.Page, err error) error {
 	if s, ok := page.FrontMatter["permalink"].(string); ok && hasTemplateSyntax([]byte(s)) {
-		return frontMatterTemplateError(cfg, page, err)
+		return frontMatterTemplateError(page, err)
 	}
-	return pageError(cfg, page, err)
+	return pageError(page, err)
 }
 
 // layoutError adds to err the page being rendered, and the layout at path
 // that failed, or the partial it uses.
-func layoutError(cfg *config.Config, page *content.Page, path string, err error) error {
-	e := &builderr.Error{Stage: builderr.StageRender, File: path, Page: pageFile(cfg, page), Err: err}
+func layoutError(page *content.Page, path string, err error) error {
+	e := &builderr.Error{Stage: builderr.StageRender, File: path, Page: pageFile(page), Err: err}
 	var te *tmpl.Error
 	if !errors.As(err, &te) {
 		return e
@@ -103,8 +93,8 @@ func layoutError(cfg *config.Config, page *content.Page, path string, err error)
 // contentError adds to err the page whose body failed to render as Liquid.
 // rendered is the text Liquid was given: the body after its format's own
 // rendering.
-func contentError(cfg *config.Config, page *content.Page, rendered []byte, err error) error {
-	file := pageFile(cfg, page)
+func contentError(page *content.Page, rendered []byte, err error) error {
+	file := pageFile(page)
 	e := &builderr.Error{Stage: builderr.StageRender, File: file, Page: file, Err: err}
 	var te *tmpl.Error
 	if !errors.As(err, &te) {
@@ -210,14 +200,17 @@ func nthIndex(s, sub string, nth int) int {
 	}
 }
 
-// renderHookError adds to err the file in layouts/_markup/ of the render hook
-// whose template is source.
-func renderHookError(layoutsDir string, hooks map[string]string, source string, err error) error {
-	e := &builderr.Error{Stage: builderr.StageRender, Err: err}
-	for name, src := range hooks {
-		if src == source {
-			e.File = filepath.Join(layoutsDir, "_markup", "render-"+name+".liquid")
-		}
+// markdownError adds to err, from rendering Markdown, the file of the render
+// hook that failed, if one did.
+func markdownError(layoutsDir string, err error) error {
+	var he *content.RenderHookError
+	if !errors.As(err, &he) {
+		return err
+	}
+	e := &builderr.Error{
+		Stage: builderr.StageRender,
+		File:  filepath.Join(layoutsDir, "_markup", "render-"+he.Hook+".liquid"),
+		Err:   err,
 	}
 	var te *tmpl.Error
 	if errors.As(err, &te) {

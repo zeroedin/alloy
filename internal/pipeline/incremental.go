@@ -419,7 +419,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	for _, page := range allPages {
 		url, err := resolvePagePermalink(page, ps, plRenderer)
 		if err != nil {
-			return nil, permalinkError(cfg, page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
+			return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 		}
 		page.URL = url
 	}
@@ -667,7 +667,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 			// A layout the page names (front matter or _data.yaml cascade)
 			// that doesn't exist fails the build (issue #1296).
 			if namesLayout(page) {
-				return nil, pageError(cfg, page, err)
+				return nil, pageError(page, err)
 			}
 			continue
 		}

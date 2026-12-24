@@ -26,8 +26,9 @@ func (e *Error) Error() string { return e.message }
 func (e *Error) Unwrap() error { return e.err }
 
 // newLiquidError wraps err, from parsing or rendering src under the given
-// name. prefix starts the message. includesDir is where partials are.
-func newLiquidError(prefix, name, src, includesDir string, err error) *Error {
+// name. prefix starts the message. includesDir is where partials are, and
+// shortcodes the names of the shortcodes src and its partials can use.
+func newLiquidError(prefix, name, src, includesDir string, shortcodes map[string]bool, err error) *Error {
 	e := &Error{message: prefix + ": " + err.Error(), err: err}
 	le := liquidErrorIn(err)
 	if le == nil {
@@ -50,12 +51,14 @@ func newLiquidError(prefix, name, src, includesDir string, err error) *Error {
 			e.Line = 0
 			return e
 		}
+		src = closeInlineShortcodes(src, shortcodes)
 	}
+	tags := countedTags(src, shortcodes)
 	if m := neverClosed.FindStringSubmatch(e.message); m != nil {
 		// liquidgo gives the end of the file, where it stopped looking.
-		e.Line = unclosedTagLine(src, m[1])
+		e.Line = unclosedTagLine(tags, m[1])
 	} else if e.Line > 0 {
-		e.Line = lineOutsideLiquidTag(src, e.Line)
+		e.Line = lineOf(tags, e.Line)
 	}
 	return e
 }
@@ -97,14 +100,16 @@ func partialCandidates(includesDir, name string) []string {
 
 var neverClosed = regexp.MustCompile(`'([A-Za-z_]\w*)' tag was never closed`)
 
-// unclosedTagLine returns the line of the last name tag in src that has no
-// end tag, or 0.
-func unclosedTagLine(src, name string) int {
-	var open []int
-	for _, t := range scanTags(src) {
+// unclosedTagLine returns the line of the name tag that has no end tag, or 0.
+func unclosedTagLine(tags []countedTag, name string) int {
+	var open []countedTag
+	for _, t := range tags {
+		if n := len(open); n > 0 && open[n-1].liquid > 0 && open[n-1].liquid != t.liquid {
+			break // its {% liquid %} tag ended first
+		}
 		switch t.name {
 		case name:
-			open = append(open, t.start)
+			open = append(open, t)
 		case "end" + name:
 			if len(open) > 0 {
 				open = open[:len(open)-1]
@@ -114,41 +119,124 @@ func unclosedTagLine(src, name string) int {
 	if len(open) == 0 {
 		return 0
 	}
-	return lineAt(src, open[len(open)-1])
+	return open[len(open)-1].first
 }
 
-func lineAt(src string, offset int) int {
-	return 1 + strings.Count(src[:offset], "\n")
-}
-
-// lineOutsideLiquidTag corrects the line liquidgo gives for an error inside
-// a {% liquid %} tag. It counts the tag's own lines before it counts the
-// statements in it, so its line is too high by the tag's line breaks plus
-// one. It returns 0 when line could be either that or a tag of its own: no
-// line is better than a wrong one.
-func lineOutsideLiquidTag(src string, line int) int {
-	var lines []string
-	for _, t := range scanTags(src) {
-		if t.name != "liquid" {
+// lineOf returns the line of the tag that liquidgo counts as being on line
+// counted. It returns 0 when that could be tags on different lines: no line
+// is better than a wrong one.
+func lineOf(tags []countedTag, counted int) int {
+	line := 0
+	for _, t := range tags {
+		if t.counted != counted || t.last == line {
 			continue
 		}
-		start := lineAt(src, t.start)
-		breaks := strings.Count(src[t.start:t.end], "\n")
-		inside := line - breaks - 1
-		if inside <= start || inside > start+breaks {
-			continue
-		}
-		if lines == nil {
-			lines = strings.Split(src, "\n")
-		}
-		if statement := strings.Trim(lines[inside-1], " \t\r-%}"); statement == "" || strings.HasPrefix(statement, "#") {
-			continue // nothing there to fail
-		}
-		// liquidgo gives any other tag the line it ends on.
-		if line <= len(lines) && (strings.Contains(lines[line-1], "%}") || strings.Contains(lines[line-1], "}}")) {
+		if line > 0 {
 			return 0
 		}
-		return inside
+		line = t.last
 	}
 	return line
 }
+
+// countedTag is a tag, a variable, or a statement in a {% liquid %} tag, that
+// liquidgo parses.
+type countedTag struct {
+	name        string // "" for a variable
+	first, last int    // the lines it starts and ends on
+	counted     int    // the line liquidgo gives it
+	liquid      int    // for a statement, which {% liquid %} tag it's in, from 1
+}
+
+// liquidTag is liquidgo's pattern of a tag: the space before its name, its
+// name, the space after it, and its markup.
+var liquidTag = regexp.MustCompile(`(?s)^\{%-?(\s*)(#|\w+)(\s*)(.*?)-?%\}$`)
+
+// countedTags returns what liquidgo parses in src, in order, with the lines
+// it counts. Its count goes wrong in two ways:
+//   - a tag gets the line it ends on, plus the line breaks around its name;
+//   - each line of a {% liquid %} tag's statements is counted again, from the
+//     tag's own line. When there's no line break around the word liquid, the
+//     tags after it are too high by that much too. When there is, only a tag
+//     that follows with no text between them is.
+//
+// The body of a {% raw %}, {% comment %} or {% doc %}, or of one of
+// shortcodes, is text, so nothing in it is returned.
+func countedTags(src string, shortcodes map[string]bool) []countedTag {
+	tz := newTokenList(src)
+	var tags []countedTag
+	line, count := 1, 1 // the line reached, and liquidgo's count of it
+	own := 0            // the count a {% liquid %} tag left for the next token only
+	liquids := 0
+	for k := 0; k < len(tz.tokens); k++ {
+		token := tz.tokens[k]
+		breaks := strings.Count(token, "\n")
+		first := line
+		line += breaks
+		count += breaks
+		counted, isOwn := count, own > 0
+		if isOwn {
+			counted = own
+		}
+		own = 0
+		if strings.HasPrefix(token, "{{") {
+			tags = append(tags, countedTag{first: first, last: line, counted: counted})
+			continue
+		}
+		if !strings.HasPrefix(token, "{%") {
+			continue
+		}
+		m := liquidTag.FindStringSubmatchIndex(token)
+		if m == nil {
+			tags = append(tags, countedTag{first: first, last: line, counted: counted})
+			continue
+		}
+		if around := strings.Count(token[m[2]:m[3]]+token[m[6]:m[7]], "\n"); around > 0 {
+			counted += around
+			isOwn = true
+		}
+		name := token[m[4]:m[5]]
+		if name != "liquid" {
+			tags = append(tags, countedTag{name: name, first: first, last: line, counted: counted})
+			end := k // the last token of its body
+			switch {
+			case name == "comment":
+				end = tz.commentEnd(k)
+			case rawEnds[name] != "":
+				end = tz.next(rawEnds[name])[k+1]
+			case shortcodes[name]:
+				for end = k + 1; end < len(tz.tokens) && !isEndTag(tz.tokens[end], "end"+name); end++ {
+				}
+			}
+			for k < end && k+1 < len(tz.tokens) {
+				k++
+				breaks := strings.Count(tz.tokens[k], "\n")
+				line += breaks
+				count += breaks
+			}
+			continue
+		}
+		liquids++
+		at := first + strings.Count(token[:m[8]], "\n")
+		var statements []string // none when there's no markup, not an empty one
+		if markup := token[m[8]:m[9]]; markup != "" {
+			statements = strings.Split(markup, "\n")
+		}
+		for i, statement := range statements {
+			counted++
+			if name := statementName.FindString(strings.TrimSpace(statement)); name != "" {
+				tags = append(tags, countedTag{name: name, first: at + i, last: at + i, counted: counted, liquid: liquids})
+			}
+		}
+		if isOwn {
+			own = counted
+		} else {
+			count = counted
+		}
+	}
+	return tags
+}
+
+// statementName matches the name a statement in a {% liquid %} tag starts
+// with. A "#" comment has none.
+var statementName = regexp.MustCompile(`^\w+`)

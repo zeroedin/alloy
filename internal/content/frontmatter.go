@@ -103,7 +103,7 @@ func parseYAMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 
 	// Dates without an offset are read in the site's zone (issue #1553).
 	if err := sitetime.UnmarshalYAML([]byte(fmContent), &fm); err != nil {
-		return nil, nil, frontMatterError(s, fmContent, fmt.Errorf("yaml parse error: %w", err))
+		return nil, nil, frontMatterError(s[:len(s)-len(rest)], fmContent, fmt.Errorf("yaml parse error: %w", err))
 	}
 
 	// Convert yaml-specific types
@@ -139,7 +139,7 @@ func parseTOMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 
 	fm := make(map[string]interface{})
 	if err := toml.Unmarshal([]byte(fmContent), &fm); err != nil {
-		return nil, nil, frontMatterError(s, fmContent, fmt.Errorf("toml parse error: %w", err))
+		return nil, nil, frontMatterError(s[:len(s)-len(rest)], fmContent, fmt.Errorf("toml parse error: %w", err))
 	}
 	// TOML local dates and date-times are read in the site's zone (issue
 	// #1553).
@@ -176,20 +176,19 @@ func parseJSONFrontMatter(s string) (map[string]interface{}, []byte, error) {
 
 	fm := make(map[string]interface{})
 	if err := jsonCodec.Unmarshal([]byte(jsonContent), &fm); err != nil {
-		return nil, nil, frontMatterError(s, jsonContent, fmt.Errorf("json parse error: %w", err))
+		return nil, nil, frontMatterError("", jsonContent, fmt.Errorf("json parse error: %w", err))
 	}
 
 	return fm, []byte(body), nil
 }
 
-// frontMatterError adds to err, from parsing the front matter fm of the file
-// raw, the line in the file.
-func frontMatterError(raw, fm string, err error) error {
+// frontMatterError adds to err, from parsing the front matter fm, the line in
+// the file. before is what the file has before fm: the opening delimiter.
+func frontMatterError(before, fm string, err error) error {
 	cause := errors.Unwrap(err)
 	line := builderr.LineOf(cause, []byte(fm))
 	if line > 0 {
-		// The lines before the front matter: the opening delimiter's.
-		line += strings.Count(raw[:strings.Index(raw, fm)], "\n")
+		line += strings.Count(before, "\n")
 	}
 	return &builderr.Error{Line: line, Err: err}
 }

@@ -483,7 +483,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				url, err := resolvePagePermalink(page, ps, plRenderer, origRelPath)
 				page.RelPath = origRelPath
 				if err != nil {
-					return nil, permalinkError(cfg, page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
+					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
 				if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
 					page.URL = url
@@ -493,7 +493,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			} else {
 				url, err := resolvePagePermalink(page, ps, plRenderer)
 				if err != nil {
-					return nil, permalinkError(cfg, page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
+					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
 				page.URL = url
 			}
@@ -947,7 +947,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				// A layout the page names (front matter or _data.yaml
 				// cascade) that doesn't exist fails the build (issue #1296).
 				if namesLayout(page) {
-					return nil, pageError(cfg, page, err)
+					return nil, pageError(page, err)
 				}
 				layoutPageIdx++
 				if reporter != nil {

@@ -95,6 +95,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				Layout:      page.Layout,
 				Kind:        "page",
 			}
+			vp.PaginatedFrom = page.SourcePath
 			// Store pagination context for top-level template injection.
 			// Keys prefixed with "_pagination" are hoisted by buildTemplateContext
 			// to the top level (not nested under page.*) per spec §1c.
@@ -115,7 +116,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				item := convertOrderedValue(pctx.Items[0])
 				vp.FrontMatter["_paginationData"] = item
 				if err := interpolateFrontMatter(vp, asVar, item, engine); err != nil {
-					return nil, frontMatterTemplateError(cfg, vp, err)
+					return nil, frontMatterTemplateError(vp, err)
 				}
 			} else {
 				converted := make([]interface{}, len(pctx.Items))

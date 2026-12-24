@@ -433,7 +433,7 @@ func fireContentTransformedHooks(pages []*content.Page, hooks *plugin.HookRegist
 		validate := hookReturnValidator(wantsHTML, func(int) *content.Page { return page })
 		result, err := hooks.RunWithTimeoutValidated(plugin.OnContentTransformed, payload, validate)
 		if err != nil {
-			return &builderr.Error{Page: page.SourcePath, Err: fmt.Errorf("plugin hook onContentTransformed (%s): %w", page.RelPath, err)}
+			return &builderr.Error{Page: pageFile(page), Err: fmt.Errorf("plugin hook onContentTransformed (%s): %w", page.RelPath, err)}
 		}
 
 		if modified, ok := toGoMap(result); ok {
@@ -918,7 +918,7 @@ func dispatchPostRenderHooks(
 					},
 				)
 				if hookErr != nil {
-					if err := handleErr(&builderr.Error{Page: page.SourcePath, Err: fmt.Errorf("plugin hook onFormatRendered (%s, %s): %w", page.RelPath, format, hookErr)}); err != nil {
+					if err := handleErr(&builderr.Error{Page: pageFile(page), Err: fmt.Errorf("plugin hook onFormatRendered (%s, %s): %w", page.RelPath, format, hookErr)}); err != nil {
 						return err
 					}
 				}

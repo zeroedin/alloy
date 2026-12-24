@@ -33,7 +33,10 @@ type Page struct {
 	BundleAssets []string
 	TOC          []TOCEntry
 	Dependencies []string // nil = untracked (always re-render); non-nil = tracked source file deps
-	renderedStr  string
+	// PaginatedFrom is the SourcePath of the page that pagination made this
+	// one from, which has no SourcePath itself (issue #1542).
+	PaginatedFrom string
+	renderedStr   string
 }
 
 // SetRenderedBody updates RenderedBody and clears the cached HTML string.
