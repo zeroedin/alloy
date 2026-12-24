@@ -420,6 +420,9 @@ func newDevCommand() *cobra.Command {
 					} else {
 						fullBuildFailed = false
 						check.rebuildErrs = nil
+						if err := srv.RefreshOutputDir(); err != nil {
+							log.Printf("warning: %v", err)
+						}
 						if fullResult != nil && fullResult.Cache != nil {
 							previousCache = fullResult.Cache
 						}
