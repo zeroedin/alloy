@@ -404,10 +404,12 @@ func bridgeFilterDefs(f *alloyFilterBridge) []liquid.FilterDef {
 		{"get_hash", f.GetHash},
 		{"url", f.URL},
 	}
-	defs := make([]liquid.FilterDef, len(methods))
+	defs := make([]liquid.FilterDef, len(methods), len(methods)+1)
 	for i, m := range methods {
 		defs[i] = liquid.Filter(m.name, wrapBridgeMethod(m.fn))
 	}
+	// date reads and shows dates in the site's time zone (issue #1553).
+	defs = append(defs, liquid.Filter("date", siteDateFilter))
 	return defs
 }
 
