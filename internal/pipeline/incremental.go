@@ -523,7 +523,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
-	allPages, err = processPagination(allPages, cfg, ps.SiteData, bc.Collections, ps.Engine)
+	allPages, err = processPagination(allPages, cfg, ps.SiteData, bc.Collections, ps.Engine, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1102,7 +1102,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
 		ManagedDirs:         managedPassthroughDirs(cfg),
-		ContentPassthroughs: contentPassthroughs,
+		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("collecting output paths: %w", err)
