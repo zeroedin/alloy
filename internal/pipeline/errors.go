@@ -177,6 +177,9 @@ var tagNumber = regexp.MustCompile(`alloytag(\d+)x`)
 // through one, equal tags aren't certain. It returns nil when the tags with a
 // number aren't those in rendered.
 func tagOrigins(body []byte, sources [][]int, rendered []byte, markdown markdownFunc) []int {
+	if tagNumber.Match(body) {
+		return nil // the page has such a text of its own
+	}
 	var numbered []byte
 	at := 0
 	for i, source := range sources {
