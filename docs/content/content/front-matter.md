@@ -103,6 +103,8 @@ date: 2026-04-10
 date: 2026-04-10T14:30:00Z
 ```
 
+A date without an offset is read in the site's time zone: UTC, unless the config sets [`timezone`](/configuration/#timezone). The same goes for `publishDate`, `expiryDate` and your own date fields.
+
 When two pages in a collection share the same date, the full datetime is compared. If the datetime is identical or has no time component, filename alphabetical order is the tiebreaker.
 
 ### layout

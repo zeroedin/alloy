@@ -88,6 +88,7 @@ my-site/
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
+timezone: "America/Los_Angeles"   # Zone for dates without an offset (default: UTC, issue #1553)
 
 build:
   output: "_site"              # Output directory
@@ -826,6 +827,32 @@ expiryDate: 2026-12-31        # Removed from output after this date
   - **Future `publishDate`**: excluded from `collections.*` in build, serve, and dev
   - **Past `expiryDate`**: excluded from `collections.*` in build, serve, and dev
   - **Pagination** always operates on the post-filtered collection. Lifecycle filtering happens first, then pagination chunks the remaining items. A paginated list of 47 articles with 3 drafts produces 5 pages of 10 in build/serve mode (44 items) but may produce different page counts in dev mode (47 items, drafts included).
+
+### The site's time zone (issue #1553)
+
+A site sets its time zone with a top-level key that takes an IANA zone name:
+
+```yaml
+timezone: America/Los_Angeles
+```
+
+Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
+
+- **Read in the zone:** a date without an offset, such as `2026-05-01` (midnight) or `2026-05-01 09:00:00`, means that wall-clock time in the site's zone. This covers:
+  - front matter, built-in fields (`date`, `publishDate`, `expiryDate`) and custom ones alike, in YAML, TOML (local dates and date-times) and JSON (date strings in the built-in fields);
+  - data files, in `data/` and in each folder's `_data.yaml`;
+  - a date string given to the `date` filter;
+  - `content.ParseDate`, used for a date a plugin hook returns.
+- **Kept exact:** a date with an offset, such as `2026-05-01T09:00:00-07:00` or `...Z`, keeps that moment. It's still shown in the site's zone.
+- **Shown in the zone:** the `date` filter, `"now"`, and the `:year`, `:month` and `:day` permalink tokens. A page dated `2026-05-02T05:00:00Z` on a site in Pacific/Honolulu shows May 1, 19:00, and its `:day` is `01`.
+- **Going live:** `publishDate` and `expiryDate` are compared with the current moment, so once they're read in the zone, a page goes live at midnight in the site's zone.
+- **No `timezone`:** dates are read and shown in UTC, as before, so existing sites build the same.
+- **An unknown zone** fails the build with a message naming the key and the value, such as `timezone: unknown time zone "Mars/Olympus_Mons"`.
+- **Alloy carries its own time zone database** (`time/tzdata`), so a build doesn't depend on the machine having one. It adds about 450 KB to the binary.
+
+A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
+
+Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, UTC by default; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
 
 ### Content Summaries
 
@@ -4146,6 +4173,14 @@ Starts the development server with live reload. Phase 1 only, in-memory, drafts 
 5. Print startup message: `Serving at http://localhost:<actual-port>` (always shows the actual port, which may differ from `--port` if auto-increment kicked in).
 6. Block until interrupted (Ctrl+C).
 
+**Live reload behind an HTTPS proxy (issue #1556).** `alloy dev` serves plain HTTP and handles no certificates, but a reverse proxy, a tunnel or a hosted development environment can put HTTPS in front of it, so the page the browser sees is `https://`. Browsers block a `ws://` WebSocket from an `https://` page: the constructor throws, and the page never reloads. The live-reload script injected into each page (and into the 404 overlay page, issue #1316) therefore connects with the scheme that matches the page:
+
+- **`wss://` when `location.protocol` is `https:`,** to `location.host`, port included. The proxy takes the `wss://` connection and passes it on to `alloy dev` as a plain WebSocket.
+- **`ws://` otherwise,** as before. On `http://localhost` nothing changes.
+- **Reloading is unchanged:** a `{"type":"reload"}` message reloads the page, and so does a dropped connection, after a second.
+
+The proxy has to pass WebSocket connections to `/_alloy/ws` through. `wsUpgrader` accepts any origin, so a proxied connection isn't refused for its `Origin` header. The `alloy dev` docs say that it works behind an HTTPS proxy and that the proxy must pass WebSocket connections through.
+
 #### `alloy serve`
 
 Starts the production server. Same pipeline as `alloy build` but keeps serving with file watching. Writes to `_site/`, runs SSR if configured, excludes drafts.
@@ -4171,7 +4206,24 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
+--no-update-check  Skip the update check for this run, whatever updateCheck says (issue #1552)
+--base-url         Override baseURL for this run — alloy build, alloy dev and alloy serve (issue #1555)
 ```
+
+**`--base-url` (issue #1555).** One site is often built for more than one address: production, staging, a branch preview, a phone on the local network. `baseURL` holds one of them, so `--base-url` replaces it for one run of `alloy build`, `alloy dev` or `alloy serve`:
+
+```sh
+alloy build --base-url https://staging.example.com
+alloy dev --base-url http://192.168.1.20:3000
+```
+
+- **It replaces `baseURL` everywhere the run uses it:** `site.baseURL`, the `url` and `absolute_url` filters, and the sitemap. A run with `--base-url X` builds exactly what a config with `baseURL: X` builds, a path such as `https://example.com/blog` included.
+- **Plugins see it.** The config passed to `onConfig` has the option's value as `baseURL`, since that's the site's address for this run. `baseURL` stays outside the `onConfig` mutable allowlist.
+- **It follows the config key's rules:** it must start with `http://` or `https://`. Any other value stops the command, before anything is built, with an error that names `--base-url` and the value.
+- **The config still needs a valid `baseURL` of its own.** The option overrides it and doesn't stand in for a missing one: a config without `baseURL` fails as it does today, with or without the option. So the config is validated before the option is applied.
+- **The config file isn't changed.** `alloy dev` and `alloy serve` don't reload the config while they run, so the value holds for the whole run.
+- **Without the option,** nothing changes.
+- Docs: the option in `docs/content/cli/index.md`, a note on the `baseURL` row in `docs/content/configuration/index.md`, and the `url` and `absolute_url` filters. A `minor` changeset.
 
 ### Build Progress Output
 
@@ -4321,6 +4373,22 @@ Design constraints:
 - Network errors, rate limits, and timeouts are silently swallowed — the user sees nothing
 - If the user is already on the latest version, nothing is printed
 - Suppressed by `--quiet`
+- Turned off for one run by `--no-update-check`, whatever the config says (see below)
+
+**`--no-update-check` (issue #1552).** A global flag that turns the passive check off for one run. It's for runs where the person running Alloy isn't the site's author, or where a request at startup isn't wanted: hosted previews, CI, and scripts that start `alloy dev` or `alloy serve`. The config file belongs to the site, so editing it to turn the check off isn't an option there.
+
+| Config `updateCheck` | `--no-update-check` | Result |
+|---|---|---|
+| `true` | given | No check |
+| `true` | not given | Check |
+| `false` or not set | given | No check |
+| `false` or not set | not given | No check |
+
+- **With the flag, `alloy dev` and `alloy serve` make no request to GitHub, read and write no update cache, and print no "Update available" line.** It overrides the config as `--output` overrides `build.output`.
+- **It's a persistent flag on the root command,** so every command takes it and a script can pass it to any of them. Only `alloy dev` and `alloy serve` have a passive check for it to turn off: `alloy build` never checks, and on `alloy init` it does nothing.
+- **`alloy version --check` still checks.** That is an explicit check, asked for on the command line, and the flag doesn't stop it.
+- **There's no flag that turns the check on.** The config is the only way to turn it on.
+- Docs: a row in the flag table in `docs/content/cli/index.md`, and a note under `updateCheck` in `docs/content/configuration/index.md` that the flag overrides it. A `minor` changeset.
 
 **Cache:** Results are cached at `~/.config/alloy/update-check.json` (respects `XDG_CONFIG_HOME`). Cache TTL is 24 hours. `--check` always bypasses the cache for reads (always fetches from the API) but writes the result to the shared cache file. Passive checks (`alloy dev`/`alloy serve`) read the cache first and only fetch from the API when the TTL has expired, then write the result. Cache errors (corrupt JSON, permission denied) are silently ignored — treated as cache miss.
 
