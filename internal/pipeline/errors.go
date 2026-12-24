@@ -127,15 +127,16 @@ var liquidMarkup = regexp.MustCompile(`(?s)\{\{.*?\}\}|\{%.*?%\}`)
 // bodyLine, of the Liquid tag that ends on the given line of rendered, the
 // body as HTML. Markdown moves the lines but writes a tag as it is, so the
 // tag is matched by its text: the second {{ x }} in the HTML is the second
-// in the file. That holds only when both have as many: the HTML leaves out a
-// raw HTML block when unsafe is off, and a render hook can repeat text. A
-// footnote moves to the end, so it changes the order. Without one clear match
-// it returns 0, and the tag itself when there's only one on that line.
+// in the file. That holds only when both have as many, since the HTML leaves
+// out a raw HTML block when unsafe is off and a render hook can repeat text,
+// and when nothing moves: a footnote goes to the end, and a link's title goes
+// before its text. Without one clear match it returns 0, and the tag itself
+// when there's only one on that line.
 func sourceLine(raw []byte, bodyLine int, rendered []byte, line int) (int, string) {
 	// Tags in code samples are escaped in the HTML and attribute values can
 	// be, so both sides are compared unescaped.
 	source := unescapeLines(string(raw))
-	text := html.UnescapeString(string(rendered))
+	text := unescapeLines(string(rendered))
 	body := 0
 	for i := 1; i < bodyLine; i++ {
 		next := strings.IndexByte(source[body:], '\n')
@@ -145,19 +146,21 @@ func sourceLine(raw []byte, bodyLine int, rendered []byte, line int) (int, strin
 		body += next + 1
 	}
 
-	footnotes := strings.Contains(source[body:], "[^")
+	// A footnote or a link defined apart from its text: [^1]: or [ref]:.
+	defined := strings.Contains(source[body:], "]:")
+	outside := unescapeLines(outsideTags(rendered))
 
 	found, markup := 0, ""
 	for _, span := range liquidMarkup.FindAllIndex(rendered, -1) {
 		if 1+bytes.Count(rendered[:span[1]], []byte("\n")) != line {
 			continue
 		}
-		tag := html.UnescapeString(string(rendered[span[0]:span[1]]))
-		nth := strings.Count(html.UnescapeString(string(rendered[:span[0]])), tag)
+		tag := unescapeLines(string(rendered[span[0]:span[1]]))
+		nth := strings.Count(unescapeLines(string(rendered[:span[0]])), tag)
 		at := -1
 		if n := strings.Count(source[body:], tag); n == 1 {
 			at = strings.Index(source[body:], tag)
-		} else if n == strings.Count(text, tag) && !footnotes {
+		} else if n == strings.Count(text, tag) && n == strings.Count(outside, tag) && !defined {
 			at = nthIndex(source[body:], tag, nth)
 		}
 		if at < 0 {
@@ -183,9 +186,39 @@ func onlyTag(rendered []byte, line int) string {
 		if tag != "" {
 			return ""
 		}
-		tag = html.UnescapeString(string(rendered[span[0]:span[1]]))
+		tag = unescapeLines(string(rendered[span[0]:span[1]]))
 	}
 	return tag
+}
+
+// outsideTags returns rendered without its HTML tags, and so without the
+// attributes that Markdown moves a link's or an image's text to. The Liquid
+// tags between them stay.
+func outsideTags(rendered []byte) string {
+	var b strings.Builder
+	inTag := false
+	at := 0
+	copyTo := func(end int) {
+		for ; at < end; at++ {
+			switch c := rendered[at]; {
+			case c == '<':
+				inTag = true
+			case c == '>':
+				inTag = false
+			case !inTag:
+				b.WriteByte(c)
+			}
+		}
+	}
+	for _, span := range liquidMarkup.FindAllIndex(rendered, -1) {
+		copyTo(span[0])
+		if !inTag {
+			b.Write(rendered[span[0]:span[1]])
+		}
+		at = span[1]
+	}
+	copyTo(len(rendered))
+	return b.String()
 }
 
 // unescapeLines unescapes the HTML entities in s and keeps its lines: a line
