@@ -96,6 +96,7 @@ var _ = Describe("Build errors keep their structure (issue #1542)", func() {
 		var e buildErrors
 		Expect(json.Unmarshal(b, &e)).To(Succeed())
 		Expect(e.Version).To(Equal(1))
+		Expect(e.Errors).NotTo(BeNil(), "the list is always there, [] when it's empty")
 		return e
 	}
 
@@ -256,7 +257,9 @@ var _ = Describe("Build errors keep their structure (issue #1542)", func() {
 			})
 			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
 
-			resp, err := http.Get(fmt.Sprintf("http://localhost:%d/", port))
+			// alloy dev takes the next port when this one is in use by now.
+			served := regexp.MustCompile(`Serving at (http://localhost:\d+)`).FindSubmatch(out.Contents())
+			resp, err := http.Get(string(served[1]) + "/")
 			Expect(err).NotTo(HaveOccurred())
 			body, err := io.ReadAll(resp.Body)
 			resp.Body.Close()
@@ -268,14 +271,16 @@ var _ = Describe("Build errors keep their structure (issue #1542)", func() {
 			Expect(overlay).To(ContainSubstring(divide), "the overlay shows the failing markup")
 			Expect(readErrors(root).Errors).To(HaveLen(1))
 
-			write(root, "layouts/default.liquid", "<html><body>{{ content }}</body></html>")
+			// "Serving at" prints before the watcher has registered its
+			// folders, so a write right after it can be missed.
 			Eventually(func() int {
+				write(root, "layouts/default.liquid", "<html><body>{{ content }}</body></html>")
 				b, err := os.ReadFile(filepath.Join(root, ".alloy", "build-errors.json"))
 				if err != nil {
 					return -1
 				}
 				var e buildErrors
-				if json.Unmarshal(b, &e) != nil {
+				if json.Unmarshal(b, &e) != nil || e.Version != 1 || e.Errors == nil {
 					return -1
 				}
 				return len(e.Errors)
