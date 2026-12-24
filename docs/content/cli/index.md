@@ -22,6 +22,7 @@ Runs the full build pipeline and writes output to `_site/` (or the configured ou
 alloy build
 alloy build --output dist
 alloy build --config deploy/production.yaml --root .
+alloy build --base-url https://staging.example.com
 alloy build --verbose
 alloy build --profile
 ```
@@ -173,6 +174,7 @@ Prints usage information for all commands and flags.
 | `--port` | `-p` | Server port (default: 3000) | dev, serve |
 | `--no-drafts` | | Hide draft content (drafts visible by default) | dev |
 | `--refetch` | | Bypass source cache TTL, fetch fresh data | dev, serve |
+| `--base-url` | | Override `baseURL` for this run | build, dev, serve |
 | `--profile` | | Enable per-stage timing and pprof profiling | build |
 | `--profile-dir` | | Directory for profile output (default: `.alloy/profiles`) | build |
 | `--content` | | Content directory name (default: `content`) | init |
@@ -201,6 +203,30 @@ This is essential for CI/CD environments where the config file lives in a subdir
 # Config is in deploy/, but paths resolve from CWD
 alloy build --config deploy/production.yaml --root .
 ```
+
+### `--base-url` flag
+
+Overrides the config's `baseURL` for one run. Use it to build one site for more than one address, such as production, staging or a branch preview, without editing the config:
+
+```bash
+alloy build --base-url https://staging.example.com
+```
+
+With `baseURL: https://www.example.com` in the config and `{{ page.url | absolute_url }}` in a layout, the page at `/about/` gets:
+
+| Command | Output |
+|---|---|
+| `alloy build` | `https://www.example.com/about/` |
+| `alloy build --base-url https://staging.example.com` | `https://staging.example.com/about/` |
+| `alloy build --base-url https://example.com/preview` | `https://example.com/preview/about/` |
+
+The value is used everywhere `baseURL` is: `site.baseURL`, the [`url` and `absolute_url` filters](/templates/filters/), the sitemap, and the config a plugin gets in [`onConfig`](/hooks/#onconfig). It must start with `http://` or `https://`, and it can include a path. Any other value stops the command:
+
+```text
+Error: invalid --base-url "staging.example.com": must start with http:// or https://
+```
+
+The config still needs its own `baseURL`. The flag overrides it, and doesn't stand in for a missing one.
 
 ### `--verbose` flag
 
