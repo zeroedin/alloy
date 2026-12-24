@@ -88,6 +88,7 @@ my-site/
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
+timezone: "America/Los_Angeles"   # Zone for dates (issue #1553)
 
 build:
   output: "_site"              # Output directory
@@ -537,6 +538,8 @@ A missing field renders as an empty string, following Liquid's default.
 
 `:filename` has no direct template equivalent — use `{{ page.slug }}` or a custom front matter field instead.
 
+**`page.slug` (issue #1569).** `page.slug` gives the same value as the `:slug` token: the front matter `slug`, else the slugified title, else the file name without its extension. A number `slug`, such as `slug: 2024`, counts as its text everywhere: `page.slug`, a template permalink and the `:slug` token all give `2024`. Before #1569, the `:slug` token skipped a number slug and used the title, so such a page under a `:slug` pattern moves, for example from `/blog/2026/hello-there/` to `/blog/2026/2024/`. It holds wherever `page.slug` is read: a template permalink, a layout, and each page in a collection (`collections.*`). Before #1569, `page.slug` was empty unless front matter set `slug`, so `"/articles/{{ page.slug }}/"` built `/articles/` and a layout printed nothing. A layout that used `{% if page.slug %}` to see whether front matter set a slug now always sees one. A `patch` changeset: a template permalink with `{{ page.slug }}` on a page without `slug:` now has the slug in its URL, so that URL changes. It also holds on pages whose slug comes from elsewhere: when directory data sets `title`, `page.slug` is still the `:slug` in the page's URL (the page's own title, else its file name); on pagination pages, only a one-item page (`perPage: 1`) whose URL comes from its own permalink template gets its own slug, from its rendered title (`Person {{ person.name }}` → `person-alpha`); every other pagination page takes the source page's slug, even when directory data sets a title (`content/posts.md` under `title: News` gives `posts` on `/posts/`, `/posts/page/2/` and so on), and so does a one-item page whose title or slug alone has template syntax, since it keeps the source page's URL; a taxonomy page gets its URL's last part (`/tags/` → `tags`, `/tags/news/` → `news`), in every list it's in, in every language; and a slug an `onContentLoaded` hook sets is what the layout and `site.pages` show. A hook's slug doesn't move the page: its URL was already worked out, as before #1569.
+
 **Template context** contains `page.*` — all front matter fields plus `date`, `slug`, `collection`, and `summary`. `page.url` is **not** available (it is the value being computed). `site.*` and `collections.*` are not available — permalink resolution runs before the full site context is built.
 
 **Static front matter overrides** are also token-free fast path:
@@ -825,6 +828,32 @@ expiryDate: 2026-12-31        # Removed from output after this date
   - **Past `expiryDate`**: excluded from `collections.*` in build, serve, and dev
   - **Pagination** always operates on the post-filtered collection. Lifecycle filtering happens first, then pagination chunks the remaining items. A paginated list of 47 articles with 3 drafts produces 5 pages of 10 in build/serve mode (44 items) but may produce different page counts in dev mode (47 items, drafts included).
 
+### The site's time zone (issue #1553)
+
+A site sets its time zone with a top-level key that takes an IANA zone name:
+
+```yaml
+timezone: America/Los_Angeles
+```
+
+Without it, Alloy reads a YAML or JSON date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
+
+- **Read in the zone:** a date without an offset, such as `2026-05-01` (midnight) or `2026-05-01 09:00:00`, means that wall-clock time in the site's zone. This covers:
+  - front matter, built-in fields (`date`, `publishDate`, `expiryDate`) and custom ones alike, in YAML, TOML (local dates and date-times) and JSON (date strings in the built-in fields);
+  - data files, in `data/` and in each folder's `_data.yaml`;
+  - a date string given to the `date` filter;
+  - `content.ParseDate`, used for a date a plugin hook returns.
+- **Kept exact:** a date with an offset, such as `2026-05-01T09:00:00-07:00` or `...Z`, keeps that moment. It's still shown in the site's zone.
+- **Shown in the zone:** the `date` filter, `"now"`, and the `:year`, `:month` and `:day` permalink tokens. A page dated `2026-05-02T05:00:00Z` on a site in Pacific/Honolulu shows May 1, 19:00, and its `:day` is `01`.
+- **Going live:** `publishDate` and `expiryDate` are compared with the current moment, so once they're read in the zone, a page goes live at midnight in the site's zone.
+- **No `timezone`:** as before, so existing sites build the same. A date without an offset is read as UTC, except an unquoted TOML local date or date-time, which gets the build machine's offset at the time of the build. A date with an offset is shown with that offset. `"now"` uses the build machine's zone. So such a site can build differently on two machines, or before and after a clock change, which `timezone` fixes, `timezone: UTC` included (issue #1604).
+- **An unknown zone** fails the build with a message naming the key and the value, such as `timezone: unknown time zone "Mars/Olympus_Mons"`.
+- **Alloy carries its own time zone database** (`time/tzdata`), so a build doesn't depend on the machine having one. It adds about 450 KB to the binary.
+
+A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
+
+Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, and what they do without one; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+
 ### Content Summaries
 
 **Front matter `summary`** (highest priority):
@@ -1073,16 +1102,32 @@ Alloy calls the plugin, receives the returned data, caches it (respecting the `c
 
 ### Caching
 
-All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk:
+A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on disk:
 - Cache survives process restarts
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
+
+**Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
+
+- **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
+- **A source without `cache` is fetched on every build,** whatever its type. Nothing is written for a `rest` or `graphql` one; a plugin source's result is still saved, as before, but only read when `cache` is set. `cache: 0` or a negative `cache` works the same way.
+- **An entry's identity** is a hash of the source's type, its URL or endpoint, its query, and its headers as written in the config (issue #1559): a header value such as `Bearer ${WEATHER_KEY}` counts with the variable's name, never its value, so no secret reaches the cache's file names or contents. So:
+  - two sources never share an entry by mistake: two `graphql` sources with the same endpoint and different queries, or (with #1559) the same URL and different headers, get separate entries;
+  - changing the address or query starts a new entry, so the old address's data isn't served;
+  - changing only an environment variable's value doesn't start a new entry. `--refetch` gets fresh data.
+- **The entry's file name** is that hash, made of letters, digits, `-`, `_` and `.` only, so it works on every platform whatever is in the URL (Windows allows no `:` or `?`) and never makes folders.
+- **`--refetch` skips the cache** for `rest`, `graphql` and plugin sources, and saves the fresh result. `alloy build` takes `--refetch` too, as `alloy dev` and `alloy serve` do.
+- **An entry that can't be saved** is a warning that names the source, and the build goes on with the fetched data, as it does for plugin sources.
+
+Upgrade: a site that already sets `cache` on a `rest` or `graphql` source starts using it, so its data can be up to that many seconds old. The `patch` changeset says so and mentions `--refetch`.
+
+**A source that fails to fetch fails the build (issue #1576).** A source whose data the build doesn't get stops the build, whatever its type, as a `plugin` source already did: a `rest` or `graphql` source that can't be fetched (an HTTP error status, for example), a `graphql` response with a non-empty `errors` array, with or without `data`; and a source whose `type` isn't `rest`, `graphql` or `plugin`, such as a typo, which is never fetched. The error names the source (`source "gq": …`), for GraphQL includes the server's messages (also when they come with an HTTP error status), and for an unknown type names the type. `alloy serve` follows its rule that any error that fails `alloy build` stops it: a source that's down when a file changes stops a running server. A source with `cache` isn't fetched again until its entry expires (issue #1560). Nothing is cached for it, so the next build fetches it again. Before #1576, `rest` and `graphql` failures printed `warning: fetching source <name>: …` and an unknown type printed `warning: unknown source type …`, and the build went on without the data, and a GraphQL response with `errors` was used as if it were good. A `minor` changeset with a migration note: a build that passed with a failing source now fails.
 
 ### Dev Mode Behavior
 
 - **Cache-first** — never refetch unless TTL has expired
 - **File changes don't trigger refetches** — only content/template rebuilds
-- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup
+- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup and on each rebuild that fetches sources (each full rebuild in `alloy dev`). `alloy build --refetch` does the same for a build (issue #1560).
 - **Expired TTL** — refetch happens on next rebuild, not proactively
 
 ### Combined with Virtual Pages
@@ -1553,12 +1598,7 @@ Errors are treated differently depending on the mode. The core principle: **`all
 - **Plugin error or crash stops the server.** A hook returning an error and a plugin crash are treated identically — both stop the server. Plugins are foundational — if a plugin returns an error from a hook, or crashes during execution, the server exits with diagnostic info (plugin name, error, stack trace where available). The user must fix the plugin and restart. The only non-fatal plugin failure is a **timeout**: a timed-out hook produces a warning and continues with the pre-hook payload.
 - **A plugin that fails to load shows in the error overlay (issue #1468).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the file. Saving the plugin file runs a full rebuild, which loads it again, and the overlay clears once it loads.
 - **Plugin filter or shortcode call error shows error overlay (issue #1224).** Same as any page render failure — the error overlay displays the filter/shortcode name, page path, and error message. Other pages continue to serve. The error propagation mechanism is the same as in build mode (filter/shortcode errors surface as render errors), but the handling differs: page-level errors are contained rather than aborting the server.
-- **External data source unreachable shows a warning.** The server continues with stale cached data (if available) or without that data source. A persistent warning displays in the terminal and browser overlay indicating which sources are unavailable.
-
-```
-[alloy] WARN Source "posts": https://api.example.com/posts.json unreachable
-        Using cached data (age: 2h 15m). Rebuild will use stale data until source recovers.
-```
+- **An external data source that fails shows in the error overlay (issue #1576).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the source. The next rebuild is a full one, which fetches the source again, and the overlay clears once it succeeds. Expired cached data isn't used instead.
 
 ```
 [alloy] ERROR Plugin "word-count.js" crashed: TypeError: Cannot read property 'split' of undefined
@@ -1772,7 +1812,7 @@ Simplified from 11ty's model. **3 levels, last wins:**
 3. Front matter              (per-file YAML/TOML block)
 ```
 
-Plugin hooks (onPagesReady, onContentTransformed, onContentLoaded) mutate page data imperatively through hook chaining — each plugin sees cumulative state from prior hooks. They are not cascade levels.
+Plugin hooks change page data imperatively through hook chaining — each plugin sees cumulative state from prior hooks: `onContentTransformed` and `onContentLoaded` change pages, and `onPagesReady` only adds them (issue #1430). They are not cascade levels.
 
 ### Directory Data Cascading
 
@@ -2719,13 +2759,13 @@ The options object is required on `alloy.hook()` and `alloy.on()`. It declares w
 | Return shape | Behavior | When to use |
 |---|---|---|
 | `{ addPages: [...] }` | Appends virtual pages to the existing page set. Existing pages are not modified. | Injection-only — the common case. Pair with `pages: false` to avoid serializing existing pages entirely. |
-| `{ pages: [...] }` | Full-array return — existing pages may be mutated in-place, virtual pages appended at indices `>= originalCount`. | Mutation + injection. Requires `pages: true` or a glob filter so the plugin receives existing pages. |
+| `{ pages: [...] }` | Full-array return — entries at indices `>= originalCount` are appended as virtual pages. Changes to the existing entries are ignored: `onPagesReady` can't change a page that's already there (issue #1430). | Injection when the plugin already holds the full array. Requires `pages: true` or a glob filter so the plugin receives existing pages. |
 
 **Return shape dispatch**: The pipeline inspects the top-level keys of the returned map:
 
 - **`addPages` only** → append each entry as a virtual page (same validation as the `pages` path: `path` and `url` required, output-path collision check).
-- **`pages` only** → existing full-array behavior (mutation + append, `len(returned) >= originalCount` check).
-- **Both `pages` and `addPages`** → build error. The two shapes are mutually exclusive — combining them creates ambiguity about whether existing pages are mutated.
+- **`pages` only** → full-array behavior: entries from `originalCount` on are appended, with a `len(returned) >= originalCount` check. Changes to existing entries are ignored (issue #1430).
+- **Both `pages` and `addPages`** → build error. The two shapes are mutually exclusive — combining them creates ambiguity about which entries are new.
 - **Map with neither key** → build error: `onPagesReady returned unrecognized shape — expected "pages" or "addPages"`. This catches typos and silent data loss from returning the wrong key name.
 - **Nil / non-map result** (hook returned nothing) → no-op. Compatible with side-effect-only hooks.
 - **Null-valued `pages` key** (e.g., `return payload` echo from a `pages: false` hook where payload is `{pages: null, siteData: {...}}`) → treated as absent. A `null` or `undefined` value for the `pages` key is NOT the full-array return shape — the hook must return a non-null array to trigger the `pages` branch. This ensures side-effect-only hooks that echo the payload back are safe no-ops.
@@ -2734,7 +2774,7 @@ The options object is required on `alloy.hook()` and `alloy.on()`. It declares w
 
 `addPages` is valid regardless of the `pages` scope mode. A plugin with `pages: true` can read existing pages for inspection and return `{ addPages: [...] }` to inject without modifying existing pages. The performance benefit of `addPages` + `pages: false` is that neither send nor return round-trips existing pages.
 
-**Multi-hook semantics**: When multiple hooks register for `onPagesReady`, each hook must receive the canonical `{pages, siteData}` payload — NOT the previous hook's return value. The pipeline invokes hooks one at a time and applies results Go-side between invocations: after each hook's `addPages` or `pages` return is processed (virtual pages appended, mutations applied), the pipeline rebuilds the canonical payload from the updated Go-side page set before invoking the next hook. This differs from the generic `RunWithTimeout` chain (where `current = result`) because `addPages` return shape ≠ payload shape — passing `{addPages: [...]}` as the next hook's input would break it. URL collision checks accumulate across hooks (a virtual page from hook A can collide with one from hook B).
+**Multi-hook semantics**: When multiple hooks register for `onPagesReady`, each hook must receive the canonical `{pages, siteData}` payload — NOT the previous hook's return value. The pipeline invokes hooks one at a time and applies results Go-side between invocations: after each hook's `addPages` or `pages` return is processed (virtual pages appended), the pipeline rebuilds the canonical payload from the updated Go-side page set before invoking the next hook. This differs from the generic `RunWithTimeout` chain (where `current = result`) because `addPages` return shape ≠ payload shape — passing `{addPages: [...]}` as the next hook's input would break it. URL collision checks accumulate across hooks (a virtual page from hook A can collide with one from hook B).
 
 ```javascript
 alloy.hook('onPagesReady', { data: ["elements"], pages: false }, function(payload) {
@@ -3298,7 +3338,7 @@ Fires **once per language batch** after data cascade but before taxonomy collect
 
 | Event | Payload | Returns | When |
 |---|---|---|---|
-| `onPagesReady` | `{ pages: [{ path, url, frontMatter: { ... }, content: "..." }, ...], siteData: { ... } }` — `pages` is `null` when all hooks use `pages: false` | `{ pages: [...] }` (mutation + injection) or `{ addPages: [...] }` (injection only, issue #971). Mutually exclusive — returning both is an error. | After data cascade, before taxonomy collection. Plugin injects virtual pages with front matter (including taxonomy terms). Per-batch firing avoids #521. |
+| `onPagesReady` | `{ pages: [{ path, url, frontMatter: { ... }, content: "..." }, ...], siteData: { ... } }` — `pages` is `null` when all hooks use `pages: false` | `{ pages: [...] }` (full array; entries past the existing pages are added, and changes to existing pages are ignored, issue #1430) or `{ addPages: [...] }` (injection only, issue #971). Mutually exclusive — returning both is an error. | After data cascade, before taxonomy collection. Plugin injects virtual pages with front matter (including taxonomy terms). Per-batch firing avoids #521. |
 
 ```javascript
 // plugins/data-pages.js — Generate per-element demo pages from data
@@ -3472,7 +3512,7 @@ Before #1396, `onDataFetched` made every entry read like a data file, so a sourc
 
 Tests: `internal/pipeline/data_hook_own_keys_test.go`, and "DataFileValue" in `internal/ordered/map_test.go`, which checks that a data file's object loses an own-keys mark at every depth (issue #1406). No build can mark one today, so only a unit test can reach that case.
 
-**Virtual page injection (issues #518, #525, #971)** — `onPagesReady` is the only hook that supports virtual page injection. Two return shapes are supported: `{ pages: [...] }` appends virtual pages at indices `>= originalCount` of the returned array (existing behavior — plugin mutates existing pages and/or appends); `{ addPages: [...] }` appends all entries as virtual pages without touching existing pages (injection-only, issue #971). Required fields on each virtual page: `path` (source-relative identifier, e.g. `demos/button.md` — used as `RelPath` and `RenderedContent` key) and `url` (permalink, e.g. `/demos/button/` — used for output path computation). Optional: `frontMatter` (including `layout` and taxonomy terms like `tags`), `content` (raw markdown — rendered through the content pipeline). Virtual pages flow through the full remaining pipeline: taxonomy collection, content rendering, layout resolution, template rendering, and output writing. `layout: false` skips layout wrapping. Output-path collisions between a virtual page and a real page produce a build error (e.g., `/demos/button/` and an existing page that writes to the same output file). Missing `path`/`url` produces a validation error. Virtual pages are included in `PageCount`. `onContentLoaded` cannot inject virtual pages — it is limited to modifying `frontMatter` and `html` on existing pages.
+**Virtual page injection (issues #518, #525, #971)** — `onPagesReady` is the only hook that supports virtual page injection. Two return shapes are supported: `{ pages: [...] }` appends virtual pages at indices `>= originalCount` of the returned array (changes to existing pages are ignored, issue #1430); `{ addPages: [...] }` appends all entries as virtual pages without touching existing pages (injection-only, issue #971). Required fields on each virtual page: `path` (source-relative identifier, e.g. `demos/button.md` — used as `RelPath` and `RenderedContent` key) and `url` (permalink, e.g. `/demos/button/` — used for output path computation). Optional: `frontMatter` (including `layout` and taxonomy terms like `tags`), `content` (raw markdown — rendered through the content pipeline). Virtual pages flow through the full remaining pipeline: taxonomy collection, content rendering, layout resolution, template rendering, and output writing. `layout: false` skips layout wrapping. Output-path collisions between a virtual page and a real page produce a build error (e.g., `/demos/button/` and an existing page that writes to the same output file). Missing `path`/`url` produces a validation error. Virtual pages are included in `PageCount`. `onContentLoaded` cannot inject virtual pages — it is limited to modifying `frontMatter` and `html` on existing pages.
 
 **File-derived virtual page dependency tracking (issue #1058)** — Virtual pages injected by `onPagesReady` support an optional `dependencies` field — an array of project-root-relative file paths that the virtual page was built from. This enables selective incremental rebuilds: instead of re-rendering all virtual pages on every incremental rebuild (#970 naive approach), only virtual pages whose source files changed are re-rendered.
 
@@ -4176,6 +4216,14 @@ Starts the development server with live reload. Phase 1 only, in-memory, drafts 
 5. Print startup message: `Serving at http://localhost:<actual-port>` (always shows the actual port, which may differ from `--port` if auto-increment kicked in).
 6. Block until interrupted (Ctrl+C).
 
+**Live reload behind an HTTPS proxy (issue #1556).** `alloy dev` serves plain HTTP and handles no certificates, but a reverse proxy, a tunnel or a hosted development environment can put HTTPS in front of it, so the page the browser sees is `https://`. Browsers block a `ws://` WebSocket from an `https://` page: the constructor throws, and the page never reloads. The live-reload script injected into each page (and into the 404 overlay page, issue #1316) therefore connects with the scheme that matches the page:
+
+- **`wss://` when `location.protocol` is `https:`,** to `location.host`, port included. The proxy takes the `wss://` connection and passes it on to `alloy dev` as a plain WebSocket.
+- **`ws://` otherwise,** as before. On `http://localhost` nothing changes.
+- **Reloading is unchanged:** a `{"type":"reload"}` message reloads the page, and so does a dropped connection, after a second.
+
+The proxy has to pass WebSocket connections to `/_alloy/ws` through. `wsUpgrader` accepts any origin, so a proxied connection isn't refused for its `Origin` header. The `alloy dev` docs say that it works behind an HTTPS proxy and that the proxy must pass WebSocket connections through.
+
 #### `alloy serve`
 
 Starts the production server. Same pipeline as `alloy build` but keeps serving with file watching. Writes to `_site/`, runs SSR if configured, excludes drafts.
@@ -4197,11 +4245,28 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --quiet, -q        Suppress output
 --port, -p         Server port (default: 3000) — alloy dev and alloy serve
 --no-drafts        Hide draft content (alloy dev only, drafts visible by default)
---refetch          Bypass source cache TTL, fetch fresh data on startup — alloy dev and alloy serve
+--refetch          Bypass source cache TTL, fetch fresh data — alloy build, alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
+--no-update-check  Skip the update check for this run, whatever updateCheck says (issue #1552)
+--base-url         Override baseURL for this run — alloy build, alloy dev and alloy serve (issue #1555)
 ```
+
+**`--base-url` (issue #1555).** One site is often built for more than one address: production, staging, a branch preview, a phone on the local network. `baseURL` holds one of them, so `--base-url` replaces it for one run of `alloy build`, `alloy dev` or `alloy serve`:
+
+```sh
+alloy build --base-url https://staging.example.com
+alloy dev --base-url http://192.168.1.20:3000
+```
+
+- **It replaces `baseURL` everywhere the run uses it:** `site.baseURL`, the `url` and `absolute_url` filters, and the sitemap. A run with `--base-url X` builds exactly what a config with `baseURL: X` builds, a path such as `https://example.com/blog` included.
+- **Plugins see it.** The config passed to `onConfig` has the option's value as `baseURL`, since that's the site's address for this run. `baseURL` stays outside the `onConfig` mutable allowlist.
+- **It follows the config key's rules:** it must start with `http://` or `https://`. Any other value stops the command, before anything is built, with an error that names `--base-url` and the value.
+- **The config still needs a valid `baseURL` of its own.** The option overrides it and doesn't stand in for a missing one: a config without `baseURL` fails as it does today, with or without the option. So the config is validated before the option is applied.
+- **The config file isn't changed.** `alloy dev` and `alloy serve` don't reload the config while they run, so the value holds for the whole run.
+- **Without the option,** nothing changes.
+- Docs: the option in `docs/content/cli/index.md`, a note on the `baseURL` row in `docs/content/configuration/index.md`, and the `url` and `absolute_url` filters. A `minor` changeset.
 
 ### Build Progress Output
 
@@ -4349,6 +4414,22 @@ Design constraints:
 - Network errors, rate limits, and timeouts are silently swallowed — the user sees nothing
 - If the user is already on the latest version, nothing is printed
 - Suppressed by `--quiet`
+- Turned off for one run by `--no-update-check`, whatever the config says (see below)
+
+**`--no-update-check` (issue #1552).** A global flag that turns the passive check off for one run. It's for runs where the person running Alloy isn't the site's author, or where a request at startup isn't wanted: hosted previews, CI, and scripts that start `alloy dev` or `alloy serve`. The config file belongs to the site, so editing it to turn the check off isn't an option there.
+
+| Config `updateCheck` | `--no-update-check` | Result |
+|---|---|---|
+| `true` | given | No check |
+| `true` | not given | Check |
+| `false` or not set | given | No check |
+| `false` or not set | not given | No check |
+
+- **With the flag, `alloy dev` and `alloy serve` make no request to GitHub, read and write no update cache, and print no "Update available" line.** It overrides the config as `--output` overrides `build.output`.
+- **It's a persistent flag on the root command,** so every command takes it and a script can pass it to any of them. Only `alloy dev` and `alloy serve` have a passive check for it to turn off: `alloy build` never checks, and on `alloy init` it does nothing.
+- **`alloy version --check` still checks.** That is an explicit check, asked for on the command line, and the flag doesn't stop it.
+- **There's no flag that turns the check on.** The config is the only way to turn it on.
+- Docs: a row in the flag table in `docs/content/cli/index.md`, and a note under `updateCheck` in `docs/content/configuration/index.md` that the flag overrides it. A `minor` changeset.
 
 **Cache:** Results are cached at `~/.config/alloy/update-check.json` (respects `XDG_CONFIG_HOME`). Cache TTL is 24 hours. `--check` always bypasses the cache for reads (always fetches from the API) but writes the result to the shared cache file. Passive checks (`alloy dev`/`alloy serve`) read the cache first and only fetch from the API when the TTL has expired, then write the result. Cache errors (corrupt JSON, permission denied) are silently ignored — treated as cache miss.
 
