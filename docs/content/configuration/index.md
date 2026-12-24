@@ -259,15 +259,15 @@ sources:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `sources.<name>.type` | string | — | `"rest"`, `"graphql"`, or `"plugin"`. |
+| `sources.<name>.type` | string | — | `"rest"`, `"graphql"`, or `"plugin"`. Any other value fails the build. |
 | `sources.<name>.url` | string | — | Endpoint URL (rest). |
 | `sources.<name>.endpoint` | string | — | GraphQL endpoint URL. |
 | `sources.<name>.query` | string | — | GraphQL query string. |
 | `sources.<name>.plugin` | string | — | Plugin source handler name (for `type: "plugin"`). |
-| `sources.<name>.cache` | integer | — | Cache TTL in seconds. Cached to `.alloy/fetch-cache/`. |
+| `sources.<name>.cache` | integer | — | How many seconds to reuse the fetched data, saved in `.alloy/fetch-cache/`. Without it, the source is fetched on every build. |
 | `sources.<name>.as` | string | source key | `site.data.*` key for the fetched data. Defaults to the source map key. |
 
-See [Data Files — External data sources](/content/data-files/#external-data-sources) for usage.
+A source that can't be fetched [fails the build](/content/data-files/#when-a-source-fails). See [Data Files — External data sources](/content/data-files/#external-data-sources) for usage.
 
 ## `passthrough`
 

@@ -1070,7 +1070,7 @@ Alloy calls the plugin, receives the returned data, caches it (respecting the `c
 
 ### Caching
 
-All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk:
+A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on disk:
 - Cache survives process restarts
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
@@ -1078,7 +1078,7 @@ All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk
 **Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
 
 - **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
-- **A source without `cache` is fetched on every build,** as all three types are in practice today, and nothing is written for it. `cache: 0` or a negative `cache` works the same way.
+- **A source without `cache` is fetched on every build,** whatever its type. Nothing is written for a `rest` or `graphql` one; a plugin source's result is still saved, as before, but only read when `cache` is set. `cache: 0` or a negative `cache` works the same way.
 - **An entry's identity** is a hash of the source's type, its URL or endpoint, its query, and its headers as written in the config (issue #1559): a header value such as `Bearer ${WEATHER_KEY}` counts with the variable's name, never its value, so no secret reaches the cache's file names or contents. So:
   - two sources never share an entry by mistake: two `graphql` sources with the same endpoint and different queries, or (with #1559) the same URL and different headers, get separate entries;
   - changing the address or query starts a new entry, so the old address's data isn't served;
@@ -1095,7 +1095,7 @@ Upgrade: a site that already sets `cache` on a `rest` or `graphql` source starts
 
 - **Cache-first** — never refetch unless TTL has expired
 - **File changes don't trigger refetches** — only content/template rebuilds
-- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup. `alloy build --refetch` does the same for a build (issue #1560).
+- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup and on each rebuild that fetches sources (each full rebuild in `alloy dev`). `alloy build --refetch` does the same for a build (issue #1560).
 - **Expired TTL** — refetch happens on next rebuild, not proactively
 
 ### Combined with Virtual Pages
@@ -1566,12 +1566,7 @@ Errors are treated differently depending on the mode. The core principle: **`all
 - **Plugin error or crash stops the server.** A hook returning an error and a plugin crash are treated identically — both stop the server. Plugins are foundational — if a plugin returns an error from a hook, or crashes during execution, the server exits with diagnostic info (plugin name, error, stack trace where available). The user must fix the plugin and restart. The only non-fatal plugin failure is a **timeout**: a timed-out hook produces a warning and continues with the pre-hook payload.
 - **A plugin that fails to load shows in the error overlay (issue #1468).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the file. Saving the plugin file runs a full rebuild, which loads it again, and the overlay clears once it loads.
 - **Plugin filter or shortcode call error shows error overlay (issue #1224).** Same as any page render failure — the error overlay displays the filter/shortcode name, page path, and error message. Other pages continue to serve. The error propagation mechanism is the same as in build mode (filter/shortcode errors surface as render errors), but the handling differs: page-level errors are contained rather than aborting the server.
-- **External data source unreachable shows a warning.** The server continues with stale cached data (if available) or without that data source. A persistent warning displays in the terminal and browser overlay indicating which sources are unavailable.
-
-```
-[alloy] WARN Source "posts": https://api.example.com/posts.json unreachable
-        Using cached data (age: 2h 15m). Rebuild will use stale data until source recovers.
-```
+- **An external data source that fails shows in the error overlay (issue #1576).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the source. The next rebuild is a full one, which fetches the source again, and the overlay clears once it succeeds. Expired cached data isn't used instead.
 
 ```
 [alloy] ERROR Plugin "word-count.js" crashed: TypeError: Cannot read property 'split' of undefined
@@ -4218,7 +4213,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --quiet, -q        Suppress output
 --port, -p         Server port (default: 3000) — alloy dev and alloy serve
 --no-drafts        Hide draft content (alloy dev only, drafts visible by default)
---refetch          Bypass source cache TTL, fetch fresh data on startup — alloy build, alloy dev and alloy serve
+--refetch          Bypass source cache TTL, fetch fresh data — alloy build, alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
