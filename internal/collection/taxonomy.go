@@ -195,55 +195,25 @@ func BuildTaxonomyPageContext(taxonomy *TaxonomyCollection, term string) *Taxono
 	}
 }
 
-// DetectDuplicateTermSlugs checks for taxonomy terms that produce the same
-// URL slug from different source values (e.g., "C++" and "c--" both → "c").
-// Also detects terms whose slugs are prefixes of each other, which would
-// cause URL routing conflicts.
+// DetectDuplicateTermSlugs returns the slugs that more than one term of the
+// taxonomy has, in order: "C++" and "C" are both "c", so both claim the page
+// /tags/c/. Slugs that only start the same way, such as "java" and
+// "javascript", are different pages (issue #1623).
 func DetectDuplicateTermSlugs(taxonomy *TaxonomyCollection) []string {
-	// Collect all term slugs
-	type termSlug struct {
-		term string
-		slug string
-	}
-	var slugs []termSlug
+	terms := make(map[string]int)
 	for term := range taxonomy.Terms {
-		slugs = append(slugs, termSlug{term: term, slug: slugify(term)})
-	}
-
-	// Check for exact duplicates
-	slugToTerms := make(map[string][]string)
-	for _, ts := range slugs {
-		slugToTerms[ts.slug] = append(slugToTerms[ts.slug], ts.term)
-	}
-
-	duplicateSet := make(map[string]bool)
-	for slug, terms := range slugToTerms {
-		if len(terms) > 1 {
-			duplicateSet[slug] = true
-		}
-	}
-
-	// Check for prefix collisions: if slug A is a prefix of slug B,
-	// the generated URLs could conflict in routing
-	for i := 0; i < len(slugs); i++ {
-		for j := i + 1; j < len(slugs); j++ {
-			a, b := slugs[i].slug, slugs[j].slug
-			if a != b && (strings.HasPrefix(b, a) || strings.HasPrefix(a, b)) {
-				// Report the shorter slug as the conflicting one
-				if len(a) < len(b) {
-					duplicateSet[a] = true
-				} else {
-					duplicateSet[b] = true
-				}
-			}
-		}
+		terms[slugify(term)]++
 	}
 
 	var duplicates []string
-	for slug := range duplicateSet {
-		duplicates = append(duplicates, slug)
+	for slug, n := range terms {
+		// A term with no letters or digits, such as "🎉", has an empty slug:
+		// its page would replace the taxonomy's own page, /tags/.
+		if n > 1 || (slug == "" && len(terms) > 1) {
+			duplicates = append(duplicates, slug)
+		}
 	}
-
+	sort.Strings(duplicates)
 	return duplicates
 }
 
