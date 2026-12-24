@@ -57,7 +57,7 @@ func newLiquidError(prefix, name, src, includesDir string, shortcodes map[string
 	if m := neverClosed.FindStringSubmatch(e.message); m != nil {
 		// liquidgo gives the end of the file, where it stopped looking.
 		e.Line = unclosedTagLine(tags, m[1])
-	} else if e.Line > 0 {
+	} else if le.LineNumber != nil {
 		e.Line = lineOf(tags, e.Line)
 	}
 	return e
@@ -153,20 +153,22 @@ type countedTag struct {
 var liquidTag = regexp.MustCompile(`(?s)^\{%-?(\s*)(#|\w+)(\s*)(.*?)-?%\}$`)
 
 // countedTags returns what liquidgo parses in src, in order, with the lines
-// it counts. Its count goes wrong in two ways:
+// it counts. Its count goes wrong in three ways:
 //   - a tag gets the line it ends on, plus the line breaks around its name;
 //   - each line of a {% liquid %} tag's statements is counted again, from the
 //     tag's own line. When there's no line break around the word liquid, the
 //     tags after it are too high by that much too. When there is, only a tag
-//     that follows with no text between them is.
+//     that follows with no text between them is;
+//   - a liquid statement in a {% liquid %} tag leaves its count for the next
+//     statement or tag, and one less when it's empty. That can go below 1.
 //
 // The body of a {% raw %}, {% comment %} or {% doc %}, or of one of
 // shortcodes, is text, so nothing in it is returned.
 func countedTags(src string, shortcodes map[string]bool) []countedTag {
 	tz := newTokenList(src)
 	var tags []countedTag
-	line, count := 1, 1 // the line reached, and liquidgo's count of it
-	own := 0            // the count a {% liquid %} tag left for the next token only
+	line, count := 1, 1     // the line reached, and liquidgo's count of it
+	own, hasOwn := 0, false // the count a {% liquid %} tag left for the next token only
 	liquids := 0
 	for k := 0; k < len(tz.tokens); k++ {
 		token := tz.tokens[k]
@@ -174,11 +176,11 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 		first := line
 		line += breaks
 		count += breaks
-		counted, isOwn := count, own > 0
+		counted, isOwn := count, hasOwn
 		if isOwn {
 			counted = own
 		}
-		own = 0
+		hasOwn = false
 		if strings.HasPrefix(token, "{{") {
 			tags = append(tags, countedTag{first: first, last: line, counted: counted})
 			continue
@@ -222,7 +224,7 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 		if markup := token[m[8]:m[9]]; markup != "" {
 			statements = strings.Split(markup, "\n")
 		}
-		nested := 0 // the count a liquid statement left for the next statement only
+		nested, isNested := 0, false // the count a liquid statement left for the next statement only
 		for i, statement := range statements {
 			counted++
 			statement = strings.TrimSpace(statement)
@@ -230,27 +232,29 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 				continue
 			}
 			if statement[0] == '#' { // a comment: it can't fail
-				nested = 0
+				isNested = false
 				continue
 			}
 			name := statementName.FindString(statement)
 			t := countedTag{name: name, first: at + i, last: at + i, counted: counted, liquid: liquids}
-			if nested > 0 {
+			if isNested {
 				t.counted = nested
 			}
-			tags = append(tags, t)
-			nested = 0
-			if name == "liquid" {
-				nested = t.counted
+			isNested = name == "liquid"
+			nested = t.counted
+			if emptyLiquid.MatchString(statement) { // it can't fail either
+				nested--
+				continue
 			}
+			tags = append(tags, t)
 		}
-		if nested > 0 {
-			own = nested
+		if isNested {
+			own, hasOwn = nested, true
 			if !isOwn {
 				count = counted
 			}
 		} else if isOwn {
-			own = counted
+			own, hasOwn = counted, true
 		} else {
 			count = counted
 		}
@@ -261,3 +265,6 @@ func countedTags(src string, shortcodes map[string]bool) []countedTag {
 // statementName matches the name a statement in a {% liquid %} tag starts
 // with.
 var statementName = regexp.MustCompile(`^\w+`)
+
+// emptyLiquid matches a liquid statement with no statement in it.
+var emptyLiquid = regexp.MustCompile(`^(?:liquid\s+)*liquid$`)
