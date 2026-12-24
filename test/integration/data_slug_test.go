@@ -1,13 +1,17 @@
 package integration_test
 
 import (
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gbytes"
 	"github.com/onsi/gomega/gexec"
 )
 
@@ -98,6 +102,48 @@ var _ = Describe("a slug in a _data.yaml doesn't reach page.slug (issue #1572)",
 		}
 		Expect(warnings).To(HaveLen(1), "one warning for the file, not one for each page:\n%s", out)
 		Expect(warnings[0]).To(ContainSubstring("slug"))
+	})
+
+	// alloy dev loads the _data.yaml files again on each rebuild. An author
+	// who has seen the warning doesn't need it after every edit.
+	It("warns once in alloy dev, not on each rebuild", func() {
+		root := newSite(shown)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+
+		out := gbytes.NewBuffer()
+		cmd := exec.Command(binary, "dev", "--port", fmt.Sprint(port))
+		cmd.Dir = root
+		session, err := gexec.Start(cmd, out, out)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			session.Interrupt()
+			Eventually(session, 10*time.Second).Should(gexec.Exit())
+		})
+		Eventually(out, 30*time.Second).Should(gbytes.Say("Serving at"))
+
+		// The watcher starts after "Serving at", so edit until a rebuild
+		// runs, then edit once more for a second one.
+		rebuilds := func() int { return strings.Count(string(out.Contents()), "rebuild complete") }
+		n := 0
+		edit := func() {
+			n++
+			write(root, "content/blog/post.md", fmt.Sprintf("---\ntitle: Post\nlayout: default\ndate: 2026-01-02\nn: %d\n---\nPost %d\n", n, n))
+		}
+		Eventually(func() int { edit(); return rebuilds() }, 20*time.Second, 500*time.Millisecond).Should(BeNumerically(">=", 1))
+		seen := rebuilds()
+		edit()
+		Eventually(rebuilds, 20*time.Second).Should(BeNumerically(">", seen))
+
+		warnings := 0
+		for _, line := range strings.Split(string(out.Contents()), "\n") {
+			if strings.Contains(line, "warning") && strings.Contains(line, filepath.Join("content", "blog", "_data.yaml")) {
+				warnings++
+			}
+		}
+		Expect(warnings).To(Equal(1), "one warning for the whole run:\n%s", out.Contents())
 	})
 
 	// Guards: what already works stays the same.
