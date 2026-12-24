@@ -144,7 +144,7 @@ With `--check`, Alloy queries the GitHub Releases API and compares the latest ta
 alloy version --check
 # alloy 0.5.0
 # Update available: 0.5.0 → 0.6.0
-# Upgrade: https://alloyproject.org/docs/upgrade/
+# Upgrade: https://alloyssg.dev/upgrade/
 ```
 
 If the running version matches the latest release, it prints `alloy 0.5.0 (up to date)`. Network errors print the version and a warning without failing.

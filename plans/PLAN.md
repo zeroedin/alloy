@@ -4352,12 +4352,14 @@ alloy v0.4.2 (up to date)
 # Update available:
 alloy v0.4.2
 Update available: v0.4.2 → v0.5.0
-Upgrade: https://alloyproject.org/docs/upgrade/
+Upgrade: https://alloyssg.dev/upgrade/
 
 # Check failed (network error, rate limit):
 alloy v0.4.2
 Update check failed: <error message>
 ```
+
+The upgrade link is the upgrade page on the project's docs site, `https://alloyssg.dev/upgrade/`. A released binary keeps its link forever, so that page must stay at that address. Before issue #1586 it was a domain that isn't the project's.
 
 The `--check` flag always hits the API — no caching. Without `--check`, the command prints the version and exits (existing behavior). Comparison uses semantic versioning (strip `v` prefix, compare major.minor.patch). Pre-release versions (e.g., `v0.5.0-rc1`) are considered older than the corresponding stable release. A failed check prints the error but exits 0 — it is not a build error.
 
@@ -4372,7 +4374,7 @@ When enabled, `alloy dev` and `alloy serve` perform a background update check on
 
 ```
 Serving at http://localhost:3000
-Update available: v0.4.2 → v0.5.0 — https://alloyproject.org/docs/upgrade/
+Update available: v0.4.2 → v0.5.0 — https://alloyssg.dev/upgrade/
 ```
 
 Design constraints:
