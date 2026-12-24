@@ -121,6 +121,7 @@ func (e *liquidEngine) environment() (*liquid.Environment, map[string]bool, erro
 // strict mode: markup that doesn't parse fails the build instead of
 // rendering as nothing, as it did before v5 (issue #1363).
 func newAlloyEnvironment(tagMap map[string]liquid.TagConstructor, bridge *alloyFilterBridge) (*liquid.Environment, error) {
+	tagMap[strictFiltersTag] = newStrictFilters
 	return liquid.NewEnvironment(liquid.EnvironmentConfig{
 		ErrorMode: liquid.ErrorModeStrict,
 		Tags:      tagMap,
@@ -352,10 +353,30 @@ func (fs *alloyFileSystem) ReadTemplateFile(templatePath string) (string, error)
 			}
 			// A partial decides for itself whether each shortcode use is
 			// inline or a block (issue #1367).
-			return closeInlineShortcodes(src, fs.shortcodes), nil
+			return "{% " + strictFiltersTag + " %}" + closeInlineShortcodes(src, fs.shortcodes), nil
 		}
 	}
 	return "", liquid.NewFileSystemError(fmt.Sprintf("no such template %q", templatePath))
+}
+
+// strictFiltersTag is the tag alloyFileSystem puts at the start of every
+// partial. As in Ruby's Liquid, {% render %} gives a partial a context of its
+// own without the strict filter setting, so an unknown filter there would
+// print its value unfiltered. In Alloy it fails the build, as it does
+// everywhere else (issue #1607).
+const strictFiltersTag = "alloy_strict_filters"
+
+type strictFilters struct{ *liquid.Tag }
+
+func newStrictFilters(tagName, markup string, parseContext liquid.ParseContextInterface) (liquid.Node, error) {
+	return &strictFilters{liquid.NewTag(tagName, markup, parseContext)}, nil
+}
+
+// RenderToOutput turns on strict filters for the partial, and writes nothing.
+func (*strictFilters) RenderToOutput(context liquid.TagContext, _ *liquid.OutputBuffer) {
+	if ctx, ok := context.(*liquid.Context); ok {
+		ctx.SetStrictFilters(true)
+	}
 }
 
 // ---------------------------------------------------------------------------
