@@ -32,6 +32,9 @@ type manifestPage struct {
 	Aliases []string `json:"aliases,omitempty"`
 	Outputs []string `json:"outputs,omitempty"`
 	Lang    string   `json:"lang,omitempty"`
+	// LinkedFrom holds the URLs of the pages that link to this one
+	// (issue #1561).
+	LinkedFrom []string `json:"linkedFrom,omitempty"`
 }
 
 type pageManifest struct {

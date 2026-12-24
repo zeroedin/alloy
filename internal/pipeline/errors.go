@@ -22,18 +22,18 @@ import (
 // page being built, the template's file and the line in it (issue #1542).
 // Each function returns an error with err's message.
 
-// WriteBuildErrors writes .alloy/build-errors.json with the errors of a
-// build or rebuild, and an empty list when there are none. Build and
-// BuildIncremental call it; alloy dev does too when a rebuild fails outside
-// them.
-func WriteBuildErrors(projectRoot string, errs ...error) {
+// WriteBuildErrors writes .alloy/build-errors.json with the broken links and
+// the errors of a build or rebuild, and an empty list when there are none.
+// Build and BuildIncremental call it; alloy dev does too when a rebuild fails
+// outside them.
+func WriteBuildErrors(projectRoot string, broken []builderr.Warning, errs ...error) {
 	var reports []builderr.Report
 	for _, err := range errs {
 		if err != nil {
 			reports = append(reports, builderr.Describe(err, projectRoot))
 		}
 	}
-	if err := builderr.Write(projectRoot, reports); err != nil {
+	if err := builderr.Write(projectRoot, reports, broken); err != nil {
 		log.Printf("warning: writing .alloy/build-errors.json: %v", err)
 	}
 }

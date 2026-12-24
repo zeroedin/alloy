@@ -3,6 +3,8 @@ package cache
 import (
 	"crypto/sha256"
 	"encoding/hex"
+
+	"github.com/zeroedin/alloy/internal/links"
 )
 
 // Cache manages content hashes and template usage tracking for
@@ -34,6 +36,13 @@ type Cache struct {
 	// dropped an onContentLoaded or onDataCascadeReady hook's changes, so
 	// the pages it rendered lack the hook's fields (issue #1457).
 	contentHooksFailed bool
+
+	// linkedPages holds every page of the site with its links from its last
+	// render, and draftOutputs the output paths that drafts would have, so a
+	// rebuild can check pages it doesn't render (issue #1561). Both are
+	// replaced, never changed.
+	linkedPages  []links.Page
+	draftOutputs map[string]bool
 }
 
 // New creates an empty cache with no entries.
@@ -91,6 +100,7 @@ func (c *Cache) Clear() {
 	c.pageDependencies = make(map[string]map[string]bool)
 	c.frontMatterHashes = make(map[string]string)
 	c.taxonomyOutputs = nil
+	c.linkedPages, c.draftOutputs = nil, nil
 }
 
 // Clone returns a deep copy of the cache. Used by BuildIncremental to
@@ -137,6 +147,7 @@ func (c *Cache) Clone() *Cache {
 	cloned.taxonomyOutputs = append([]string(nil), c.taxonomyOutputs...)
 	cloned.cascadeLoadFailed = c.cascadeLoadFailed
 	cloned.contentHooksFailed = c.contentHooksFailed
+	cloned.linkedPages, cloned.draftOutputs = c.linkedPages, c.draftOutputs
 	return cloned
 }
 
@@ -207,6 +218,17 @@ func (c *Cache) SetContentHooksFailed(failed bool) {
 // ContentHooksFailed reports what SetContentHooksFailed recorded.
 func (c *Cache) ContentHooksFailed() bool {
 	return c.contentHooksFailed
+}
+
+// SetLinks records every page of the site with its links, and the output
+// paths that drafts would have (issue #1561).
+func (c *Cache) SetLinks(pages []links.Page, draftOutputs map[string]bool) {
+	c.linkedPages, c.draftOutputs = pages, draftOutputs
+}
+
+// Links returns what SetLinks recorded. The caller must not change it.
+func (c *Cache) Links() (pages []links.Page, draftOutputs map[string]bool) {
+	return c.linkedPages, c.draftOutputs
 }
 
 // HashContent computes a SHA-256 hex digest of the given content bytes.

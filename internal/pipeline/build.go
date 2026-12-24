@@ -18,6 +18,7 @@ import (
 	"github.com/yuin/goldmark"
 
 	"github.com/zeroedin/alloy/internal/assets"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/cascade"
 	"github.com/zeroedin/alloy/internal/collection"
@@ -102,6 +103,9 @@ type BuildResult struct {
 	// file that produces it, so a watcher can tell a path it already owns from
 	// one another source claims.
 	CopyOrigins map[string]string
+
+	// BrokenLinks holds the links in the pages that go nowhere (issue #1561).
+	BrokenLinks []builderr.Warning
 }
 
 func buildCompletePayload(r *BuildResult) *plugin.HookBuildCompletePayload {
@@ -146,7 +150,7 @@ type RenderContext struct {
 func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	result, err := runBuild(cfg, opts...)
 	if cfg.ProjectRoot != "" {
-		WriteBuildErrors(cfg.ProjectRoot, err)
+		WriteBuildErrors(cfg.ProjectRoot, brokenLinks(result, err), err)
 	}
 	return result, err
 }
@@ -474,6 +478,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// Front matter hashes of every discovered page, taken from the source
 	// before lifecycle filtering and pagination (issue #1320).
 	frontMatterHashes := make(map[string]string)
+	// The output paths of the drafts this build leaves out (issue #1561).
+	drafts := make(map[string]bool)
 	for _, lc := range langContexts {
 		// Content directory: content/<lang>/ for multi-language, content/ for single
 		batchContentDir := contentDir
@@ -504,40 +510,42 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			frontMatterHashes[page.RelPath] = frontMatterHash(page)
 		}
 
-		// Lifecycle filter
-		batchPages = content.FilterByLifecycle(batchPages, sitetime.Now(), cfg.IncludeDrafts)
-
 		plRenderer := newPermalinkRenderer(engine)
 
 		// Permalink resolution — uses per-page cascade data so nested
 		// _data.yaml permalink patterns are respected (issue #910).
 		prefix := i18n.OutputPrefix(lc.Code, lc.Root)
 		langPrefix := lc.Code + "/"
-		for _, page := range batchPages {
-			if multiLang {
-				// Strip lang prefix from RelPath so permalink resolver
-				// doesn't double it (e.g., /es/es/about/). The cascade
-				// lookup must use the original (un-stripped) RelPath so
-				// language-specific _data.yaml entries are found (issue #914).
-				origRelPath := page.RelPath
-				page.RelPath = strings.TrimPrefix(page.RelPath, langPrefix)
-				url, err := resolvePagePermalink(page, ps, plRenderer, origRelPath)
-				page.RelPath = origRelPath
-				if err != nil {
-					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
-				}
-				if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
-					page.URL = url
-					continue
-				}
-				page.URL = "/" + prefix + strings.TrimPrefix(url, "/")
-			} else {
-				url, err := resolvePagePermalink(page, ps, plRenderer)
-				if err != nil {
-					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
-				}
-				page.URL = url
+		pageURL := func(page *content.Page) (string, error) {
+			if !multiLang {
+				return resolvePagePermalink(page, ps, plRenderer)
 			}
+			// Strip lang prefix from RelPath so permalink resolver
+			// doesn't double it (e.g., /es/es/about/). The cascade
+			// lookup must use the original (un-stripped) RelPath so
+			// language-specific _data.yaml entries are found (issue #914).
+			origRelPath := page.RelPath
+			page.RelPath = strings.TrimPrefix(page.RelPath, langPrefix)
+			url, err := resolvePagePermalink(page, ps, plRenderer, origRelPath)
+			page.RelPath = origRelPath
+			if err != nil || url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
+				return url, err
+			}
+			return "/" + prefix + strings.TrimPrefix(url, "/"), nil
+		}
+
+		// Lifecycle filter
+		if !cfg.IncludeDrafts {
+			maps.Copy(drafts, draftOutputs(batchPages, pageURL))
+		}
+		batchPages = content.FilterByLifecycle(batchPages, sitetime.Now(), cfg.IncludeDrafts)
+
+		for _, page := range batchPages {
+			url, err := pageURL(page)
+			if err != nil {
+				return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
+			}
+			page.URL = url
 		}
 
 		// Snapshot discovered pages before onPagesReady can inject virtual pages (issue #970).
@@ -1109,6 +1117,11 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// which releases the format bodies.
 	taxOutputs := taxonomyOutputPaths(pages)
 
+	// Read the links in the finished pages, before writing releases them
+	// (issue #1561).
+	timer.Start("Link reading")
+	read := readLinks(cfg, pages)
+
 	// Stage 6: Output writing
 	timer.Start("Output writing")
 	reportStartStage(reporter, "Writing", len(pages))
@@ -1232,36 +1245,9 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		return nil, err
 	}
 
-	timer.Stop()
-
-	result := &BuildResult{
-		OutputDir:           cfg.Build.Output,
-		PageCount:           len(pages),
-		Duration:            time.Since(start),
-		SSRSkipped:          ssrSkipped,
-		PagesRendered:       rendered,
-		RenderedContent:     renderedContent,
-		FormatContent:       formatContent,
-		ContentPassthroughs: contentPassthroughs,
-		StageTimings:        timer.Timings(),
-		Cache:               buildCache,
-		SiteData:            siteData,
-		SourceData:          sourceData,
-		OutputClaims:        outputEntries,
-		CopyOrigins:         copyOrigins,
-	}
-
-	reportSummary(reporter, result.PageCount, result.Duration, 0)
-
-	// Fire onBuildComplete hook with a trimmed payload — no rendered HTML,
-	// cache, or site data (issue #1098).
-	if _, err := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); err != nil {
-		return nil, fmt.Errorf("plugin hook onBuildComplete: %w", err)
-	}
-
-	// List each page this build made, with the file it came from, in
-	// .alloy/page-manifest.json (issue #1557). A failed build returned
-	// above, so the last good manifest stays in place.
+	// List each page this build made, with the file it came from, for
+	// .alloy/page-manifest.json (issue #1557).
+	timer.Start("Link check")
 	var manifestLangs []string
 	if multiLang {
 		manifestLangs = langCodes
@@ -1279,12 +1265,51 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			manifest = append(manifest, taxonomyManifestPages(cfg, batches[i].taxonomies, taxLangCtx, layoutsDir)...)
 		}
 	}
+	linked := linkedPages(manifest, read, nil)
+	addLinkedFrom(manifest, linked)
+	buildCache.SetLinks(linked, drafts)
+	broken := CheckLinks(cfg, buildCache, outputEntries)
+	// alloy dev goes on, so a page can link to one that isn't written yet.
+	if len(broken) > 0 && cfg.Links.FailOnBroken && !cfg.Dev {
+		return nil, &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+	}
+
+	timer.Stop()
+
+	result := &BuildResult{
+		OutputDir:           cfg.Build.Output,
+		PageCount:           len(pages),
+		Duration:            time.Since(start),
+		SSRSkipped:          ssrSkipped,
+		PagesRendered:       rendered,
+		RenderedContent:     renderedContent,
+		FormatContent:       formatContent,
+		ContentPassthroughs: contentPassthroughs,
+		StageTimings:        timer.Timings(),
+		Cache:               buildCache,
+		SiteData:            siteData,
+		SourceData:          sourceData,
+		OutputClaims:        outputEntries,
+		CopyOrigins:         copyOrigins,
+		BrokenLinks:         broken,
+	}
+
+	reportSummary(reporter, result.PageCount, result.Duration, 0)
+
+	// Fire onBuildComplete hook with a trimmed payload — no rendered HTML,
+	// cache, or site data (issue #1098).
+	if _, err := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); err != nil {
+		return nil, fmt.Errorf("plugin hook onBuildComplete: %w", err)
+	}
+
+	// A failed build returned above, so the last good manifest stays in place.
 	writePageManifest(cfg.ProjectRoot, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {
 		log.Printf("warning: %s", w)
 	}
+	LogBrokenLinks(broken)
 
 	return result, nil
 }

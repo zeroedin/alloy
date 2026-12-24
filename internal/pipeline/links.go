@@ -1,0 +1,272 @@
+package pipeline
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"unique"
+
+	"github.com/zeroedin/alloy/internal/builderr"
+	"github.com/zeroedin/alloy/internal/cache"
+	"github.com/zeroedin/alloy/internal/config"
+	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/links"
+	"github.com/zeroedin/alloy/internal/output"
+	"github.com/zeroedin/alloy/internal/permalink"
+	"github.com/zeroedin/alloy/internal/validation"
+)
+
+// This file checks the links in the finished pages (issue #1561). A build
+// reads them just before it writes the pages, and checks them once it knows
+// every output path. alloy dev keeps them in the build cache, since a deleted
+// page breaks links on pages that a rebuild doesn't render again.
+
+// pageLinks holds the links of each HTML page by its output path.
+type pageLinks map[string][]unique.Handle[links.Link]
+
+// readLinks reads the links in the pages about to be written. An alias has the
+// same HTML as its page, so its links count once, for the page.
+func readLinks(cfg *config.Config, pages []*content.Page) pageLinks {
+	site := links.NewSite(cfg.BaseURL)
+	found := make(pageLinks, len(pages))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	queue := make(chan *content.Page)
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for page := range queue {
+				path := output.ComputeOutputPath(page.URL)
+				in := site.In(page.RenderedBody, path)
+				mu.Lock()
+				found[path] = in
+				mu.Unlock()
+			}
+		})
+	}
+	for _, page := range pages {
+		if output.ShouldWrite(page.URL) && filepath.Ext(output.ComputeOutputPath(page.URL)) == ".html" {
+			queue <- page
+		}
+	}
+	close(queue)
+	wg.Wait()
+	return found
+}
+
+// linkedPages lists the site's pages, by URL, with the links read for them. A
+// page this build didn't render keeps those of its last render, in previous.
+func linkedPages(manifest []manifestPage, read pageLinks, previous []links.Page) []links.Page {
+	kept := make(pageLinks, len(previous))
+	for _, p := range previous {
+		kept[output.ComputeOutputPath(p.URL)] = p.Links
+	}
+	pages := make([]links.Page, 0, len(manifest))
+	for _, p := range manifest {
+		path := output.ComputeOutputPath(p.URL)
+		in, ok := read[path]
+		if !ok {
+			in = kept[path]
+		}
+		pages = append(pages, links.Page{URL: p.URL, Source: p.Source, Links: in})
+	}
+	sort.SliceStable(pages, func(i, j int) bool { return pages[i].URL < pages[j].URL })
+	return pages
+}
+
+// linkOutput returns the output file that a link to target opens: the file
+// itself or the index.html in the folder, with or without a slash at the end.
+func linkOutput(target string, outputs map[string]bool) (string, bool) {
+	path := strings.Trim(target, "/")
+	if path != "" && outputs[path] {
+		return path, true
+	}
+	path = strings.TrimPrefix(path+"/index.html", "/")
+	return path, outputs[path]
+}
+
+// CheckLinks returns the links that go nowhere in the pages c has from the
+// last build: those to a path that isn't in claims, every output path of the
+// site, nor in links.ignore.
+func CheckLinks(cfg *config.Config, c *cache.Cache, claims []validation.OutputPathEntry) []builderr.Warning {
+	if c == nil {
+		return nil
+	}
+	pages, drafts := c.Links()
+	outputs := make(map[string]bool, len(claims))
+	for _, claim := range claims {
+		outputs[strings.TrimPrefix(filepath.ToSlash(claim.Path), "/")] = true
+	}
+	ignored := func(target string) bool {
+		for _, prefix := range cfg.Links.Ignore {
+			if strings.HasPrefix(target, prefix) || target+"/" == prefix {
+				return true
+			}
+		}
+		return false
+	}
+
+	var broken []builderr.Warning
+	fine := make(map[unique.Handle[links.Link]]bool)
+	for _, page := range pages {
+		for _, h := range page.Links {
+			if fine[h] {
+				continue
+			}
+			link := h.Value()
+			if _, ok := linkOutput(link.Target, outputs); ok || ignored(link.Target) {
+				fine[h] = true
+				continue
+			}
+			_, draft := linkOutput(link.Target, drafts)
+			broken = append(broken, builderr.Warning{
+				Stage:  builderr.StageLinks,
+				Page:   page.Source,
+				URL:    page.URL,
+				Link:   link.Written,
+				Target: link.Target,
+				Draft:  draft,
+			})
+		}
+	}
+	return broken
+}
+
+// addLinkedFrom gives each page in the manifest the URLs of the other pages
+// that link to it, or to one of its aliases or other formats.
+func addLinkedFrom(manifest []manifestPage, pages []links.Page) {
+	outputs := make(map[string]bool)
+	owner := make(map[string]int) // output path → index in manifest
+	own := func(path string, i int) {
+		outputs[path] = true
+		owner[path] = i
+	}
+	for i, p := range manifest {
+		own(output.ComputeOutputPath(p.URL), i)
+		for _, alias := range p.Aliases {
+			own(output.ComputeOutputPath(alias), i)
+		}
+		for _, path := range p.Outputs {
+			own(strings.TrimPrefix(path, "/"), i)
+		}
+	}
+
+	targets := make(map[unique.Handle[links.Link]]int) // -1: not a page
+	for _, page := range pages {                       // by URL, so each list is sorted
+		for _, h := range page.Links {
+			i, ok := targets[h]
+			if !ok {
+				i = -1
+				if path, found := linkOutput(h.Value().Target, outputs); found {
+					i = owner[path]
+				}
+				targets[h] = i
+			}
+			if i < 0 {
+				continue
+			}
+			p := &manifest[i]
+			if n := len(p.LinkedFrom); p.URL != page.URL && (n == 0 || p.LinkedFrom[n-1] != page.URL) {
+				p.LinkedFrom = append(p.LinkedFrom, page.URL)
+			}
+		}
+	}
+}
+
+// draftOutputs returns the output paths the drafts among pages have in alloy
+// dev, for a warning to say that a link's target is one. resolve returns a
+// page's URL. A draft that doesn't resolve is left out: it isn't built, so it
+// can't fail the build.
+func draftOutputs(pages []*content.Page, resolve func(*content.Page) (string, error)) map[string]bool {
+	outputs := make(map[string]bool)
+	for _, page := range pages {
+		if !page.Draft {
+			continue
+		}
+		url, err := resolve(page)
+		if err != nil || !output.ShouldWrite(url) {
+			continue
+		}
+		outputs[output.ComputeOutputPath(url)] = true
+		aliases, _ := permalink.ResolveAliases(page)
+		for _, alias := range aliases {
+			outputs[output.ComputeOutputPath(alias)] = true
+		}
+	}
+	return outputs
+}
+
+// LogBrokenLinks prints a warning for each target of the broken links.
+func LogBrokenLinks(broken []builderr.Warning) {
+	for _, m := range brokenLinkMessages(broken) {
+		log.Printf("warning: %s", m)
+	}
+}
+
+// brokenLinkMessages describes each target of the broken links, with the pages
+// that link to it. /team and /team/ are the same target.
+func brokenLinkMessages(broken []builderr.Warning) []string {
+	type target struct {
+		name  string
+		draft bool
+		pages []string // a line per page
+		last  string   // the URL of the last one
+	}
+	var targets []*target
+	byPath := make(map[string]*target)
+	for _, b := range broken {
+		path := strings.Trim(b.Target, "/")
+		t := byPath[path]
+		if t == nil {
+			t = &target{name: b.Target, draft: b.Draft}
+			byPath[path] = t
+			targets = append(targets, t)
+		}
+		if n := len(t.pages); n > 0 && t.last == b.URL {
+			t.pages[n-1] += ", " + b.Link
+			continue
+		}
+		t.pages = append(t.pages, fmt.Sprintf("\n  %s (%s): %s", b.URL, b.Page, b.Link))
+		t.last = b.URL
+	}
+
+	messages := make([]string, 0, len(targets))
+	for _, t := range targets {
+		name, pages := t.name, "1 page"
+		if t.draft {
+			name += " (a draft)"
+		}
+		if n := len(t.pages); n > 1 {
+			pages = fmt.Sprintf("%d pages", n)
+		}
+		messages = append(messages, fmt.Sprintf("broken link to %s, from %s%s", name, pages, strings.Join(t.pages, "")))
+	}
+	return messages
+}
+
+// brokenLinksError fails a build with --fail-on-broken-links or
+// links.failOnBroken.
+type brokenLinksError struct {
+	broken []builderr.Warning
+}
+
+func (e *brokenLinksError) Error() string {
+	return "the site has broken links:\n" + strings.Join(brokenLinkMessages(e.broken), "\n")
+}
+
+// brokenLinks returns the broken links a build found, whether they failed it
+// or not.
+func brokenLinks(result *BuildResult, err error) []builderr.Warning {
+	var e *brokenLinksError
+	if errors.As(err, &e) {
+		return e.broken
+	}
+	if err != nil || result == nil {
+		return nil
+	}
+	return result.BrokenLinks
+}
