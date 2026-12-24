@@ -60,7 +60,7 @@ func newServeCommand() *cobra.Command {
 			}
 
 			if err := config.Validate(cfg); err != nil {
-				return err
+				return configError(cfg.ProjectRoot, cfg.File, err)
 			}
 			if err := applyBaseURLFlag(cmd, cfg); err != nil {
 				return err
@@ -94,7 +94,7 @@ func newServeCommand() *cobra.Command {
 			copyOrigins := map[string]string{}
 			buildResult, err := pipeline.Build(cfg, pipeline.BuildOptions{Reporter: reporter})
 			if err != nil {
-				return fmt.Errorf("build failed: %w", err)
+				return withDetails(cfg, fmt.Errorf("build failed: %w", err))
 			}
 			if buildResult != nil {
 				outputClaims = buildResult.OutputClaims
@@ -225,6 +225,12 @@ func newServeCommand() *cobra.Command {
 							log.Printf("rebuild complete")
 						}
 					}
+				} else if err := pipeline.CheckOutput(cfg); err != nil {
+					// A copied file can have a value that a source sends in
+					// its headers. A build checks that itself (issue #1559).
+					pipeline.WriteBuildErrors(cfg.ProjectRoot, err)
+					fail(err)
+					return
 				}
 
 				srv.BroadcastReload()
@@ -247,7 +253,7 @@ func newServeCommand() *cobra.Command {
 				if err := srv.Stop(); err != nil {
 					log.Printf("warning: stopping server: %v", err)
 				}
-				return buildErr
+				return withDetails(cfg, buildErr)
 			}
 			if !cfg.Quiet {
 				fmt.Fprintln(cmd.OutOrStdout(), "\nShutting down...")

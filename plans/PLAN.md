@@ -1066,6 +1066,38 @@ GraphQL responses are automatically unwrapped — the `data` envelope is strippe
         Build aborted.
 ```
 
+### Source headers from environment variables (issue #1559)
+
+A `rest` or `graphql` source can send request headers. Secret values come from environment variables, so the config holds only their names:
+
+```yaml
+sources:
+  weather:
+    type: "rest"
+    url: "https://api.example.com/forecast"
+    headers:
+      Authorization: "Bearer ${WEATHER_KEY}"
+    as: "weather"
+```
+
+```sh
+WEATHER_KEY=abc123 alloy build
+```
+
+- **`headers`** is a map of header names to values, on `rest` and `graphql` sources. Without it, nothing changes.
+- **`${NAME}` in a value** is replaced with that environment variable when the request is made. `$${` writes a literal `${`. Alloy doesn't read a `.env` file.
+- **A missing or empty variable** stops `alloy build` and `alloy serve`, before any request, with an error that names the source, the header and the variable. That holds even when the source has a saved copy. **`alloy dev` warns instead,** naming the same three, and leaves that source's data empty, so the rest of the site can be worked on. It does so with `--no-drafts` too. A `${` without a name and a `}` is a mistake in the config, and stops the build.
+- **The value is never shown** in errors, warnings, `--verbose` output or the fetch cache (neither an entry's name nor its contents, issue #1560). That includes messages the service sends, such as a GraphQL error: they show `${NAME}` in its place. The one exception is a value shorter than 8 characters that the service repeats: replacing a value such as `1` everywhere would garble the message. A reply that contains the value isn't cached, and a warning says so, also when the value is short or comes back as a number.
+- **Plugins see `${NAME}`,** not the value, in the config passed to `onConfig`. Templates, QuickJS plugins and WASM plugins still can't read environment variables.
+- **No plain HTTP:** a header with a variable is never sent to an `http://` address, except to `localhost` and loopback addresses. The build stops with an error that names the source and says the address must use `https://`.
+- **Redirects:** on a redirect to another host, Alloy drops all of the source's headers, not only `Authorization` and `Cookie` as Go's client does. Another port counts as another host, and so does a step from `https` to `http`. A `Host` header follows the same rule: a redirect to the same host keeps it.
+- **A 401 or 403 reply** fails the build, as any failed fetch does (issue #1576), and the error gives the status and says that the service refused the credentials.
+- **Requests have a timeout** of 30 seconds, for `rest` as `graphql` already had.
+
+**Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild or recopied file in `alloy dev` and `alloy serve`, Alloy checks every file in the output, pages and copied files alike, on a site with no pages too, for the value of each variable named in `headers`. It looks at the files' names too, and for the value escaped for HTML, JSON or a URL. The check runs before `onBuildComplete`, so a plugin that deploys the site never gets one with a key in it. A match fails the build with a message that names the output file and the variable, never the value: `alloy serve` stops, and `alloy dev` shows a build error. Copying a file there keeps the last rebuild's error on the page. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them. The check can't tell a key from a common word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. A value that isn't secret goes straight in the config.
+
+Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
+
 ### Plugin Sources
 
 For anything beyond a simple single-request fetch — paginated APIs, authenticated endpoints, databases, CMS adapters — use `type: "plugin"`. The plugin registers a source handler and owns the full data acquisition lifecycle.
@@ -1606,6 +1638,47 @@ Errors are treated differently depending on the mode. The core principle: **`all
         Server stopped.
 ```
 
+### Structured build errors (issue #1542)
+
+A build error keeps what's known about the failure as it goes up the pipeline, instead of being flattened into a string. It holds:
+
+- **`file`**: the file that failed, from the project root with forward slashes: a layout, a content file, a data file or a plugin.
+- **`line`**: the line in that file, where it's known. A content file's line counts from the top of the file, front matter included. A YAML error's line comes from the YAML parser, offset by the front matter's opening `---`.
+- **`page`**: the page being built, by its source file, where there is one. A layout that fails names the page it was rendering.
+- **`markup`**: the failing line as written, read from `file` at `line` and trimmed. Render errors get it too, so no change to the Liquid fork is needed for it.
+- **`stage`**: `config` (the config file, with it as `file`), `content` (front matter and content discovery), `data` (data files), `hook` (a plugin hook, which also sets **`hook`**, such as `onPagesReady`) or `render` (templates, filters and shortcodes).
+- **`message`**: the error's message, exactly as today. The type wraps with `%w` / `Unwrap`, so `err.Error()` doesn't change, and scripts and tests that match on it keep working.
+
+**First, it covers:** Liquid syntax and render errors in layouts and content, filter and shortcode errors (`PluginCallError`), front matter and data file parse errors, and plugin hook errors.
+
+**A build still stops at its first error,** as today.
+
+**In the terminal,** `alloy build`, `alloy serve` and `alloy dev` print the message as before, then what's known on its own lines:
+
+```
+Error: rendering layout /site/layouts/post.liquid: liquid render error in /site/layouts/post.liquid: Liquid error: divided by 0
+  file:   layouts/post.liquid:12
+  page:   content/blog/hello.md
+  markup: {{ page.views | divided_by: 0 }}
+```
+
+**In `alloy dev`'s overlay,** `BuildError` gets `FilePath`, `Line` and `Snippet` from the error, and the overlay also names the page.
+
+**For tools,** Alloy writes `.alloy/build-errors.json` after every build and every `alloy dev` rebuild, through a temporary file and a rename:
+
+```json
+{
+  "version": 1,
+  "errors": [
+    { "stage": "render", "message": "…", "file": "layouts/post.liquid", "line": 12, "page": "content/blog/hello.md", "markup": "{{ page.views | divided_by: 0 }}" }
+  ]
+}
+```
+
+An empty `errors` list means the build passed. So a config error, which stops `alloy build` before the pipeline, is written too: the config file can't be parsed, or a value in it is invalid. With no config file there's no project to write to, so nothing is written. It's a list so it can hold more later, such as #1543's data provenance; today it has at most one error. Fields that aren't known are left out. The format is stable, like `.alloy/page-manifest.json` (issue #1557).
+
+Docs: the error output and `.alloy/build-errors.json` in the CLI docs, and a row in the `.alloy/` table. A `minor` changeset.
+
 ### Incremental Builds — Dev Mode Only
 
 Incremental builds are exclusive to `alloy dev` (dev mode). `alloy build` and `alloy serve` always do a **full clean rebuild** — every page is rendered, every file is written. This ensures CI/CD and production preview produce deterministic, complete output.
@@ -2034,6 +2107,8 @@ When `render: false`, the taxonomy data is still built and available in template
 
 Duplicate term slugs are not an error when `render: false` — since no pages are generated, there are no output path conflicts.
 
+**Terms with the same slug (issue #1623).** Two terms with the same slug, such as `C++` and `C` (both `c`), claim the same page, so they stop the build. Terms whose slugs only start the same way don't: `java` and `javascript`, `go` and `golang`, or `CSS` and `CSS Grid` each get their own page. Before #1623, those stopped the build too, with `taxonomy "tags" has duplicate term slugs: [java]`. A `patch` changeset.
+
 **Customized declaration:**
 
 ```yaml
@@ -2141,6 +2216,8 @@ Paginated pages additionally receive:
 ```
 
 The `pagination` and `as` variables are only present on pages with a `pagination` front matter block. Non-paginated pages do not receive them. The `as` variable name is user-defined (e.g., `as: articles` → `{{ articles }}`) and provides a convenient top-level alias for `pagination.items`.
+
+**site.pages in a multi-language build (issue #1573).** `site.pages` is the same list in every language: the content pages of every language, and no taxonomy pages, as on a single-language site. Before, a later language's `site.pages` also listed the taxonomy pages of the languages built before it: with `en` as root and `fr`, the `fr` pages listed the English `/tags/` and `/tags/news/`, and no language listed `/fr/tags/`. A `patch` changeset.
 
 ### `site.pages` is built only when a template reads it (issue #1360)
 

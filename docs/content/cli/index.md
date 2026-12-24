@@ -275,6 +275,59 @@ Suppresses all output except errors. Exit code communicates success or failure.
 [alloy] Built 33 pages in 52ms
 ```
 
+## Build errors
+
+An error names the file and line that failed, the page being built and the failing markup, each where it's known:
+
+{% raw %}
+```text
+Error: template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0
+  file:   content/blog/hello.md:9
+  page:   content/blog/hello.md
+  markup: Views per day: {{ page.views | divided_by: 0 }}
+```
+{% endraw %}
+
+In a content file, lines count from the top of the file, front matter included. `alloy build`, `alloy serve` and `alloy dev` all print these details, and `alloy dev` shows them in the browser too.
+
+### For editors and CI
+
+Every build, and every rebuild in `alloy dev`, also writes `.alloy/build-errors.json`, so a tool doesn't have to read the terminal output:
+
+{% raw %}
+```json
+{
+  "version": 1,
+  "errors": [
+    {
+      "stage": "render",
+      "message": "template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0",
+      "file": "content/blog/hello.md",
+      "line": 9,
+      "page": "content/blog/hello.md",
+      "markup": "Views per day: {{ page.views | divided_by: 0 }}"
+    }
+  ]
+}
+```
+{% endraw %}
+
+`errors` is empty when the build passed. A build stops at its first error, so there's usually one.
+
+| Field | Description |
+|---|---|
+| `message` | The error, as in the terminal. |
+| `stage` | What failed: `config`, `content` (front matter), `data` (data files), `hook` (a plugin hook) or `render` (templates, filters and shortcodes). |
+| `hook` | The hook that failed, such as `onPagesReady`. |
+| `file`, `line` | The file that failed, from the project root with forward slashes, and the line in it. For a hook, `file` is the plugin's. |
+| `page` | The content file of the page being built. |
+| `markup` | The line that failed. |
+
+- Only `message` is always there. The others are left out when they aren't known.
+- Warnings aren't listed.
+- A plugin's error is written as is, so keep keys, and replies from a service that could repeat one, out of it.
+- The format is stable: `version` goes up if a change could break a tool that reads it.
+
 ## Exit codes
 
 - **Exit 0** -- command completed successfully

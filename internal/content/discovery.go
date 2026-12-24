@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/zeroedin/alloy/internal/builderr"
 )
 
 // Discover walks the content directory and returns all content pages.
@@ -164,7 +166,12 @@ func discoverInternal(contentDir string, formats []string, collectPassthrough bo
 
 		page, err := BuildPage(e.rel, raw)
 		if err != nil {
-			return nil, nil, fmt.Errorf("content discovery error: %s: %w", contentDir, err)
+			return nil, nil, fmt.Errorf("content discovery error: %s: %w", contentDir, &builderr.Error{
+				Stage: builderr.StageContent,
+				File:  e.path,
+				Page:  e.path,
+				Err:   err,
+			})
 		}
 
 		page.SourcePath = e.path
