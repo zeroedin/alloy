@@ -563,7 +563,7 @@ Three developer steps, each its own PR into `feature/remove-gotemplate`. D3 can 
 
 ### 4B-1: Where a failing value came from (issue #1543)
 
-A failed build names the source of each `page.…`, `site.…` and pagination value on the failing line: the file and line, or the plugin and hook. Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/value_sources_test.go` (all 9 fail before the change). They run the real binary and read `values` from `.alloy/build-errors.json`, so they need #1542: merge `main` into this branch once #1542 is in. They cover:
+A failed build names the source of each `page.…`, `site.…` and pagination value on the failing line: the file and line, or the plugin and hook. Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/value_sources_test.go` (all 9 fail before the change). They run the real binary and read `values` from `.alloy/build-errors.json`, which #1542 added. They cover:
 - a `_data.yaml` value with its line, and front matter winning over `_data.yaml`;
 - a global data file, and a list item by index;
 - a TOML data file, named by file only;
