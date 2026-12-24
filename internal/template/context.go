@@ -3,6 +3,7 @@ package template
 import (
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/pagination"
+	"github.com/zeroedin/alloy/internal/permalink"
 )
 
 // TemplateContext is the complete context object passed to templates during rendering.
@@ -81,7 +82,13 @@ func BuildTemplateContext(page *content.Page, siteData map[string]interface{}, a
 	ctx.Page.URL = page.URL
 	ctx.Page.Collection = page.Collection
 	ctx.Page.FrontMatter = page.FrontMatter
+	// A page made during the build, such as a paginated or a taxonomy
+	// page, has no slug yet: work it out as the :slug token does (issue
+	// #1569).
 	ctx.Page.Slug = page.Slug
+	if ctx.Page.Slug == "" {
+		ctx.Page.Slug = permalink.ResolveSlug(page)
+	}
 	ctx.Page.TOC = page.TOC
 	if !page.Date.IsZero() {
 		ctx.Page.Date = page.Date
@@ -142,7 +149,9 @@ func (tc *TemplateContext) ToMap() map[string]interface{} {
 	if tc.Page.Collection != "" {
 		pageCtx["collection"] = tc.Page.Collection
 	}
-	if tc.Page.Slug != "" {
+	// A front matter slug wins: a content hook can change it after the
+	// page's slug was worked out.
+	if s, _ := pageCtx["slug"].(string); s == "" && tc.Page.Slug != "" {
 		pageCtx["slug"] = tc.Page.Slug
 	}
 	if tc.Content != "" {
