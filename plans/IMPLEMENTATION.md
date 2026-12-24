@@ -594,6 +594,26 @@ No throwaway was tried. Where to look:
 - **Writing:** write to a temporary file in `.alloy/` and `os.Rename` it over `page-manifest.json`, only after the build succeeds. Encode with sorted pages, and leave `aliases`, `outputs` and `lang` out when empty (`omitempty`). `source` is never empty: for a taxonomy page, record the layout path that layout resolution chose; for a page a plugin added in `onPagesReady`, record which plugin's hook added it (compare the pages before and after each plugin's hook) and use that plugin's file.
 - A `minor` changeset.
 
+### 4D-2: Structured build errors (issue #1542)
+
+A build error keeps its file, line, page, markup and stage up through the pipeline, prints them in the terminal and the `alloy dev` overlay, and is written to `.alloy/build-errors.json` after every build and rebuild. Spec: PLAN.md → "Structured build errors (issue #1542)". Tests: `test/integration/build_errors_test.go` (all 10 fail before the change, since the file isn't written). Two cover a config error, an invalid value and a file that can't be parsed: `alloy build` stops in `cmd/build.go`, before `Build()`, so it must write the file there. The tests run the real binary and cover:
+- a render error and a syntax error in a layout (file, line 3, page, markup);
+- a content file's line counted from the top of the file;
+- bad front matter (line 4), a bad data file (line 2) and a plugin hook error;
+- an empty list on success;
+- `alloy dev`'s overlay and the file emptied after a fix.
+
+I checked today's messages for each failure: each already has the fact, but flattened with absolute paths, and render errors have no line.
+
+No throwaway was tried. Where to look:
+- **Liquid:** `internal/template/liquid.go` wraps parse and render errors with `fmt.Errorf("...: %s", err.Error())`, and `RenderTemplate` with `"%s: %s"`, which loses the `*liquid.Error`. Keep it with `%w`, or build the new type there. `liquid.Error` has `TemplateName`, `LineNumber` and `MarkupContext`. The fork's `Context` sets `LineNumber` on render errors (`liquid/context.go`). Check it's set for a template parsed with line numbers; if it isn't, the fork (`zeroedin/liquidgo`) can change.
+- **The page:** `renderPages` (`internal/pipeline/render.go`) knows `page.RelPath` when a layout fails, and layouts are read and parsed there (`reading layout`, `parsing layout`).
+- **Content lines:** markdown already renders with `page.BodyLine`. Add the same offset to a line from the content's Liquid.
+- **Front matter and data:** yaml.v3 errors carry `line N`. Front matter adds 1 for the opening `---`. The front matter parse is in content discovery, and the data files are in `internal/data/loader.go`.
+- **Hooks:** `plugin hook onPagesReady: hook "onPagesReady": Error: boom` comes from the hook runner, which knows the plugin's file.
+- **Output:** `cmd/build.go`, `cmd/serve.go` and `cmd/dev.go` print the extra lines. `cmd/dev.go` fills `server.BuildError` (and a page field for the overlay). Write `.alloy/build-errors.json` from the pipeline or the commands after each build, through a temporary file and a rename.
+- A `minor` changeset.
+
 ### 4D: `internal/pipeline` — 38 tests
 **File**: `internal/pipeline/build.go`
 

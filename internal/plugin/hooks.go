@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/ordered"
 )
 
@@ -138,6 +139,17 @@ func (r *HookRegistry) addWarning(msg string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.warnings = append(r.warnings, msg)
+}
+
+// failed adds the event and the file of the plugin that registered h to err,
+// an error from h.
+func (h priorityHook) failed(event HookName, err error) error {
+	return &builderr.Error{
+		Stage: builderr.StageHook,
+		Hook:  string(event),
+		File:  h.file,
+		Err:   err,
+	}
 }
 
 // HasHooks returns true if any hooks are registered for the given event.
@@ -441,11 +453,11 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 			continue
 		}
 		if res.err != nil {
-			return nil, res.err
+			return nil, h.failed(event, res.err)
 		}
 		if validate != nil {
 			if err := validate(h.source, 0, res.val); err != nil {
-				return nil, err
+				return nil, h.failed(event, err)
 			}
 		}
 		if cc.has {
@@ -534,10 +546,10 @@ func (r *HookRegistry) RunEachWithTimeout(event HookName,
 			continue
 		}
 		if res.err != nil {
-			return res.err
+			return h.failed(event, res.err)
 		}
 		if err := resultFn(i, h.scope, res.val); err != nil {
-			return err
+			return h.failed(event, err)
 		}
 	}
 	return nil
@@ -612,18 +624,18 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 				continue
 			}
 			if res.err != nil {
-				return nil, res.err
+				return nil, h.failed(event, res.err)
 			}
 			if len(res.val) != itemCount {
-				return nil, fmt.Errorf("batch hook %s returned %d results for %d inputs",
-					string(event), len(res.val), itemCount)
+				return nil, h.failed(event, fmt.Errorf("batch hook %s returned %d results for %d inputs",
+					string(event), len(res.val), itemCount))
 			}
 			// Every item, not a sample: the malformed return may be any
 			// page in the batch, and the error must name that page.
 			if validate != nil {
 				for i, v := range res.val {
 					if err := validate(h.source, i, v); err != nil {
-						return nil, err
+						return nil, h.failed(event, err)
 					}
 				}
 			}
@@ -659,11 +671,11 @@ func (r *HookRegistry) RunBatchWithProgressValidated(event HookName, payloads []
 						string(event), j, r.timeout))
 				} else {
 					if res.err != nil {
-						return nil, fmt.Errorf("%s item %d: %w", string(event), j, res.err)
+						return nil, h.failed(event, fmt.Errorf("%s item %d: %w", string(event), j, res.err))
 					}
 					if validate != nil {
 						if err := validate(h.source, j, res.val); err != nil {
-							return nil, err
+							return nil, h.failed(event, err)
 						}
 					}
 					if contexts[j].has {

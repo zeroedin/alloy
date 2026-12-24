@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/ordered"
@@ -432,7 +433,7 @@ func fireContentTransformedHooks(pages []*content.Page, hooks *plugin.HookRegist
 		validate := hookReturnValidator(wantsHTML, func(int) *content.Page { return page })
 		result, err := hooks.RunWithTimeoutValidated(plugin.OnContentTransformed, payload, validate)
 		if err != nil {
-			return fmt.Errorf("plugin hook onContentTransformed (%s): %w", page.RelPath, err)
+			return &builderr.Error{Page: pageFile(page), Err: fmt.Errorf("plugin hook onContentTransformed (%s): %w", page.RelPath, err)}
 		}
 
 		if modified, ok := toGoMap(result); ok {
@@ -923,7 +924,7 @@ func dispatchPostRenderHooks(
 					},
 				)
 				if hookErr != nil {
-					if err := handleErr(fmt.Errorf("plugin hook onFormatRendered (%s, %s): %w", page.RelPath, format, hookErr)); err != nil {
+					if err := handleErr(&builderr.Error{Page: pageFile(page), Err: fmt.Errorf("plugin hook onFormatRendered (%s, %s): %w", page.RelPath, format, hookErr)}); err != nil {
 						return err
 					}
 				}

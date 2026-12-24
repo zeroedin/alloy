@@ -1638,6 +1638,47 @@ Errors are treated differently depending on the mode. The core principle: **`all
         Server stopped.
 ```
 
+### Structured build errors (issue #1542)
+
+A build error keeps what's known about the failure as it goes up the pipeline, instead of being flattened into a string. It holds:
+
+- **`file`**: the file that failed, from the project root with forward slashes: a layout, a content file, a data file or a plugin.
+- **`line`**: the line in that file, where it's known. A content file's line counts from the top of the file, front matter included. A YAML error's line comes from the YAML parser, offset by the front matter's opening `---`.
+- **`page`**: the page being built, by its source file, where there is one. A layout that fails names the page it was rendering.
+- **`markup`**: the failing line as written, read from `file` at `line` and trimmed. Render errors get it too, so no change to the Liquid fork is needed for it.
+- **`stage`**: `config` (the config file, with it as `file`), `content` (front matter and content discovery), `data` (data files), `hook` (a plugin hook, which also sets **`hook`**, such as `onPagesReady`) or `render` (templates, filters and shortcodes).
+- **`message`**: the error's message, exactly as today. The type wraps with `%w` / `Unwrap`, so `err.Error()` doesn't change, and scripts and tests that match on it keep working.
+
+**First, it covers:** Liquid syntax and render errors in layouts and content, filter and shortcode errors (`PluginCallError`), front matter and data file parse errors, and plugin hook errors.
+
+**A build still stops at its first error,** as today.
+
+**In the terminal,** `alloy build`, `alloy serve` and `alloy dev` print the message as before, then what's known on its own lines:
+
+```
+Error: rendering layout /site/layouts/post.liquid: liquid render error in /site/layouts/post.liquid: Liquid error: divided by 0
+  file:   layouts/post.liquid:12
+  page:   content/blog/hello.md
+  markup: {{ page.views | divided_by: 0 }}
+```
+
+**In `alloy dev`'s overlay,** `BuildError` gets `FilePath`, `Line` and `Snippet` from the error, and the overlay also names the page.
+
+**For tools,** Alloy writes `.alloy/build-errors.json` after every build and every `alloy dev` rebuild, through a temporary file and a rename:
+
+```json
+{
+  "version": 1,
+  "errors": [
+    { "stage": "render", "message": "…", "file": "layouts/post.liquid", "line": 12, "page": "content/blog/hello.md", "markup": "{{ page.views | divided_by: 0 }}" }
+  ]
+}
+```
+
+An empty `errors` list means the build passed. So a config error, which stops `alloy build` before the pipeline, is written too: the config file can't be parsed, or a value in it is invalid. With no config file there's no project to write to, so nothing is written. It's a list so it can hold more later, such as #1543's data provenance; today it has at most one error. Fields that aren't known are left out. The format is stable, like `.alloy/page-manifest.json` (issue #1557).
+
+Docs: the error output and `.alloy/build-errors.json` in the CLI docs, and a row in the `.alloy/` table. A `minor` changeset.
+
 ### Incremental Builds — Dev Mode Only
 
 Incremental builds are exclusive to `alloy dev` (dev mode). `alloy build` and `alloy serve` always do a **full clean rebuild** — every page is rendered, every file is written. This ensures CI/CD and production preview produce deterministic, complete output.
