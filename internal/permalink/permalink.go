@@ -212,7 +212,7 @@ func ResolveSlug(page *content.Page) string {
 	if page.Slug != "" {
 		return page.Slug
 	}
-	if s, ok := page.FrontMatter["slug"].(string); ok && s != "" {
+	if s := content.SlugText(page.FrontMatter["slug"]); s != "" {
 		return s
 	}
 
