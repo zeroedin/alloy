@@ -23,7 +23,34 @@ Both `title` and `baseURL` are required. Other fields default to sensible values
 | `title` | string | — (required) | Site title. Available in templates as `site.title`. |
 | `baseURL` | string | — (required) | Full URL including protocol. Used by the `url` and `absolute_url` filters and sitemap generation. [`--base-url`](/cli/#--base-url-flag) overrides it for one run. |
 | `language` | string | `"en"` | Default site language code. Available as `site.language`. |
+| `timezone` | string | `"UTC"` | The site's time zone, as an IANA name such as `America/Los_Angeles`. See below. |
 | `updateCheck` | boolean | `false` | Check for newer Alloy versions when `alloy dev` or `alloy serve` starts. See below. |
+
+### `timezone`
+
+Sets the time zone Alloy reads and shows dates in:
+
+```yaml
+timezone: America/Los_Angeles
+```
+
+- **Reading:** a date without an offset, such as `2026-05-01` or `2026-05-01 09:00:00`, means that time in the site's zone. That holds for front matter, data files, `_data.yaml`, and a date string given to the `date` filter. A date with an offset, such as `2026-05-02T05:00:00Z`, keeps its exact moment.
+- **Showing:** every date is shown in the site's zone: the [`date` filter](/templates/filters/#date-filter), `"now"`, and the `:year`, `:month` and `:day` [permalink tokens](/content/permalinks/).
+
+For a page that shows `{{ page.date | date: "%B %-d, %Y %H:%M %Z" }}`:
+
+| Front matter | Without `timezone` | With `timezone: America/Los_Angeles` |
+|---|---|---|
+| `date: 2026-05-01` | May 1, 2026 00:00 UTC | May 1, 2026 00:00 PDT |
+| `date: 2026-05-02T05:00:00Z` | May 2, 2026 05:00 UTC | May 1, 2026 22:00 PDT |
+
+If you add `timezone` to an existing site, its dates without an offset move to the new zone. A `publishDate` or `expiryDate` then takes effect at that time in your zone. A date near midnight can move to another day, on the page and in a URL built from `:year`, `:month` and `:day`.
+
+An unknown zone fails the build:
+
+```text
+Error: validation error: timezone: unknown time zone "America/Las_Angeles"
+```
 
 ### `updateCheck`
 
@@ -346,6 +373,7 @@ ssr:
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
+timezone: "America/Los_Angeles"
 updateCheck: true
 
 build:
