@@ -2056,6 +2056,8 @@ When `render: false`, the taxonomy data is still built and available in template
 
 Duplicate term slugs are not an error when `render: false` — since no pages are generated, there are no output path conflicts.
 
+**Terms with the same slug (issue #1623).** Two terms with the same slug, such as `C++` and `C` (both `c`), claim the same page, so they stop the build. Terms whose slugs only start the same way don't: `java` and `javascript`, `go` and `golang`, or `CSS` and `CSS Grid` each get their own page. Before #1623, those stopped the build too, with `taxonomy "tags" has duplicate term slugs: [java]`. A `patch` changeset.
+
 **Customized declaration:**
 
 ```yaml
