@@ -571,7 +571,7 @@ Three developer steps, each its own PR into `feature/remove-gotemplate`. D3 can 
 
 ### 4D-2: Structured build errors (issue #1542)
 
-A build error keeps its file, line, page, markup and stage up through the pipeline, prints them in the terminal and the `alloy dev` overlay, and is written to `.alloy/build-errors.json` after every build and rebuild. Spec: PLAN.md → "Structured build errors (issue #1542)". Tests: `test/integration/build_errors_test.go` (all 8 fail before the change, since the file isn't written). They run the real binary and cover:
+A build error keeps its file, line, page, markup and stage up through the pipeline, prints them in the terminal and the `alloy dev` overlay, and is written to `.alloy/build-errors.json` after every build and rebuild. Spec: PLAN.md → "Structured build errors (issue #1542)". Tests: `test/integration/build_errors_test.go` (all 10 fail before the change, since the file isn't written). Two cover a config error, an invalid value and a file that can't be parsed: `alloy build` stops in `cmd/build.go`, before `Build()`, so it must write the file there. The tests run the real binary and cover:
 - a render error and a syntax error in a layout (file, line 3, page, markup);
 - a content file's line counted from the top of the file;
 - bad front matter (line 4), a bad data file (line 2) and a plugin hook error;
