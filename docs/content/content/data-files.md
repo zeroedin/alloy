@@ -303,7 +303,7 @@ A failed response is never saved, and a saved copy that is too old isn't used in
 - `alloy serve` doesn't start, and a running one stops at the next rebuild that fetches the source.
 - `alloy dev` keeps running and shows the error in the browser. Once the source is back, the next file change builds the site.
 
-A source with a copy that isn't too old isn't fetched, so it doesn't fail.
+A source with a copy that isn't too old doesn't fail, because it isn't fetched, unless you pass `--refetch`.
 
 To build the site without the data, use a [plugin source](/plugins/node/#data-source-plugins) that catches the error and returns a fallback.
 
