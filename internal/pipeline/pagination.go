@@ -123,9 +123,18 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				}
 				vp.FrontMatter["_paginationData"] = converted
 			}
-			// Each page gets its slug from its own front matter, once it's
-			// interpolated, so lists of pages have it (issue #1569).
-			vp.Slug = permalink.ResolveSlug(vp)
+			// Each page gets its slug, so lists of pages have it (issue
+			// #1569). A page for one item has its front matter interpolated
+			// for that item, so its slug comes from there. Any other page
+			// keeps the slug its source page's URL used.
+			switch {
+			case perPage == 1 && len(pctx.Items) == 1:
+				vp.Slug = permalink.ResolveSlug(vp)
+			case page.Slug != "":
+				vp.Slug = page.Slug
+			default:
+				vp.Slug = permalink.ResolveSlug(vp)
+			}
 			// Keep the page's own summary, as rendered for this item, so page
 			// lists show it like the page's own context does (issue #1267).
 			if page.Summary != "" {
