@@ -1485,7 +1485,7 @@ Before #1624, a site with one root language was always built as if it had no `la
 
 A `minor` changeset with a migration note, since URLs change: `/en/about/` becomes `/about/`. To keep the old URLs, remove `languages`: the site was built as if it wasn't there. Removing only `root: true` isn't enough, since it moves the tag pages, a `404.html` and every page with its own `permalink` under `/en/`. Pages outside the language's folder aren't built anymore, so move them into it.
 
-This needs #1655 first. Without it, a file next to a page, such as `content/en/blog/pic.png`, stops the build.
+A file next to a page moves with it: `content/en/blog/pic.png` goes to `/blog/pic.png` (see "Files next to pages (issue #1655)").
 
 ### Data Cascade Integration
 

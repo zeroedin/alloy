@@ -39,8 +39,8 @@ var _ = Describe("One language with root: true (issue #1624)", func() {
 			"<p>blog: {% for p in collections.blog %}{{ p.url }};{% endfor %}</p>\n"
 	)
 
-	// build builds a site whose pages are in dir, and returns its HTML files
-	// and its page manifest.
+	// build builds a site whose pages are in dir, and returns its HTML and
+	// text files, and its page manifest.
 	build := func(config, dir string) map[string]string {
 		GinkgoHelper()
 		root := GinkgoT().TempDir()
@@ -60,6 +60,7 @@ var _ = Describe("One language with root: true (issue #1624)", func() {
 		write(dir+"/blog/post.md", page("Post", ""))
 		write(dir+"/docs/_data.yaml", "permalink: \"/guide/:slug/\"\n")
 		write(dir+"/docs/start.md", page("Start", ""))
+		write(dir+"/blog/pic.txt", "a picture")
 
 		cmd := exec.Command(binary, "build")
 		cmd.Dir = root
@@ -73,7 +74,7 @@ var _ = Describe("One language with root: true (issue #1624)", func() {
 			files[rel] = string(b)
 		}
 		Expect(filepath.WalkDir(filepath.Join(root, "_site"), func(path string, d fs.DirEntry, err error) error {
-			if err == nil && filepath.Ext(path) == ".html" {
+			if ext := filepath.Ext(path); err == nil && (ext == ".html" || ext == ".txt") {
 				rel, _ := filepath.Rel(root, path)
 				read(filepath.ToSlash(rel))
 			}
@@ -90,6 +91,12 @@ var _ = Describe("One language with root: true (issue #1624)", func() {
 		Expect(files).To(HaveKey("_site/about/index.html"))
 		Expect(files).To(HaveKey("_site/blog/post/index.html"))
 		Expect(files).NotTo(HaveKey("_site/en/about/index.html"))
+	})
+
+	It("copies a file next to a page to where the page goes", func() {
+		files := build(config+root, "content/en")
+		Expect(files).To(HaveKeyWithValue("_site/blog/pic.txt", "a picture"))
+		Expect(files).NotTo(HaveKey("_site/en/blog/pic.txt"))
 	})
 
 	It("gives templates the language", func() {
