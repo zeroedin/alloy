@@ -1477,6 +1477,12 @@ When building for a specific language, the active language's config block popula
 
 **Language-specific `_data.yaml` cascade (issue #914)**: Each language's content tree has its own `_data.yaml` cascade — `content/en/blog/_data.yaml` and `content/fr/blog/_data.yaml` are independent entries. `LoadDirectoryCascade` loads the entire `content/` tree, so cascade keys include the language prefix (e.g., `content/es/blog/`). The pipeline must use the full language-prefixed `RelPath` (e.g., `es/blog/my-post.md`) when looking up cascade data via `FindCascadeData`, even though permalink resolution uses the stripped `RelPath` (e.g., `blog/my-post.md`) to avoid URL doubling. This applies to permalink patterns, layouts, and any other cascade data in language-specific `_data.yaml` files.
 
+**One page per item (issue #1658).** With `perPage: 1` and a `permalink` template, each page gets its language's prefix, as every other permalink does: `permalink: "/team/{{ member.slug }}/"` in `content/fr/team.md` gives `/fr/team/a/`. So do `pagination.first`, `previousPage` and `nextPage`. A root language has no prefix, so its URLs don't change.
+
+Before #1658, the prefix was missing, and the same page in two languages stopped the build with a path conflict.
+
+A `minor` changeset with a migration note, since URLs change: `/team/a/` becomes `/fr/team/a/`. A permalink that has the prefix written in it, such as `/fr/team/{{ member.slug }}/`, gets it twice, so remove it there.
+
 This happens at step 7 (data cascade assembly). By the time templates render, language data is in the context like any other site data. No special translation layer — just a map lookup.
 
 ### Layouts — Shared, Not Duplicated
