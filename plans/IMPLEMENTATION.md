@@ -1438,6 +1438,8 @@ At this point, `alloy build` works end-to-end on test fixtures.
 - Plugin source handler registration, invocation, error propagation, reset/cleanup (issue #979)
 - Plugin source caching contract (issue #1044, 4 tests — cache round-trip preserves plugin source data, --refetch bypasses cache, cache populated after first fetch, failed fetch does not populate cache)
 
+- **A source that fails to fetch fails the build (issue #1576)**: in `Build()`, a `rest` or `graphql` fetch error returns `fmt.Errorf("source %q: %w", name, err)`, as the `plugin` case does, and nothing is saved to the cache. `fetch.UnwrapGraphQLData` returns an error that carries each `errors[].message` when the response's `errors` array isn't empty. Spec: PLAN.md → "A source that fails to fetch fails the build (issue #1576)". Tests: `test/integration/source_errors_test.go` (6 fail before the change). They run the real binary against a stand-in server: a `rest` 500, a `graphql` response with errors and no data, one with errors and part of the data, one with errors and an HTTP 400, an unknown `type` (`rset`, where `Build()` warned and went on), and, with `cache: 3600`, a failed response that isn't cached. A throwaway with those two changes passed all 4 and `go test -race ./...`, on `main` and merged with #1575 (all #1560 specs pass too).
+
 #### Source pipeline wiring (issue #107)
 
 After `loadSiteData()` loads local data files, the pipeline must iterate `cfg.Sources` and fetch/cache each source before template rendering:
