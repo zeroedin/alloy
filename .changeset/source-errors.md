@@ -12,7 +12,7 @@ A GraphQL response with an `errors` array fails the build too, even when it also
 
 **Migration:** a build that passed with a failing source now fails. The error names the source to fix. While a source is down:
 
-- `alloy serve` doesn't start. A running `alloy serve` fetches its sources again on each rebuild, so it stops with the error the next time a file changes. Start it again once the source is back.
+- `alloy serve` doesn't start. A running `alloy serve` fetches its sources again on each rebuild, so it exits with status 1 the next time you change a content, layout, data, component or plugin file. Start it again once the source is back.
 - `alloy dev` starts, but shows the error instead of the site. Once the source is back, the next file change builds the site.
 
 If your site should still build without the data, fetch it in a [plugin source](https://alloyssg.dev/plugins/node/#data-source-plugins) that catches the error:
