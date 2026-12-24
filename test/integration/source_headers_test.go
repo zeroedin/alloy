@@ -51,7 +51,9 @@ func newHeaderServer(handle func(w http.ResponseWriter, r *http.Request)) *heade
 	s := &headerServer{seen: map[string][]http.Header{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		s.seen[r.URL.Path] = append(s.seen[r.URL.Path], r.Header.Clone())
+		got := r.Header.Clone()
+		got.Set("Host", r.Host) // net/http takes it out of the headers
+		s.seen[r.URL.Path] = append(s.seen[r.URL.Path], got)
 		s.mu.Unlock()
 		handle(w, r)
 	}))
@@ -83,6 +85,8 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 			switch r.URL.Path {
 			case "/echo.json": // a service that sends the key back
 				json.NewEncoder(w).Encode(map[string]string{"echo": r.Header.Get("X-Api-Key")})
+			case "/echo-number.json": // a service that sends the key back as a number
+				fmt.Fprintf(w, `{"echo": %s}`, r.Header.Get("X-Api-Key"))
 			case "/refused.json":
 				w.WriteHeader(http.StatusUnauthorized)
 			case "/broken.json":
@@ -240,6 +244,32 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 			dropsOnRedirect("127.0.0.1")
 		})
 
+		// Go's client keeps a Host header on some redirects and not on others.
+		It("keeps a Host header only on a redirect to the same host", func() {
+			port := api.Listener.Addr().(*net.TCPAddr).Port
+			fetched := func(location string) http.Header {
+				GinkgoHelper()
+				mover := newHeaderServer(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/moved.json" {
+						http.Redirect(w, r, location, http.StatusFound)
+						return
+					}
+					fmt.Fprint(w, `{"t": "ok"}`)
+				})
+				DeferCleanup(mover.Close)
+				root := newSite(rest("weather", mover.URL+"/moved.json", map[string]string{"Host": "tenant.example"}, ""), "Home")
+				out, err := build(root, nil)
+				Expect(err).NotTo(HaveOccurred(), out)
+				Expect(mover.headers("/moved.json")[0].Get("Host")).To(Equal("tenant.example"))
+				got := append(mover.headers("/w.json"), api.headers("/w.json")...)
+				Expect(got).To(HaveLen(1), "the redirect is followed")
+				return got[0]
+			}
+
+			Expect(fetched("/w.json").Get("Host")).To(Equal("tenant.example"))
+			Expect(fetched(fmt.Sprintf("//localhost:%d/w.json", port)).Get("Host")).To(Equal(fmt.Sprintf("localhost:%d", port)))
+		})
+
 		It("refuses to send a variable to a plain http address", func() {
 			root := newSite(rest("weather", "http://api.example.invalid/w.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
 			out, err := build(root, key)
@@ -324,6 +354,22 @@ var _ = Describe("Headers on rest and graphql sources, from environment variable
 		})
 
 		// A failed fetch stops the build (issue #1576).
+		// The cache would keep the value on disk. A value that's too short to
+		// look for in the output, or that comes back as a number, counts too.
+		DescribeTable("doesn't cache a reply that repeats the value", func(path, value string) {
+			root := newSite(rest("svc", api.URL+path, map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, "    cache: 3600\n"), "Home")
+			out, err := build(root, map[string]string{"ALLOY_TEST_KEY": value})
+			Expect(err).NotTo(HaveOccurred(), out)
+
+			Expect(out).To(MatchRegexp(`warning.*svc.*ALLOY_TEST_KEY`))
+			Expect(out).NotTo(ContainSubstring(value))
+			Expect(filepath.Glob(filepath.Join(root, ".alloy", "fetch-cache", "*"))).To(BeEmpty())
+		},
+			Entry("as text", "/echo.json", secret),
+			Entry("as a short text", "/echo.json", "k7#q"),
+			Entry("as a number", "/echo-number.json", "482913650174"),
+		)
+
 		It("never shows the value when a fetch fails", func() {
 			root := newSite(rest("broken", api.URL+"/broken.json", map[string]string{"Authorization": "Bearer ${ALLOY_TEST_KEY}"}, ""), "Home")
 			out, err := build(root, key, "--verbose")
@@ -394,6 +440,17 @@ export default function(alloy) {
 			Expect(out).NotTo(ContainSubstring(secret))
 		})
 
+		It("checks copied files on a site with no pages", func() {
+			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			Expect(os.Remove(filepath.Join(root, "content", "index.md"))).To(Succeed())
+			write(root, "static/keys.txt", "key="+secret+"\n")
+			out, err := build(root, key)
+
+			Expect(err).To(HaveOccurred())
+			Expect(out).To(ContainSubstring("keys.txt"))
+			Expect(out).NotTo(ContainSubstring(secret))
+		})
+
 		// Rewriting the file until the change shows also covers a write that
 		// lands before the watcher has registered its folders.
 		It("checks a file copied while alloy dev runs", func() {
@@ -410,6 +467,39 @@ export default function(alloy) {
 				And(ContainSubstring("ALLOY_TEST_KEY"), ContainSubstring("keys.txt")), "the page shows the build error")
 			Expect(get(base)).NotTo(ContainSubstring(secret))
 			Expect(string(out.Contents())).NotTo(ContainSubstring(secret))
+		})
+
+		// Copying a file doesn't fix a page, so it mustn't hide the page's error.
+		It("keeps the last rebuild's error in alloy dev when a file is copied", func() {
+			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			write(root, "static/keys.txt", "none\n")
+			out, _, base := startServer(root, key, "dev")
+			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+
+			// Rewrite the page as it is until the watcher reports it, then break
+			// it once: a page and a file changed together count as one rebuild.
+			page := func(body string) {
+				write(root, "content/index.md", "---\ntitle: Home\nlayout: default\n---\n"+body+"\n")
+			}
+			Eventually(func() bool {
+				page("Home")
+				return strings.Contains(string(out.Contents()), "rebuilding")
+			}, 15*time.Second, 250*time.Millisecond).Should(BeTrue(), "the watcher must report a change first")
+			page("{{ page.title | nosuchfilter }}")
+			Eventually(func() string { return get(base) }, 15*time.Second, 100*time.Millisecond).Should(
+				ContainSubstring("nosuchfilter"), "the page shows its error")
+			copied := func(body string) {
+				GinkgoHelper()
+				write(root, "static/keys.txt", body)
+				Eventually(func() string { return get(base + "keys.txt") }, 15*time.Second, 100*time.Millisecond).Should(Equal(body))
+			}
+
+			copied("key=" + secret + "\n")
+			Eventually(func() string { return get(base) }, 15*time.Second, 100*time.Millisecond).Should(
+				And(ContainSubstring("keys.txt"), ContainSubstring("nosuchfilter")), "both errors show")
+			copied("none\n")
+			Eventually(func() string { return get(base) }, 15*time.Second, 100*time.Millisecond).ShouldNot(ContainSubstring("keys.txt"))
+			Expect(get(base)).To(ContainSubstring("nosuchfilter"), "the page still fails")
 		})
 
 		It("stops alloy serve when a copied file gets the value", func() {

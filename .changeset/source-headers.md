@@ -27,6 +27,7 @@ WEATHER_KEY=abc123-demo-key alloy build
 
 - A header with a variable is only sent over `https://`, or to `localhost`. A redirect to another host drops all of the source's headers.
 - Errors, warnings, `--verbose` output and the fetch cache never show the value. The one exception is a value shorter than 8 characters that the service repeats in its own error message. A reply that has the value isn't cached. Plugins see `${WEATHER_KEY}` in the config, not the value.
+- After you change a key, a source with `cache` still uses its saved copy until that's too old. Run `alloy build --refetch` to fetch with the new key now.
 - After each build and rebuild, Alloy looks for the values in every file of the output, in case a service sends a key back and a page prints it. If it finds one of 8 characters or more, the build fails:
 
   ```text
