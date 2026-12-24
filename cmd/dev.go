@@ -68,6 +68,12 @@ func newDevCommand() *cobra.Command {
 			if err := config.Validate(cfg); err != nil {
 				return err
 			}
+			if err := applyBaseURLFlag(cmd, cfg); err != nil {
+				return err
+			}
+			if err := applyDatetimeFlag(cmd, cfg); err != nil {
+				return err
+			}
 
 			// Check for another running alloy instance (issue #1094)
 			if warnings := server.CheckAndWarnLockfile(cfg.ProjectRoot); len(warnings) > 0 {
@@ -147,8 +153,14 @@ func newDevCommand() *cobra.Command {
 			}
 
 			if !cfg.Quiet {
+				if !cfg.Datetime.IsZero() {
+					fmt.Fprintf(cmd.OutOrStdout(), "Showing the site as of %s\n", cfg.Datetime.Format(time.RFC3339))
+				}
 				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
-				if cfg.UpdateCheckValue() {
+				// --no-update-check turns the check off for this run,
+				// whatever updateCheck says (issue #1552).
+				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+				if cfg.UpdateCheckValue() && !noUpdateCheck {
 					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
 				}
 			}
@@ -534,6 +546,8 @@ func newDevCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringP("port", "p", "3000", "Port to serve on")
+	addBaseURLFlag(cmd)
+	addDatetimeFlag(cmd)
 	cmd.Flags().Bool("no-drafts", false, "Exclude draft content")
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
 
