@@ -1256,7 +1256,7 @@ var _ = Describe("Build Pipeline", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(callCount).To(Equal(2),
 				"--refetch must bypass plugin source cache and invoke the handler again — "+
-					"same behavior as FetchRESTWithRefetch for REST sources")
+					"as for rest and graphql sources (issue #1560)")
 		})
 
 		It("Build populates cache after first successful plugin source fetch", func() {

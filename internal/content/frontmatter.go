@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"gopkg.in/yaml.v3"
+	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
 // hasFrontMatter returns true if raw content starts with a recognized
@@ -99,12 +99,14 @@ func parseYAMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 		return fm, []byte(body), nil
 	}
 
-	if err := yaml.Unmarshal([]byte(fmContent), &fm); err != nil {
+	// Dates without an offset are read in the site's zone (issue #1553).
+	if err := sitetime.UnmarshalYAML([]byte(fmContent), &fm); err != nil {
 		return nil, nil, fmt.Errorf("yaml parse error: %w", err)
 	}
 
 	// Convert yaml-specific types
 	fm = normalizeYAMLMap(fm)
+	sitetime.InZone(fm)
 
 	return fm, []byte(body), nil
 }
@@ -137,6 +139,9 @@ func parseTOMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 	if err := toml.Unmarshal([]byte(fmContent), &fm); err != nil {
 		return nil, nil, fmt.Errorf("toml parse error: %w", err)
 	}
+	// TOML local dates and date-times are read in the site's zone (issue
+	// #1553).
+	sitetime.InZone(fm)
 
 	return fm, []byte(body), nil
 }
@@ -320,7 +325,7 @@ func ParseDate(v interface{}) time.Time {
 func parseDate(v interface{}) time.Time {
 	switch val := v.(type) {
 	case time.Time:
-		return val
+		return sitetime.In(val)
 	case string:
 		layouts := []string{
 			time.RFC3339,
@@ -329,6 +334,14 @@ func parseDate(v interface{}) time.Time {
 			"2006-01-02",
 		}
 		for _, layout := range layouts {
+			// With a site zone, a date without an offset is read in it, and
+			// every date is shown in it (issue #1553).
+			if sitetime.Zoned() {
+				if t, err := time.ParseInLocation(layout, val, sitetime.Location()); err == nil {
+					return sitetime.In(t)
+				}
+				continue
+			}
 			t, err := time.Parse(layout, val)
 			if err == nil {
 				return t
