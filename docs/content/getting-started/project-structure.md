@@ -181,6 +181,7 @@ Alloy creates this directory at runtime for caches, build artifacts, and runtime
 | `.alloy/wasm-cache/` | `alloy build`, `alloy dev`, `alloy serve` (when WASM plugins exist) | Compiled WASM module cache |
 | `.alloy/profiles/` | `alloy build --profile` | pprof CPU and memory profiles |
 | `.alloy/server.lock` | `alloy dev`, `alloy serve` | Dev server lockfile for concurrent process detection |
+| `.alloy/build-errors.json` | `alloy build`, `alloy dev`, `alloy serve` | [The last build's errors](/cli/#for-editors-and-ci), for editors, CI and other tools |
 | `.alloy/page-manifest.json` | `alloy build`, `alloy dev`, `alloy serve` | [Each page's URL and source file](#page-manifest), for editors and other tools |
 
 Subdirectories are created on demand -- only the ones relevant to your project appear.

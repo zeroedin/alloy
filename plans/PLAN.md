@@ -717,6 +717,7 @@ For a team member `{name: "Alice", slug: "alice"}`, the virtual page gets:
 - Only string-valued front matter fields are interpolated. Non-string values (numbers, booleans, arrays, maps) are left unchanged.
 - Only fields containing `{{ }}` or `{% %}` markers are rendered through the template engine. Fields without markers skip the renderer entirely — no performance cost.
 - Interpolation uses the same template engine and renderer as permalink processing. Full Liquid syntax is supported, including filters.
+- **Unknown filters in partials (issue #1607).** An unknown filter fails the build wherever it's used: in a layout, in content, and in a partial, whether it's used with `{% include %}` or `{% render %}`, for each item of a list, or from another partial. Before #1607, a partial used with `{% render %}` printed the value unfiltered and the build passed, since the context `{% render %}` makes for it didn't get the strict filter setting. A `minor` changeset with a migration note: a build that passed with a misspelled filter in a rendered partial now fails.
 - **A field that fails to parse or render fails the build (issue #1294).** For example, an unknown filter (`{{ member.name | upcse }}`) or an unclosed tag (`{{ member.name `). `Build` and `BuildIncremental` return the error, and in `alloy dev` it shows in the error overlay. The error reads `front matter interpolation for <page> field "<field>": <Liquid error>`, where `<page>` is the source content file (e.g., `team.md`). Before #1294, Alloy logged a warning and kept the raw template text, so every generated page shipped with it.
 - The template context contains only the `as:` variable (e.g., `{member: item}`). `site.*`, `page.*`, and `collections.*` are not available during front matter interpolation — this runs at pagination time, before the full template context is built.
 - Skipped fields: `permalink` (already processed), `layout`, `pagination`, and any key starting with `_` (internal transport keys such as `_paginationCtx`, `_paginationAs`, `_paginationData`).
@@ -1087,7 +1088,7 @@ WEATHER_KEY=abc123 alloy build
 - **`headers`** is a map of header names to values, on `rest` and `graphql` sources. Without it, nothing changes.
 - **`${NAME}` in a value** is replaced with that environment variable when the request is made. `$${` writes a literal `${`. Alloy doesn't read a `.env` file.
 - **A missing or empty variable** stops `alloy build` and `alloy serve`, before any request, with an error that names the source, the header and the variable. That holds even when the source has a saved copy. **`alloy dev` warns instead,** naming the same three, and leaves that source's data empty, so the rest of the site can be worked on. It does so with `--no-drafts` too. A `${` without a name and a `}` is a mistake in the config, and stops the build.
-- **The value is never shown** in errors, warnings, `--verbose` output or the fetch cache (neither an entry's name nor its contents, issue #1560). That includes messages the service sends, such as a GraphQL error: they show `${NAME}` in its place. A reply that contains the value isn't cached, and a warning says so, also when the value is short or comes back as a number.
+- **The value is never shown** in errors, warnings, `--verbose` output or the fetch cache (neither an entry's name nor its contents, issue #1560). That includes messages the service sends, such as a GraphQL error: they show `${NAME}` in its place. The one exception is a value shorter than 8 characters that the service repeats: replacing a value such as `1` everywhere would garble the message. A reply that contains the value isn't cached, and a warning says so, also when the value is short or comes back as a number.
 - **Plugins see `${NAME}`,** not the value, in the config passed to `onConfig`. Templates, QuickJS plugins and WASM plugins still can't read environment variables.
 - **No plain HTTP:** a header with a variable is never sent to an `http://` address, except to `localhost` and loopback addresses. The build stops with an error that names the source and says the address must use `https://`.
 - **Redirects:** on a redirect to another host, Alloy drops all of the source's headers, not only `Authorization` and `Cookie` as Go's client does. Another port counts as another host, and so does a step from `https` to `http`. A `Host` header follows the same rule: a redirect to the same host keeps it.
@@ -1647,9 +1648,60 @@ Errors are treated differently depending on the mode. The core principle: **`all
         Server stopped.
 ```
 
+### Structured build errors (issue #1542)
+
+A build error keeps what's known about the failure as it goes up the pipeline, instead of being flattened into a string. It holds:
+
+- **`file`**: the file that failed, from the project root with forward slashes: a layout, a content file, a data file or a plugin.
+- **`line`**: the line in that file, where it's known. A content file's line counts from the top of the file, front matter included. A YAML error's line comes from the YAML parser, offset by the front matter's opening `---`.
+- **`page`**: the page being built, by its source file, where there is one. A layout that fails names the page it was rendering.
+- **`markup`**: the failing line as written, read from `file` at `line` and trimmed. Render errors get it too, so no change to the Liquid fork is needed for it.
+- **`stage`**: `config` (the config file, with it as `file`), `content` (front matter and content discovery), `data` (data files), `hook` (a plugin hook, which also sets **`hook`**, such as `onPagesReady`) or `render` (templates, filters and shortcodes).
+- **`message`**: the error's message, exactly as today. The type wraps with `%w` / `Unwrap`, so `err.Error()` doesn't change, and scripts and tests that match on it keep working.
+
+**First, it covers:** Liquid syntax and render errors in layouts and content, filter and shortcode errors (`PluginCallError`), front matter and data file parse errors, and plugin hook errors.
+
+**A build still stops at its first error,** as today.
+
+**In the terminal,** `alloy build`, `alloy serve` and `alloy dev` print the message as before, then what's known on its own lines:
+
+```
+Error: rendering layout /site/layouts/post.liquid: liquid render error in /site/layouts/post.liquid: Liquid error: divided by 0
+  file:   layouts/post.liquid:12
+  page:   content/blog/hello.md
+  markup: {{ page.views | divided_by: 0 }}
+```
+
+**In `alloy dev`'s overlay,** `BuildError` gets `FilePath`, `Line` and `Snippet` from the error, and the overlay also names the page.
+
+**For tools,** Alloy writes `.alloy/build-errors.json` after every build and every `alloy dev` rebuild, through a temporary file and a rename:
+
+```json
+{
+  "version": 1,
+  "errors": [
+    { "stage": "render", "message": "…", "file": "layouts/post.liquid", "line": 12, "page": "content/blog/hello.md", "markup": "{{ page.views | divided_by: 0 }}" }
+  ]
+}
+```
+
+An empty `errors` list means the build passed. So a config error, which stops `alloy build` before the pipeline, is written too: the config file can't be parsed, or a value in it is invalid. With no config file there's no project to write to, so nothing is written. It's a list so it can hold more later, such as #1543's data provenance; today it has at most one error. Fields that aren't known are left out. The format is stable, like `.alloy/page-manifest.json` (issue #1557).
+
+Docs: the error output and `.alloy/build-errors.json` in the CLI docs, and a row in the `.alloy/` table. A `minor` changeset.
+
 ### Incremental Builds — Dev Mode Only
 
 Incremental builds are exclusive to `alloy dev` (dev mode). `alloy build` and `alloy serve` always do a **full clean rebuild** — every page is rendered, every file is written. This ensures CI/CD and production preview produce deterministic, complete output.
+
+#### Rebuilds on a multilingual site (issue #1625)
+
+**On a site with a `languages` key, every rebuild in `alloy dev` is a full one,** whatever changed. After an edit, the site is what `alloy build` makes from the same files: each page at its language's URL, with its `page.lang`, `site.language`, `page.translations` and collections, and the same `.alloy/page-manifest.json`.
+
+`Build` works through one language at a time, and an incremental rebuild doesn't. Before #1625, it wrote `content/en/about.md` to `/en/about/` though `en` was the root language, wrote a French post over the English one when a `_data.yaml` set the permalink, and left `page.lang` empty. Making the incremental rebuild work by language would mean keeping a second copy of all that. A full rebuild of 2,000 small pages in two languages takes about a quarter of a second, so it isn't worth it.
+
+The cost: as on any full rebuild, the plugins are loaded again, and a source without `cache` is fetched again, after each edit. Changing only static, asset or passthrough files still just copies them.
+
+A `patch` changeset, which says so.
 
 #### alloy dev rebuilds with the plugins as last loaded (issue #1474)
 
@@ -2064,6 +2116,8 @@ taxonomies:
 When `render: false`, the taxonomy data is still built and available in templates as `taxonomies.tags.*`, but no output pages are generated and no layout is required. Useful for tags that organize content into navigation sections without needing browsable taxonomy pages.
 
 Duplicate term slugs are not an error when `render: false` — since no pages are generated, there are no output path conflicts.
+
+**Terms with the same slug (issue #1623).** Two terms with the same slug, such as `C++` and `C` (both `c`), claim the same page, so they stop the build. Terms whose slugs only start the same way don't: `java` and `javascript`, `go` and `golang`, or `CSS` and `CSS Grid` each get their own page. Before #1623, those stopped the build too, with `taxonomy "tags" has duplicate term slugs: [java]`. A `patch` changeset.
 
 **Customized declaration:**
 

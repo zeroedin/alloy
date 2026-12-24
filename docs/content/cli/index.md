@@ -52,8 +52,9 @@ Key behaviors:
 - **Drafts are visible by default.** Pages with `draft: true` appear in the dev server so authors can preview work in progress. Use `--no-drafts` to hide them.
 - **Any date can be previewed.** `--datetime` shows the site as it will be, or was, at a given moment, so you can check a page before its `publishDate` or after its `expiryDate`. See [Previewing a date](/content/lifecycle/#previewing-a-date).
 - **Incremental rebuilds.** After the initial build, file changes trigger incremental rebuilds -- only changed and invalidated pages are re-rendered. Template changes invalidate pages that use that specific template, not all pages.
+- **A multilingual site is rebuilt in full.** With [`languages`](/configuration/#languages) in the config, every rebuild is a full one. Each edit then also loads the plugins again, and fetches every [source without a `cache` time](/content/data-files/#caching) again.
 - **Build errors show in the browser.** After a failed rebuild, the error shows on every page, including pages that are missing because the build failed. Those still return 404, and every page reloads once the error is fixed.
-- **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, or a plugin or component change) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
+- **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, a plugin or component change, or any rebuild of a multilingual site) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
 - **Live reload works over HTTPS.** `alloy dev` serves plain HTTP. If a reverse proxy, a tunnel or a hosted development environment puts HTTPS in front of it, pages still reload after a change. The proxy has to pass WebSocket connections to `/_alloy/ws` through to `alloy dev`.
 - **Port auto-increment.** If the default port (3000) is occupied, Alloy tries up to 10 consecutive ports before failing.
 - **Concurrent process detection.** Alloy writes a lockfile at `.alloy/server.lock` on startup. If another Alloy process is already watching the same directory, a warning prints with the conflicting PID, port, and a `kill` command. Startup continues -- it does not block or fail.
@@ -274,6 +275,59 @@ Suppresses all output except errors. Exit code communicates success or failure.
 ```
 [alloy] Built 33 pages in 52ms
 ```
+
+## Build errors
+
+An error names the file and line that failed, the page being built and the failing markup, each where it's known:
+
+{% raw %}
+```text
+Error: template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0
+  file:   content/blog/hello.md:9
+  page:   content/blog/hello.md
+  markup: Views per day: {{ page.views | divided_by: 0 }}
+```
+{% endraw %}
+
+In a content file, lines count from the top of the file, front matter included. `alloy build`, `alloy serve` and `alloy dev` all print these details, and `alloy dev` shows them in the browser too.
+
+### For editors and CI
+
+Every build, and every rebuild in `alloy dev`, also writes `.alloy/build-errors.json`, so a tool doesn't have to read the terminal output:
+
+{% raw %}
+```json
+{
+  "version": 1,
+  "errors": [
+    {
+      "stage": "render",
+      "message": "template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0",
+      "file": "content/blog/hello.md",
+      "line": 9,
+      "page": "content/blog/hello.md",
+      "markup": "Views per day: {{ page.views | divided_by: 0 }}"
+    }
+  ]
+}
+```
+{% endraw %}
+
+`errors` is empty when the build passed. A build stops at its first error, so there's usually one.
+
+| Field | Description |
+|---|---|
+| `message` | The error, as in the terminal. |
+| `stage` | What failed: `config`, `content` (front matter), `data` (data files), `hook` (a plugin hook) or `render` (templates, filters and shortcodes). |
+| `hook` | The hook that failed, such as `onPagesReady`. |
+| `file`, `line` | The file that failed, from the project root with forward slashes, and the line in it. For a hook, `file` is the plugin's. |
+| `page` | The content file of the page being built. |
+| `markup` | The line that failed. |
+
+- Only `message` is always there. The others are left out when they aren't known.
+- Warnings aren't listed.
+- A plugin's error is written as is, so keep keys, and replies from a service that could repeat one, out of it.
+- The format is stable: `version` goes up if a change could break a tool that reads it.
 
 ## Exit codes
 

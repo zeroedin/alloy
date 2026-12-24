@@ -202,13 +202,27 @@ var _ = Describe("Taxonomy", func() {
 			taxonomy := &collection.TaxonomyCollection{
 				Name: "tags",
 				Terms: map[string][]*content.Page{
-					"C++":    {},
-					"c-plus": {},
+					"C++": {},
+					"C":   {},
 				},
 			}
 			dupes := collection.DetectDuplicateTermSlugs(taxonomy)
-			Expect(dupes).NotTo(BeEmpty(),
+			Expect(dupes).To(Equal([]string{"c"}),
 				"terms that slug to the same value must be flagged")
+		})
+
+		// /tags/java/ and /tags/javascript/ are different pages.
+		It("doesn't flag a slug that's only the start of another one (issue #1623)", func() {
+			taxonomy := &collection.TaxonomyCollection{
+				Name: "tags",
+				Terms: map[string][]*content.Page{
+					"java":       {},
+					"javascript": {},
+					"CSS":        {},
+					"CSS Grid":   {},
+				},
+			}
+			Expect(collection.DetectDuplicateTermSlugs(taxonomy)).To(BeEmpty())
 		})
 	})
 

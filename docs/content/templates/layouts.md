@@ -196,7 +196,7 @@ Partials are reusable template fragments stored in `layouts/partials/` (by conve
 {% render "partials/social-links" %}
 ```
 
-Both tags resolve paths relative to the `layouts/` directory, trying `name.liquid`, then `name.html`, then the bare name. The difference: `{% include %}` shares the parent template's variable scope, while `{% render %}` creates an isolated scope (variables from the parent are not accessible unless explicitly passed).
+Both tags resolve paths relative to the `layouts/` directory, trying `name.liquid`, then `name.html`. Leave the extension out: `partials/header.liquid` isn't found. The difference: `{% include %}` shares the parent template's variable scope, while `{% render %}` creates an isolated scope (variables from the parent are not accessible unless explicitly passed).
 {% endraw %}
 
 Plugin-registered filters work inside partials -- the same filter dispatch mechanism applies to all template files. Partials can include other partials (nesting is capped at 100 levels).

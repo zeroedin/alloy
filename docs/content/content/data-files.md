@@ -250,16 +250,60 @@ Built-in `rest` and `graphql` types are single-request fetchers. They send one H
 
 | Capability | `rest` / `graphql` | `plugin` |
 |---|---|---|
-| Single unauthenticated GET | yes | yes |
-| Authentication headers | no | yes |
+| Single GET | yes | yes |
+| [Request headers](#request-headers), such as an API key | yes | yes |
 | Pagination | no | yes |
 | Custom HTTP methods | no | yes |
 | Database access | no | yes |
 | Multi-endpoint aggregation | no | yes |
 | Retry / error handling | no | yes |
-| Environment variables | no | yes |
+| Environment variables | in `headers` | yes |
 | Requires Node.js | no | yes |
 | Built-in caching | yes | yes |
+
+### Request headers
+
+A `rest` or `graphql` source can send request headers. Read a key from an environment variable with `${NAME}`, so the config holds only its name:
+
+```yaml
+sources:
+  weather:
+    type: "rest"
+    url: "https://api.example.com/forecast"
+    headers:
+      Authorization: "Bearer ${WEATHER_KEY}"
+    as: "weather"
+```
+
+```bash
+WEATHER_KEY=abc123-demo-key alloy build
+```
+
+Set the variable where you build: in your shell, or in your host's or CI's settings. Alloy doesn't read a `.env` file. To write a literal `${`, use `$${`.
+
+If a variable isn't set, or is empty, `alloy build` and `alloy serve` stop before sending any request:
+
+```text
+Error: source "weather": header "Authorization" needs the environment variable WEATHER_KEY, which isn't set or is empty
+```
+
+`alloy dev` prints a warning instead and leaves that source's data empty, so you can work on the rest of the site without the key.
+
+Alloy keeps the value out of sight:
+
+- It's only sent over `https://`, or to `localhost`. A redirect to another host drops all of the source's headers.
+- Messages, `--verbose` output and saved copies don't show it. The one exception is a value shorter than 8 characters that the service repeats in its own error message.
+- Templates can't read it. Plugins see `${WEATHER_KEY}` in the config, not the value.
+
+A service can still send a key back in its reply, for a page to print. So after each build and rebuild, Alloy looks for the values in every file of the output. If it finds one of 8 characters or more, the build fails:
+
+```text
+Error: the output has the value of the environment variable WEATHER_KEY, which a source sends in its headers, in index.html
+```
+
+- **Put only secrets in variables.** The check can't tell a key from an ordinary word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. Write a value that isn't secret straight in the config.
+- **A key that has to be in the page,** such as a browser key for a map, doesn't belong in `headers`. Put it in a data file or in front matter.
+- **After you change a key,** a source with `cache` still uses its saved copy until that's too old. Run `alloy build --refetch` to fetch with the new key now.
 
 ### Caching
 
@@ -267,7 +311,7 @@ Set `cache` on a source to save a copy of its data in `.alloy/fetch-cache/`. Unt
 
 A source without `cache` is fetched on every build.
 
-Changing a source's `url`, `endpoint` or `query` fetches it again. A plugin source's copy is saved under the plugin's name, so changing the plugin's code doesn't fetch it again.
+Changing a source's `url`, `endpoint`, `query` or `headers` fetches it again. Changing only the value of a variable in `headers` doesn't. A plugin source's copy is saved under the plugin's name, so changing the plugin's code doesn't fetch it again.
 
 To fetch every source now and save fresh copies, add `--refetch`:
 
@@ -275,7 +319,7 @@ To fetch every source now and save fresh copies, add `--refetch`:
 alloy build --refetch
 ```
 
-`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result.
+`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result. A multilingual site is different: with [`languages`](/configuration/#languages) in the config, every rebuild in `alloy dev` is a full one.
 
 ### When a source fails
 

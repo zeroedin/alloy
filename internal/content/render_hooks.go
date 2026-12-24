@@ -63,10 +63,10 @@ func (r *hookNodeRenderer) renderFencedCodeBlock(
 	language := string(n.Language(source))
 
 	hookName := "codeblock-" + language
-	hookTemplate, found := r.hooks[hookName]
+	_, found := r.hooks[hookName]
 	if !found {
 		hookName = "codeblock"
-		hookTemplate, found = r.hooks[hookName]
+		_, found = r.hooks[hookName]
 	}
 	if !found {
 		return ast.WalkContinue, nil
@@ -88,7 +88,7 @@ func (r *hookNodeRenderer) renderFencedCodeBlock(
 			"attributes": attrs,
 		},
 	}
-	rendered, err := r.renderHookTemplate(hookTemplate, ctx)
+	rendered, err := r.renderHookTemplate(hookName, ctx)
 	if err != nil {
 		return ast.WalkStop, err
 	}
@@ -114,7 +114,7 @@ func (r *hookNodeRenderer) renderLink(
 			"is_external": isExternal,
 		},
 	}
-	rendered, err := r.renderHookTemplate(r.hooks["link"], ctx)
+	rendered, err := r.renderHookTemplate("link", ctx)
 	if err != nil {
 		return ast.WalkStop, err
 	}
@@ -151,7 +151,7 @@ func (r *hookNodeRenderer) renderHeading(
 			"attributes": attrs,
 		},
 	}
-	rendered, err := r.renderHookTemplate(r.hooks["heading"], ctx)
+	rendered, err := r.renderHookTemplate("heading", ctx)
 	if err != nil {
 		return ast.WalkStop, err
 	}
@@ -173,7 +173,7 @@ func (r *hookNodeRenderer) renderImage(
 			"title": html.EscapeString(string(n.Title)),
 		},
 	}
-	rendered, err := r.renderHookTemplate(r.hooks["image"], ctx)
+	rendered, err := r.renderHookTemplate("image", ctx)
 	if err != nil {
 		return ast.WalkStop, err
 	}
@@ -200,7 +200,7 @@ func (r *hookNodeRenderer) renderBlockquote(
 			"attributes": attrs,
 		},
 	}
-	rendered, err := r.renderHookTemplate(r.hooks["blockquote"], ctx)
+	rendered, err := r.renderHookTemplate("blockquote", ctx)
 	if err != nil {
 		return ast.WalkStop, err
 	}
@@ -227,7 +227,7 @@ func (r *hookNodeRenderer) renderTable(
 			"attributes": attrs,
 		},
 	}
-	rendered, err := r.renderHookTemplate(r.hooks["table"], ctx)
+	rendered, err := r.renderHookTemplate("table", ctx)
 	if err != nil {
 		return ast.WalkStop, err
 	}
@@ -348,9 +348,24 @@ func escapeLiquidDelimiters(s string) string {
 	return s
 }
 
-func (r *hookNodeRenderer) renderHookTemplate(tmplSource string, ctx map[string]interface{}) (string, error) {
+// RenderHookError is a failure to render the hook in
+// layouts/_markup/render-<Hook>.liquid (issue #1542).
+type RenderHookError struct {
+	Hook string
+	Err  error
+}
+
+func (e *RenderHookError) Error() string { return e.Err.Error() }
+
+func (e *RenderHookError) Unwrap() error { return e.Err }
+
+func (r *hookNodeRenderer) renderHookTemplate(hookName string, ctx map[string]interface{}) (string, error) {
 	if r.renderHook == nil {
 		return "", fmt.Errorf("render hook template requires a HookRenderer callback")
 	}
-	return r.renderHook(tmplSource, ctx)
+	rendered, err := r.renderHook(r.hooks[hookName], ctx)
+	if err != nil {
+		return "", &RenderHookError{Hook: hookName, Err: err}
+	}
+	return rendered, nil
 }
