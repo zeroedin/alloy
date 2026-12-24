@@ -23,7 +23,7 @@ Both `title` and `baseURL` are required. Other fields default to sensible values
 | `title` | string | — (required) | Site title. Available in templates as `site.title`. |
 | `baseURL` | string | — (required) | Full URL including protocol. Used by the `url` and `absolute_url` filters and sitemap generation. [`--base-url`](/cli/#--base-url-flag) overrides it for one run. |
 | `language` | string | `"en"` | Default site language code. Available as `site.language`. |
-| `timezone` | string | `"UTC"` | The site's time zone, as an IANA name such as `America/Los_Angeles`. See below. |
+| `timezone` | string | — | The site's time zone, as an IANA name such as `America/Los_Angeles`. See below. |
 | `updateCheck` | boolean | `false` | Check for newer Alloy versions when `alloy dev` or `alloy serve` starts. See below. |
 
 ### `timezone`
@@ -44,7 +44,15 @@ For a page that shows `{{ page.date | date: "%B %-d, %Y %H:%M %Z" }}`:
 | `date: 2026-05-01` | May 1, 2026 00:00 UTC | May 1, 2026 00:00 PDT |
 | `date: 2026-05-02T05:00:00Z` | May 2, 2026 05:00 UTC | May 1, 2026 22:00 PDT |
 
-If you add `timezone` to an existing site, its dates without an offset move to the new zone. A `publishDate` or `expiryDate` then takes effect at that time in your zone. A date near midnight can move to another day, on the page and in a URL built from `:year`, `:month` and `:day`.
+Without `timezone`:
+
+- A date without an offset is UTC. The exception is a TOML date without quotes, such as `date = 2026-05-01`: it gets the offset the build machine has at the time of the build.
+- A date with an offset is shown with that offset.
+- `"now"` has the build machine's offset too.
+
+So the same site can build differently on two machines, or before and after a clock change. Set `timezone`, even to `UTC`, to get the same dates everywhere.
+
+If you add `timezone` to an existing site, its dates without an offset move to the new zone, and its dates with one are shown in it. A `publishDate` or `expiryDate` without an offset then takes effect at that time in your zone. A date near midnight can move to another day, on the page and in a URL built from `:year`, `:month` and `:day`.
 
 An unknown zone fails the build:
 
@@ -251,15 +259,16 @@ sources:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `sources.<name>.type` | string | — | `"rest"`, `"graphql"`, or `"plugin"`. |
+| `sources.<name>.type` | string | — | `"rest"`, `"graphql"`, or `"plugin"`. Any other value fails the build. |
 | `sources.<name>.url` | string | — | Endpoint URL (rest). |
 | `sources.<name>.endpoint` | string | — | GraphQL endpoint URL. |
 | `sources.<name>.query` | string | — | GraphQL query string. |
+| `sources.<name>.headers` | map | — | [Request headers](/content/data-files/#request-headers) (rest and graphql). `${NAME}` in a value reads an environment variable. |
 | `sources.<name>.plugin` | string | — | Plugin source handler name (for `type: "plugin"`). |
-| `sources.<name>.cache` | integer | — | Cache TTL in seconds. Cached to `.alloy/fetch-cache/`. |
+| `sources.<name>.cache` | integer | — | How many seconds to reuse the fetched data, saved in `.alloy/fetch-cache/`. Without it, the source is fetched on every build. |
 | `sources.<name>.as` | string | source key | `site.data.*` key for the fetched data. Defaults to the source map key. |
 
-See [Data Files — External data sources](/content/data-files/#external-data-sources) for usage.
+A source that can't be fetched [fails the build](/content/data-files/#when-a-source-fails). See [Data Files — External data sources](/content/data-files/#external-data-sources) for usage.
 
 ## `passthrough`
 

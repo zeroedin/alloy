@@ -88,7 +88,7 @@ my-site/
 title: "My Site"
 baseURL: "https://example.com"
 language: "en"
-timezone: "America/Los_Angeles"   # Zone for dates without an offset (default: UTC, issue #1553)
+timezone: "America/Los_Angeles"   # Zone for dates (issue #1553)
 
 build:
   output: "_site"              # Output directory
@@ -514,6 +514,8 @@ A static page at `content/blog/about.md` resolves to `/blog/about/` (parent patt
 | `:section` | Top-level content directory | `blog` |
 | `:filename` | Source filename without extension | `my-first-post` |
 
+**slug in a _data.yaml (issue #1572).** A `_data.yaml` can't set a page's slug. Its keys reach each page's front matter after the page's URL is worked out, so a `slug` there never reached `:slug`, but it did reach `page.slug`: with `slug: foo` in `content/blog/_data.yaml`, every page in the folder showed `foo` while building to its own URL, and links built from `page.slug` pointed at `/blog/foo/`. Now `page.slug` ignores a `slug` from a `_data.yaml` and stays the page's `:slug` value: its own front matter `slug`, else its slugified title, else its file name (issue #1569). The build prints a warning, once for each `_data.yaml` that sets `slug`, naming the file. `alloy dev` loads those files again on each rebuild, but doesn't repeat the warning. The build doesn't fail, and URLs don't change. Depends on #1569. A `patch` changeset.
+
 **Front matter permalinks containing `{{ }}` trigger template rendering** — renders with Liquid, ~50µs per page. **A template permalink that renders to an empty or whitespace-only string is a fatal build error** — distinct from `permalink: false` which is an intentional opt-out:
 
 ```yaml
@@ -538,7 +540,7 @@ A missing field renders as an empty string, following Liquid's default.
 
 `:filename` has no direct template equivalent — use `{{ page.slug }}` or a custom front matter field instead.
 
-**`page.slug` (issue #1569).** `page.slug` gives the same value as the `:slug` token: the front matter `slug`, else the slugified title, else the file name without its extension. A number `slug`, such as `slug: 2024`, counts as its text everywhere: `page.slug`, a template permalink and the `:slug` token all give `2024`. Before #1569, the `:slug` token skipped a number slug and used the title, so such a page under a `:slug` pattern moves, for example from `/blog/2026/hello-there/` to `/blog/2026/2024/`. It holds wherever `page.slug` is read: a template permalink, a layout, and each page in a collection (`collections.*`). Before #1569, `page.slug` was empty unless front matter set `slug`, so `"/articles/{{ page.slug }}/"` built `/articles/` and a layout printed nothing. A layout that used `{% if page.slug %}` to see whether front matter set a slug now always sees one. A `patch` changeset: a template permalink with `{{ page.slug }}` on a page without `slug:` now has the slug in its URL, so that URL changes. It also holds on pages whose slug comes from elsewhere: when directory data sets `title`, `page.slug` is still the `:slug` in the page's URL (the page's own title, else its file name); on pagination pages, only a one-item page (`perPage: 1`) whose URL comes from its own permalink template gets its own slug, from its rendered title (`Person {{ person.name }}` → `person-alpha`); every other pagination page takes the source page's slug, even when directory data sets a title (`content/posts.md` under `title: News` gives `posts` on `/posts/`, `/posts/page/2/` and so on), and so does a one-item page whose title or slug alone has template syntax, since it keeps the source page's URL; a taxonomy page gets its URL's last part (`/tags/` → `tags`, `/tags/news/` → `news`), in every list it's in, in every language; and a slug an `onContentLoaded` hook sets is what the layout and `site.pages` show. A hook's slug doesn't move the page: its URL was already worked out, as before #1569.
+**`page.slug` (issue #1569).** `page.slug` gives the same value as the `:slug` token: the front matter `slug`, else the slugified title, else the file name without its extension. A number `slug`, such as `slug: 2024`, counts as its text everywhere: `page.slug`, a template permalink and the `:slug` token all give `2024`. So does a number a plugin sets, on a page it adds in `onPagesReady` or on any page in `onContentLoaded` (issue #1600). Before #1569, the `:slug` token skipped a number slug and used the title, so such a page under a `:slug` pattern moves, for example from `/blog/2026/hello-there/` to `/blog/2026/2024/`. It holds wherever `page.slug` is read: a template permalink, a layout, and each page in a collection (`collections.*`). Before #1569, `page.slug` was empty unless front matter set `slug`, so `"/articles/{{ page.slug }}/"` built `/articles/` and a layout printed nothing. A layout that used `{% if page.slug %}` to see whether front matter set a slug now always sees one. A `patch` changeset: a template permalink with `{{ page.slug }}` on a page without `slug:` now has the slug in its URL, so that URL changes. It also holds on pages whose slug comes from elsewhere: when directory data sets `title`, `page.slug` is still the `:slug` in the page's URL (the page's own title, else its file name); on pagination pages, only a one-item page (`perPage: 1`) whose URL comes from its own permalink template gets its own slug, from its rendered title (`Person {{ person.name }}` → `person-alpha`); every other pagination page takes the source page's slug, even when directory data sets a title (`content/posts.md` under `title: News` gives `posts` on `/posts/`, `/posts/page/2/` and so on), and so does a one-item page whose title or slug alone has template syntax, since it keeps the source page's URL; a taxonomy page gets its URL's last part (`/tags/` → `tags`, `/tags/news/` → `news`), in every list it's in, in every language; and a slug an `onContentLoaded` hook sets is what the layout and `site.pages` show. A hook's slug doesn't move the page: its URL was already worked out, as before #1569.
 
 **Template context** contains `page.*` — all front matter fields plus `date`, `slug`, `collection`, and `summary`. `page.url` is **not** available (it is the value being computed). `site.*` and `collections.*` are not available — permalink resolution runs before the full site context is built.
 
@@ -820,8 +822,8 @@ expiryDate: 2026-12-31        # Removed from output after this date
 
 - **Default state is published.** If `draft` is `false` or not present, and `publishDate` is not set or is in the past, the page is published immediately. You opt into hiding content, not into showing it.
 - `draft: true` → always excluded from `alloy build` and `alloy serve`. Visible only in `alloy dev` (dev mode always shows drafts so authors can preview their work). **A draft page ignores `publishDate` and `expiryDate` in dev mode** — it behaves as if it were published now. Date fields are still used for sort ordering within collections.
-- `publishDate` in the future → excluded from `alloy build`, `alloy serve`, AND `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. To preview a future-dated page, set `draft: true` — the draft flag overrides date filtering in dev mode.
-- `expiryDate` in the past → excluded from `alloy build`, `alloy serve`, and `alloy dev`. To preview an expired page, set `draft: true`.
+- `publishDate` in the future → excluded from `alloy build`, `alloy serve`, AND `alloy dev`. Future-dated pages are hidden everywhere until their publish date arrives. To preview a future-dated page, use `alloy dev --datetime` (below), or set `draft: true` — the draft flag overrides date filtering in dev mode.
+- `expiryDate` reached → excluded from `alloy build`, `alloy serve`, and `alloy dev`. A page is live from its `publishDate` onward and expired from its `expiryDate` onward, so an old page that expires at the moment a new page at the same URL publishes is never live with it (issue #1554). To preview an expired page, set `draft: true`, or use `alloy dev --datetime`.
 - All three interact with collections and pagination:
   - **Drafts**: excluded from `collections.*` in `alloy build` and `alloy serve`, **included** in `alloy dev` (so authors can preview paginated lists with draft content)
   - **Future `publishDate`**: excluded from `collections.*` in build, serve, and dev
@@ -836,7 +838,7 @@ A site sets its time zone with a top-level key that takes an IANA zone name:
 timezone: America/Los_Angeles
 ```
 
-Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
+Without it, Alloy reads a YAML or JSON date with no offset as UTC, so `publishDate: 2026-05-01` goes live at midnight UTC, 5 pm the day before in Los Angeles. With it, **every date follows the site's zone**, both when Alloy reads it and when it shows it:
 
 - **Read in the zone:** a date without an offset, such as `2026-05-01` (midnight) or `2026-05-01 09:00:00`, means that wall-clock time in the site's zone. This covers:
   - front matter, built-in fields (`date`, `publishDate`, `expiryDate`) and custom ones alike, in YAML, TOML (local dates and date-times) and JSON (date strings in the built-in fields);
@@ -846,13 +848,43 @@ Without it, Alloy reads a date with no offset as UTC, so `publishDate: 2026-05-0
 - **Kept exact:** a date with an offset, such as `2026-05-01T09:00:00-07:00` or `...Z`, keeps that moment. It's still shown in the site's zone.
 - **Shown in the zone:** the `date` filter, `"now"`, and the `:year`, `:month` and `:day` permalink tokens. A page dated `2026-05-02T05:00:00Z` on a site in Pacific/Honolulu shows May 1, 19:00, and its `:day` is `01`.
 - **Going live:** `publishDate` and `expiryDate` are compared with the current moment, so once they're read in the zone, a page goes live at midnight in the site's zone.
-- **No `timezone`:** dates are read and shown in UTC, as before, so existing sites build the same.
+- **No `timezone`:** as before, so existing sites build the same. A date without an offset is read as UTC, except an unquoted TOML local date or date-time, which gets the build machine's offset at the time of the build. A date with an offset is shown with that offset. `"now"` uses the build machine's zone. So such a site can build differently on two machines, or before and after a clock change, which `timezone` fixes, `timezone: UTC` included (issue #1604).
 - **An unknown zone** fails the build with a message naming the key and the value, such as `timezone: unknown time zone "Mars/Olympus_Mons"`.
 - **Alloy carries its own time zone database** (`time/tzdata`), so a build doesn't depend on the machine having one. It adds about 450 KB to the binary.
 
 A YAML timestamp is decoded to a `time.Time` in UTC before Alloy sees it, so telling `2026-05-01` from `2026-05-01T00:00:00Z` needs the raw scalar from the `yaml.Node`. The future `--datetime` option (issue #1554) reads a value without an offset in the site's zone, the same way.
 
-Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, UTC by default; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+Docs: the key in `docs/content/configuration/index.md`; in `docs/content/content/front-matter.md`, that dates without an offset are read in the site's zone, and what they do without one; and the `date` filter. A `minor` changeset: a site that sets `timezone` has its offset-less dates move by its UTC offset, so a page can go live at a different moment and a date near midnight can change day in a URL.
+
+### `alloy dev --datetime` (issue #1554)
+
+`alloy dev --datetime <moment>` shows the site as it will be, or was, at that moment:
+
+```sh
+alloy dev --datetime 2027-03-01
+```
+
+- **Pages are filtered against the given moment** instead of the current time: a page shows when its `publishDate` has arrived and its `expiryDate` hasn't been reached. Collections, taxonomies and pagination follow, since they work from the filtered pages.
+- **Drafts work as they do now:** included in `alloy dev` whatever their dates, unless `--no-drafts` is passed.
+- **`"now"` in templates is the given moment,** so a preview looks like the site will on that day. Plugins keep their own clock: Alloy doesn't control JavaScript's `Date`.
+- **The moment stays fixed** while `alloy dev` runs. Full and incremental rebuilds use the same moment.
+- **The startup output says which moment is shown,** in RFC 3339 in the site's time zone: `Showing the site as of 2027-03-01T00:00:00Z`.
+- **Only `alloy dev` takes it.** `alloy build` and `alloy serve` always use the real time.
+- **Without the option,** nothing changes.
+
+Formats, the ones front matter dates take:
+
+| Format | Example | Read as |
+|---|---|---|
+| Date | `2027-03-01` | Midnight at the start of that day in the site's time zone |
+| Date and time | `"2027-03-01 09:00:00"` | That time in the site's time zone |
+| Date, time and offset (RFC 3339) | `2027-03-01T09:00:00-07:00` or `2027-03-01T16:00:00Z` | That exact moment |
+
+The site's time zone is `timezone` (issue #1553), or UTC without it. Any other value stops the command before it builds, with an error that names `--datetime`, the value and the three formats: `invalid --datetime "tomorrow": use 2027-03-01, "2027-03-01 09:00:00" or 2027-03-01T09:00:00-07:00`.
+
+**Why a moment, and not an option that shows every page.** An old page that expires on March 1 can share its URL with a new page that publishes on March 1. Showing both at once fails with an output path conflict. Filtering by a moment keeps them apart, and a conflict that does show up is one the build on that date would hit too. That's also why a page is expired from its `expiryDate` onward (see above): before, both pages were live at exactly that instant, which `--datetime 2027-03-01` always hits.
+
+Docs: the option and its formats in `docs/content/cli/index.md`; in `docs/content/content/lifecycle.md` and `docs/content/content/front-matter.md`, `--datetime` as the way to preview a dated page, next to `draft: true`. A `minor` changeset, which also says that a page is now expired from its `expiryDate` onward.
 
 ### Content Summaries
 
@@ -1034,6 +1066,38 @@ GraphQL responses are automatically unwrapped — the `data` envelope is strippe
         Build aborted.
 ```
 
+### Source headers from environment variables (issue #1559)
+
+A `rest` or `graphql` source can send request headers. Secret values come from environment variables, so the config holds only their names:
+
+```yaml
+sources:
+  weather:
+    type: "rest"
+    url: "https://api.example.com/forecast"
+    headers:
+      Authorization: "Bearer ${WEATHER_KEY}"
+    as: "weather"
+```
+
+```sh
+WEATHER_KEY=abc123 alloy build
+```
+
+- **`headers`** is a map of header names to values, on `rest` and `graphql` sources. Without it, nothing changes.
+- **`${NAME}` in a value** is replaced with that environment variable when the request is made. `$${` writes a literal `${`. Alloy doesn't read a `.env` file.
+- **A missing or empty variable** stops `alloy build` and `alloy serve`, before any request, with an error that names the source, the header and the variable. That holds even when the source has a saved copy. **`alloy dev` warns instead,** naming the same three, and leaves that source's data empty, so the rest of the site can be worked on. It does so with `--no-drafts` too. A `${` without a name and a `}` is a mistake in the config, and stops the build.
+- **The value is never shown** in errors, warnings, `--verbose` output or the fetch cache (neither an entry's name nor its contents, issue #1560). That includes messages the service sends, such as a GraphQL error: they show `${NAME}` in its place. The one exception is a value shorter than 8 characters that the service repeats: replacing a value such as `1` everywhere would garble the message. A reply that contains the value isn't cached, and a warning says so, also when the value is short or comes back as a number.
+- **Plugins see `${NAME}`,** not the value, in the config passed to `onConfig`. Templates, QuickJS plugins and WASM plugins still can't read environment variables.
+- **No plain HTTP:** a header with a variable is never sent to an `http://` address, except to `localhost` and loopback addresses. The build stops with an error that names the source and says the address must use `https://`.
+- **Redirects:** on a redirect to another host, Alloy drops all of the source's headers, not only `Authorization` and `Cookie` as Go's client does. Another port counts as another host, and so does a step from `https` to `http`. A `Host` header follows the same rule: a redirect to the same host keeps it.
+- **A 401 or 403 reply** fails the build, as any failed fetch does (issue #1576), and the error gives the status and says that the service refused the credentials.
+- **Requests have a timeout** of 30 seconds, for `rest` as `graphql` already had.
+
+**Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild or recopied file in `alloy dev` and `alloy serve`, Alloy checks every file in the output, pages and copied files alike, on a site with no pages too, for the value of each variable named in `headers`. It looks at the files' names too, and for the value escaped for HTML, JSON or a URL. The check runs before `onBuildComplete`, so a plugin that deploys the site never gets one with a key in it. A match fails the build with a message that names the output file and the variable, never the value: `alloy serve` stops, and `alloy dev` shows a build error. Copying a file there keeps the last rebuild's error on the page. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them. The check can't tell a key from a common word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. A value that isn't secret goes straight in the config.
+
+Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
+
 ### Plugin Sources
 
 For anything beyond a simple single-request fetch — paginated APIs, authenticated endpoints, databases, CMS adapters — use `type: "plugin"`. The plugin registers a source handler and owns the full data acquisition lifecycle.
@@ -1070,16 +1134,32 @@ Alloy calls the plugin, receives the returned data, caches it (respecting the `c
 
 ### Caching
 
-All source data (built-in and plugin) is cached to `.alloy/fetch-cache/` on disk:
+A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on disk:
 - Cache survives process restarts
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
+
+**Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
+
+- **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
+- **A source without `cache` is fetched on every build,** whatever its type. Nothing is written for a `rest` or `graphql` one; a plugin source's result is still saved, as before, but only read when `cache` is set. `cache: 0` or a negative `cache` works the same way.
+- **An entry's identity** is a hash of the source's type, its URL or endpoint, its query, and its headers as written in the config (issue #1559): a header value such as `Bearer ${WEATHER_KEY}` counts with the variable's name, never its value, so no secret reaches the cache's file names or contents. So:
+  - two sources never share an entry by mistake: two `graphql` sources with the same endpoint and different queries, or (with #1559) the same URL and different headers, get separate entries;
+  - changing the address or query starts a new entry, so the old address's data isn't served;
+  - changing only an environment variable's value doesn't start a new entry. `--refetch` gets fresh data.
+- **The entry's file name** is that hash, made of letters, digits, `-`, `_` and `.` only, so it works on every platform whatever is in the URL (Windows allows no `:` or `?`) and never makes folders.
+- **`--refetch` skips the cache** for `rest`, `graphql` and plugin sources, and saves the fresh result. `alloy build` takes `--refetch` too, as `alloy dev` and `alloy serve` do.
+- **An entry that can't be saved** is a warning that names the source, and the build goes on with the fetched data, as it does for plugin sources.
+
+Upgrade: a site that already sets `cache` on a `rest` or `graphql` source starts using it, so its data can be up to that many seconds old. The `patch` changeset says so and mentions `--refetch`.
+
+**A source that fails to fetch fails the build (issue #1576).** A source whose data the build doesn't get stops the build, whatever its type, as a `plugin` source already did: a `rest` or `graphql` source that can't be fetched (an HTTP error status, for example), a `graphql` response with a non-empty `errors` array, with or without `data`; and a source whose `type` isn't `rest`, `graphql` or `plugin`, such as a typo, which is never fetched. The error names the source (`source "gq": …`), for GraphQL includes the server's messages (also when they come with an HTTP error status), and for an unknown type names the type. `alloy serve` follows its rule that any error that fails `alloy build` stops it: a source that's down when a file changes stops a running server. A source with `cache` isn't fetched again until its entry expires (issue #1560). Nothing is cached for it, so the next build fetches it again. Before #1576, `rest` and `graphql` failures printed `warning: fetching source <name>: …` and an unknown type printed `warning: unknown source type …`, and the build went on without the data, and a GraphQL response with `errors` was used as if it were good. A `minor` changeset with a migration note: a build that passed with a failing source now fails.
 
 ### Dev Mode Behavior
 
 - **Cache-first** — never refetch unless TTL has expired
 - **File changes don't trigger refetches** — only content/template rebuilds
-- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup
+- **Force refetch** — `alloy dev --refetch` or `alloy serve --refetch` bypasses cache TTL and fetches fresh data on startup and on each rebuild that fetches sources (each full rebuild in `alloy dev`). `alloy build --refetch` does the same for a build (issue #1560).
 - **Expired TTL** — refetch happens on next rebuild, not proactively
 
 ### Combined with Virtual Pages
@@ -1550,18 +1630,54 @@ Errors are treated differently depending on the mode. The core principle: **`all
 - **Plugin error or crash stops the server.** A hook returning an error and a plugin crash are treated identically — both stop the server. Plugins are foundational — if a plugin returns an error from a hook, or crashes during execution, the server exits with diagnostic info (plugin name, error, stack trace where available). The user must fix the plugin and restart. The only non-fatal plugin failure is a **timeout**: a timed-out hook produces a warning and continues with the pre-hook payload.
 - **A plugin that fails to load shows in the error overlay (issue #1468).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the file. Saving the plugin file runs a full rebuild, which loads it again, and the overlay clears once it loads.
 - **Plugin filter or shortcode call error shows error overlay (issue #1224).** Same as any page render failure — the error overlay displays the filter/shortcode name, page path, and error message. Other pages continue to serve. The error propagation mechanism is the same as in build mode (filter/shortcode errors surface as render errors), but the handling differs: page-level errors are contained rather than aborting the server.
-- **External data source unreachable shows a warning.** The server continues with stale cached data (if available) or without that data source. A persistent warning displays in the terminal and browser overlay indicating which sources are unavailable.
-
-```
-[alloy] WARN Source "posts": https://api.example.com/posts.json unreachable
-        Using cached data (age: 2h 15m). Rebuild will use stale data until source recovers.
-```
+- **An external data source that fails shows in the error overlay (issue #1576).** The build fails as in `alloy build`, but `alloy dev` keeps running and shows the error, naming the source. The next rebuild is a full one, which fetches the source again, and the overlay clears once it succeeds. Expired cached data isn't used instead.
 
 ```
 [alloy] ERROR Plugin "word-count.js" crashed: TypeError: Cannot read property 'split' of undefined
         at wordCount (plugins/word-count.js:3:22)
         Server stopped.
 ```
+
+### Structured build errors (issue #1542)
+
+A build error keeps what's known about the failure as it goes up the pipeline, instead of being flattened into a string. It holds:
+
+- **`file`**: the file that failed, from the project root with forward slashes: a layout, a content file, a data file or a plugin.
+- **`line`**: the line in that file, where it's known. A content file's line counts from the top of the file, front matter included. A YAML error's line comes from the YAML parser, offset by the front matter's opening `---`.
+- **`page`**: the page being built, by its source file, where there is one. A layout that fails names the page it was rendering.
+- **`markup`**: the failing line as written, read from `file` at `line` and trimmed. Render errors get it too, so no change to the Liquid fork is needed for it.
+- **`stage`**: `config` (the config file, with it as `file`), `content` (front matter and content discovery), `data` (data files), `hook` (a plugin hook, which also sets **`hook`**, such as `onPagesReady`) or `render` (templates, filters and shortcodes).
+- **`message`**: the error's message, exactly as today. The type wraps with `%w` / `Unwrap`, so `err.Error()` doesn't change, and scripts and tests that match on it keep working.
+
+**First, it covers:** Liquid syntax and render errors in layouts and content, filter and shortcode errors (`PluginCallError`), front matter and data file parse errors, and plugin hook errors.
+
+**A build still stops at its first error,** as today.
+
+**In the terminal,** `alloy build`, `alloy serve` and `alloy dev` print the message as before, then what's known on its own lines:
+
+```
+Error: rendering layout /site/layouts/post.liquid: liquid render error in /site/layouts/post.liquid: Liquid error: divided by 0
+  file:   layouts/post.liquid:12
+  page:   content/blog/hello.md
+  markup: {{ page.views | divided_by: 0 }}
+```
+
+**In `alloy dev`'s overlay,** `BuildError` gets `FilePath`, `Line` and `Snippet` from the error, and the overlay also names the page.
+
+**For tools,** Alloy writes `.alloy/build-errors.json` after every build and every `alloy dev` rebuild, through a temporary file and a rename:
+
+```json
+{
+  "version": 1,
+  "errors": [
+    { "stage": "render", "message": "…", "file": "layouts/post.liquid", "line": 12, "page": "content/blog/hello.md", "markup": "{{ page.views | divided_by: 0 }}" }
+  ]
+}
+```
+
+An empty `errors` list means the build passed. So a config error, which stops `alloy build` before the pipeline, is written too: the config file can't be parsed, or a value in it is invalid. With no config file there's no project to write to, so nothing is written. It's a list so it can hold more later, such as #1543's data provenance; today it has at most one error. Fields that aren't known are left out. The format is stable, like `.alloy/page-manifest.json` (issue #1557).
+
+Docs: the error output and `.alloy/build-errors.json` in the CLI docs, and a row in the `.alloy/` table. A `minor` changeset.
 
 ### Incremental Builds — Dev Mode Only
 
@@ -1983,6 +2099,8 @@ When `render: false`, the taxonomy data is still built and available in template
 
 Duplicate term slugs are not an error when `render: false` — since no pages are generated, there are no output path conflicts.
 
+**Terms with the same slug (issue #1623).** Two terms with the same slug, such as `C++` and `C` (both `c`), claim the same page, so they stop the build. Terms whose slugs only start the same way don't: `java` and `javascript`, `go` and `golang`, or `CSS` and `CSS Grid` each get their own page. Before #1623, those stopped the build too, with `taxonomy "tags" has duplicate term slugs: [java]`. A `patch` changeset.
+
 **Customized declaration:**
 
 ```yaml
@@ -2090,6 +2208,8 @@ Paginated pages additionally receive:
 ```
 
 The `pagination` and `as` variables are only present on pages with a `pagination` front matter block. Non-paginated pages do not receive them. The `as` variable name is user-defined (e.g., `as: articles` → `{{ articles }}`) and provides a convenient top-level alias for `pagination.items`.
+
+**site.pages in a multi-language build (issue #1573).** `site.pages` is the same list in every language: the content pages of every language, and no taxonomy pages, as on a single-language site. Before, a later language's `site.pages` also listed the taxonomy pages of the languages built before it: with `en` as root and `fr`, the `fr` pages listed the English `/tags/` and `/tags/news/`, and no language listed `/fr/tags/`. A `patch` changeset.
 
 ### `site.pages` is built only when a template reads it (issue #1360)
 
@@ -4052,6 +4172,39 @@ To detect this, both `alloy dev` and `alloy serve` write a server lockfile at `.
 - **Cascade ownership**: Process A writes lockfile → Process B overwrites with its PID → Process A shuts down. Process A must NOT delete the lockfile because Process B owns it. The shutdown path reads the lockfile and only removes it if the PID matches the current process (`info.PID == os.Getpid()`).
 - **Filesystem errors**: If `.alloy` exists as a regular file (not a directory), both `WriteLockfile` and `ReadLockfile` return errors. `WriteLockfile` fails at directory creation; `ReadLockfile` fails with a non-IsNotExist error that surfaces to the caller.
 
+### `.alloy/page-manifest.json` (issue #1557)
+
+After each build, and after each rebuild in `alloy dev`, Alloy writes `.alloy/page-manifest.json`: every page that build made, with its URL and the source file it came from. An editor or another tool reads it to open a page's source from its URL, or a page's URL from its file. Repeating Alloy's permalink rules can't do that for every page: template permalinks are only right when Alloy's Liquid renders them, pagination makes many pages from one file, and plugins can add pages and change permalinks.
+
+```json
+{
+  "version": 1,
+  "pages": [
+    { "url": "/post/", "source": "content/post.md", "aliases": ["/old/"], "outputs": ["/post/index.json"] },
+    { "url": "/tags/news/", "source": "layouts/tags.liquid" },
+    { "url": "/team/", "source": "content/team.md" },
+    { "url": "/team/page/2/", "source": "content/team.md" }
+  ]
+}
+```
+
+- **`version`** is `1`. The format is stable: a change that could break a reader raises it.
+- **`url`** is the page's final URL, the same as `page.url`. Every entry has one: a page with `permalink: false` makes no output, so it isn't listed.
+- **`source`** is always the file to edit to change the page, from the project root with forward slashes:
+  - a page from a content file: that file, such as `content/team.md`, for each page pagination makes from it too;
+  - a taxonomy's own pages, such as `/tags/`, `/tags/news/` and `/tags/news/page/2/`: the layout that renders them, as layout resolution found it. A taxonomy uses one layout for all its pages: `layouts/taxonomies/tags.liquid` or `layouts/tags.liquid` for `tags`, or the one its `layout` key names;
+  - a page a plugin added in `onPagesReady`: that plugin's file, such as `plugins/inject.js`. Its `path` names no file.
+
+  It's never `null`.
+- **`aliases`** lists the page's aliases, and **`outputs`** the URLs of its other formats, such as `/post/index.json`. Each is left out when the page has none.
+- **`lang`** is the page's language, on multilingual sites only.
+- **The pages are the ones that build made,** so drafts are listed in `alloy dev` and not in `alloy build`. An incremental rebuild writes the whole list, including pages it didn't render again, and drops deleted pages.
+- **The list is sorted by URL,** so identical builds write identical files.
+- **Writing it:** to a temporary file in `.alloy/` that's then renamed, so a reader never sees half a file. A failed build leaves the last good file in place. An incremental rebuild can skip the write when the list didn't change.
+- **There's no option or config key.** The file is written every time, like Alloy's other files in `.alloy/`, and is never copied to the output.
+
+Docs: a row in the `.alloy/` table in `docs/content/getting-started/project-structure.md`, and the format, with the note that it's stable. A `minor` changeset.
+
 ### Shared Server Features (both modes)
 
 - **File watcher**: `fsnotify` with 50ms debounce. Watches `content/`, `layouts/`, `data/`, `assets/`, `static/`, passthrough `from:` directories, and component source dirs. Both `alloy dev` and `alloy serve` must set up watchers — `alloy serve` is NOT a one-shot build.
@@ -4204,7 +4357,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --quiet, -q        Suppress output
 --port, -p         Server port (default: 3000) — alloy dev and alloy serve
 --no-drafts        Hide draft content (alloy dev only, drafts visible by default)
---refetch          Bypass source cache TTL, fetch fresh data on startup — alloy dev and alloy serve
+--refetch          Bypass source cache TTL, fetch fresh data — alloy build, alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
 --check            Check for newer version — alloy version only
@@ -4343,12 +4496,14 @@ alloy v0.4.2 (up to date)
 # Update available:
 alloy v0.4.2
 Update available: v0.4.2 → v0.5.0
-Upgrade: https://alloyproject.org/docs/upgrade/
+Upgrade: https://alloyssg.dev/upgrade/
 
 # Check failed (network error, rate limit):
 alloy v0.4.2
 Update check failed: <error message>
 ```
+
+The upgrade link is the upgrade page on the project's docs site, `https://alloyssg.dev/upgrade/`. A released binary keeps its link forever, so that page must stay at that address. Before issue #1586 it was a domain that isn't the project's.
 
 The `--check` flag always hits the API — no caching. Without `--check`, the command prints the version and exits (existing behavior). Comparison uses semantic versioning (strip `v` prefix, compare major.minor.patch). Pre-release versions (e.g., `v0.5.0-rc1`) are considered older than the corresponding stable release. A failed check prints the error but exits 0 — it is not a build error.
 
@@ -4363,7 +4518,7 @@ When enabled, `alloy dev` and `alloy serve` perform a background update check on
 
 ```
 Serving at http://localhost:3000
-Update available: v0.4.2 → v0.5.0 — https://alloyproject.org/docs/upgrade/
+Update available: v0.4.2 → v0.5.0 — https://alloyssg.dev/upgrade/
 ```
 
 Design constraints:
@@ -4777,15 +4932,9 @@ build:
 
 Glob patterns matched against the relative path within `assets/`. Matched files are skipped before `onAssetProcess` hooks fire — plugins never see them. This keeps the plugin hook focused on transformation while giving users simple declarative control over what gets copied. Every major SSG (Hugo, 11ty, Jekyll) provides equivalent functionality.
 
-### `--act-as-datetime` Flag (Time Travel for Dev Server)
+### ~~`--act-as-datetime` Flag (Time Travel for Dev Server)~~ (Specced)
 
-Allow the dev server to behave as if it were running at a specified future (or past) date/time. This enables previewing future-`publishDate` content and testing `expiryDate` behavior without setting `draft: true` on every page.
-
-```bash
-alloy dev --act-as-datetime="2026-12-25T00:00:00Z"
-```
-
-All lifecycle filtering (`publishDate`, `expiryDate`) uses the provided datetime instead of `time.Now()`. Collections are built accordingly. The terminal and browser overlay show a banner indicating the simulated time. This is a dev-mode-only feature — `alloy build` and `alloy serve` always use real time.
+Specced as `alloy dev --datetime` in issue #1554. See "`alloy dev --datetime` (issue #1554)" under "1f. Content Lifecycle".
 
 ### Reconsider Error Overlay Approach
 

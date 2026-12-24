@@ -48,7 +48,7 @@ func loadRequiredConfig(cmd *cobra.Command) (*config.Config, error) {
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil, fmt.Errorf("config file not found: %s", configPath)
 			}
-			return nil, fmt.Errorf("loading config: %w", err)
+			return nil, configError(projectRoot(cmd, configPath), configPath, fmt.Errorf("loading config: %w", err))
 		}
 		return cfg, nil
 	}
@@ -78,9 +78,18 @@ func loadRequiredConfig(cmd *cobra.Command) (*config.Config, error) {
 
 	cfg, loadErr := config.LoadWithDefaults(configPath)
 	if loadErr != nil {
-		return nil, fmt.Errorf("loading config: %w", loadErr)
+		return nil, configError(dir, configPath, fmt.Errorf("loading config: %w", loadErr))
 	}
 	return cfg, nil
+}
+
+// projectRoot returns the root of the project whose config file is at path,
+// for when that file can't be loaded: --root, or the folder it's in.
+func projectRoot(cmd *cobra.Command, path string) string {
+	if root, _ := cmd.Flags().GetString("root"); root != "" {
+		return root
+	}
+	return filepath.Dir(path)
 }
 
 var rootCmd = NewRootCommand()

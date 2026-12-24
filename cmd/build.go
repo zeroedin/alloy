@@ -58,12 +58,16 @@ func newBuildCommand() *cobra.Command {
 				v, _ := cmd.Flags().GetString("root")
 				flags["root"] = v
 			}
+			if cmd.Flags().Changed("refetch") {
+				v, _ := cmd.Flags().GetBool("refetch")
+				flags["refetch"] = v
+			}
 			if len(flags) > 0 {
 				config.MergeFlags(cfg, flags)
 			}
 
 			if err := config.Validate(cfg); err != nil {
-				return err
+				return configError(cfg.ProjectRoot, cfg.File, err)
 			}
 			if err := applyBaseURLFlag(cmd, cfg); err != nil {
 				return err
@@ -100,7 +104,7 @@ func newBuildCommand() *cobra.Command {
 				if profiler != nil {
 					profiler.StopProfiling()
 				}
-				return err
+				return withDetails(cfg, err)
 			}
 
 			if profiler != nil {
@@ -127,5 +131,6 @@ func newBuildCommand() *cobra.Command {
 	addBaseURLFlag(cmd)
 	cmd.Flags().Bool("profile", false, "Enable pprof profiling and print per-stage timing breakdown")
 	cmd.Flags().String("profile-dir", ".alloy/profiles", "Directory for profile output files")
+	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
 	return cmd
 }

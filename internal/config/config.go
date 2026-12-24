@@ -9,19 +9,23 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"gopkg.in/yaml.v3"
 )
 
 // Config represents the full alloy.config.yaml structure.
 type Config struct {
 	ProjectRoot   string                       `yaml:"-" toml:"-" json:"-"` // set by Load; directory containing the config file
+	File          string                       `yaml:"-" toml:"-" json:"-"` // set by Load; the config file's absolute path
 	Title         string                       `yaml:"title" toml:"title" json:"title"`
 	BaseURL       string                       `yaml:"baseURL" toml:"baseURL" json:"baseURL"`
 	Language      string                       `yaml:"language" toml:"language" json:"language"`
+	Dev           bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: alloy dev, with or without drafts
 	Verbose       bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only, set via MergeFlags
 	Quiet         bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only, set via MergeFlags
 	Refetch       bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: --refetch bypasses fetch cache
 	IncludeDrafts bool                         `yaml:"-" toml:"-" json:"-"` // CLI-only: dev server includes drafts
+	Datetime      time.Time                    `yaml:"-" toml:"-" json:"-"` // CLI-only: alloy dev --datetime; zero means the current time
 	Data          DataConfig                   `yaml:"data" toml:"data" json:"data"`
 	Build         BuildConfig                  `yaml:"build" toml:"build" json:"build"`
 	Content       ContentConfig                `yaml:"content" toml:"content" json:"content"`
@@ -189,13 +193,14 @@ type WatchMapping struct {
 
 // SourceConfig holds external data source settings.
 type SourceConfig struct {
-	Type     string `yaml:"type" toml:"type" json:"type"`
-	URL      string `yaml:"url" toml:"url" json:"url"`
-	Endpoint string `yaml:"endpoint" toml:"endpoint" json:"endpoint"`
-	Query    string `yaml:"query" toml:"query" json:"query"`
-	Plugin   string `yaml:"plugin" toml:"plugin" json:"plugin"`
-	Cache    int    `yaml:"cache" toml:"cache" json:"cache"`
-	As       string `yaml:"as" toml:"as" json:"as"`
+	Type     string            `yaml:"type" toml:"type" json:"type"`
+	URL      string            `yaml:"url" toml:"url" json:"url"`
+	Endpoint string            `yaml:"endpoint" toml:"endpoint" json:"endpoint"`
+	Query    string            `yaml:"query" toml:"query" json:"query"`
+	Headers  map[string]string `yaml:"headers" toml:"headers" json:"headers"` // rest and graphql only, as written: ${NAME}, never its value (issue #1559)
+	Plugin   string            `yaml:"plugin" toml:"plugin" json:"plugin"`
+	Cache    int               `yaml:"cache" toml:"cache" json:"cache"`
+	As       string            `yaml:"as" toml:"as" json:"as"`
 }
 
 // SitemapConfig holds sitemap generation settings.
@@ -254,21 +259,29 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	// The error keeps the line, where the parser gives it (issue #1542).
+	parseError := func(format string, err error) error {
+		return &builderr.Error{
+			Line: builderr.LineOf(err, b),
+			Err:  fmt.Errorf("parsing config %s: %w", format, err),
+		}
+	}
+
 	cfg := &Config{}
 	ext := strings.ToLower(filepath.Ext(path))
 
 	switch ext {
 	case ".yaml", ".yml":
 		if err := yaml.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config YAML: %w", err)
+			return nil, parseError("YAML", err)
 		}
 	case ".toml":
 		if err := toml.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config TOML: %w", err)
+			return nil, parseError("TOML", err)
 		}
 	case ".json":
 		if err := jsonCodec.Unmarshal(b, cfg); err != nil {
-			return nil, fmt.Errorf("parsing config JSON: %w", err)
+			return nil, parseError("JSON", err)
 		}
 	default:
 		return nil, fmt.Errorf("unsupported config file format: %s", ext)
@@ -277,6 +290,7 @@ func Load(path string) (*Config, error) {
 	absPath, err := filepath.Abs(path)
 	if err == nil {
 		cfg.ProjectRoot = filepath.Dir(absPath)
+		cfg.File = absPath
 	}
 
 	return cfg, nil

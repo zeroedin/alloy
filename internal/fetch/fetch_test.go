@@ -189,15 +189,6 @@ var _ = Describe("Fetch", func() {
 			Expect(found).To(BeFalse(),
 				"expired cache entry must not be returned")
 		})
-
-		It("--refetch flag bypasses cache", func() {
-			// With refetch=true, cache should be ignored and a fresh fetch attempted
-			_, err := fetch.FetchRESTWithRefetch("https://example.com/api", cacheDir, true)
-			Expect(err).To(HaveOccurred(),
-				"stub must fail, proving refetch path is exercised")
-			Expect(err.Error()).NotTo(Equal("not implemented"),
-				"error must be fetch-specific, not generic stub")
-		})
 	})
 
 	// ── Plugin data sources ──────────────────────────────────────────
@@ -438,7 +429,7 @@ var _ = Describe("Fetch", func() {
 
 			// With --refetch, the cache must be bypassed and handler called again.
 			// The build.go case "plugin" branch should skip GetCached when
-			// cfg.Refetch is true, same as FetchRESTWithRefetch behavior.
+			// cfg.Refetch is true, as for rest and graphql sources (issue #1560).
 			result, err = fetch.FetchPluginSource("refetch-src", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(callCount).To(Equal(2),

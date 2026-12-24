@@ -137,6 +137,7 @@ func (e *liquidEngine) SetIncludesDir(dir string) {
 type liquidTemplate struct {
 	tpl            *liquid.Template
 	name           string
+	src            string // as parsed, to place an error in it
 	includesDir    string
 	filterPatterns map[string]*regexp.Regexp
 	shortcodes     map[string]bool // the engine's shortcodes, for partials
@@ -159,19 +160,22 @@ func (e *liquidEngine) Parse(name string, content []byte) (Template, error) {
 	}
 	src = closeInlineShortcodes(src, shortcodes)
 
-	tpl, err := liquid.ParseTemplate(src, &liquid.TemplateOptions{Environment: env})
+	// Line numbers go into error messages, and newLiquidError takes them out
+	// again. Without an includes directory, Render leaves a missing partial's
+	// message in the output, so there it parses without them.
+	tpl, err := liquid.ParseTemplate(src, &liquid.TemplateOptions{Environment: env, LineNumbers: e.includesDir != ""})
 	if err != nil {
-		errMsg := err.Error()
+		perr := newLiquidError("liquid parse error in "+name, name, src, e.includesDir, shortcodes, err)
 		// Replace liquidgo's unresolved i18n key with a readable message
-		errMsg = strings.ReplaceAll(errMsg, "errors.syntax.unknown_tag", "unknown tag")
-		return nil, fmt.Errorf("liquid parse error in %s: %s", name, errMsg)
+		perr.message = strings.ReplaceAll(perr.message, "errors.syntax.unknown_tag", "unknown tag")
+		return nil, perr
 	}
 	tpl.SetName(name)
 	patternSnapshot := make(map[string]*regexp.Regexp, len(e.filterPatterns))
 	for k, v := range e.filterPatterns {
 		patternSnapshot[k] = v
 	}
-	return &liquidTemplate{tpl: tpl, name: name, includesDir: e.includesDir,
+	return &liquidTemplate{tpl: tpl, name: name, src: src, includesDir: e.includesDir,
 		filterPatterns: patternSnapshot, shortcodes: shortcodes}, nil
 }
 
@@ -186,10 +190,12 @@ func compileFilterPattern(filterName string) *regexp.Regexp {
 //	{{ x | myFilter: arg1 }}    → {{ x | plugin_filter: "myFilter", arg1 }}
 func rewriteFilterToPlugin(src, filterName string, pattern *regexp.Regexp) string {
 	return pattern.ReplaceAllStringFunc(src, func(match string) string {
+		// Line breaks stay, so an error after the filter keeps its line.
+		breaks := strings.Repeat("\n", strings.Count(match, "\n"))
 		if strings.Contains(match, ":") {
-			return `| plugin_filter: "` + filterName + `", `
+			return `| plugin_filter: "` + filterName + `", ` + breaks
 		}
-		return `| plugin_filter: "` + filterName + `"`
+		return `| plugin_filter: "` + filterName + `"` + breaks
 	})
 }
 
@@ -256,14 +262,14 @@ func (t *liquidTemplate) Render(ctx map[string]interface{}) ([]byte, error) {
 	}
 	res, err := t.tpl.Render(gocontext.Background(), ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("liquid render error in %s: %s", t.name, err.Error())
+		return nil, newLiquidError("liquid render error in "+t.name, t.name, t.src, t.includesDir, t.shortcodes, err)
 	}
 	for _, err := range res.Errors {
 		var fsErr *liquid.FileSystemError
 		if errors.As(err, &fsErr) && t.includesDir == "" {
 			continue
 		}
-		return nil, fmt.Errorf("liquid render error in %s: %s", t.name, err.Error())
+		return nil, newLiquidError("liquid render error in "+t.name, t.name, t.src, t.includesDir, t.shortcodes, err)
 	}
 	return []byte(res.Output), nil
 }
@@ -294,18 +300,19 @@ func getDefaultEnv() *liquid.Environment {
 // RenderTemplate renders a template string with the given context.
 // Returns an error that includes the source file path on failure.
 func RenderTemplate(source string, sourcePath string, ctx map[string]interface{}) (string, error) {
-	tpl, err := liquid.ParseTemplate(source, &liquid.TemplateOptions{Environment: getDefaultEnv()})
+	tpl, err := liquid.ParseTemplate(source, &liquid.TemplateOptions{Environment: getDefaultEnv(), LineNumbers: true})
 	if err != nil {
-		errMsg := strings.ReplaceAll(err.Error(), "errors.syntax.unknown_tag", "unknown tag")
-		return "", fmt.Errorf("%s: %s", sourcePath, errMsg)
+		perr := newLiquidError(sourcePath, sourcePath, source, "", nil, err)
+		perr.message = strings.ReplaceAll(perr.message, "errors.syntax.unknown_tag", "unknown tag")
+		return "", perr
 	}
 	tpl.SetName(sourcePath)
 	res, err := tpl.Render(gocontext.Background(), ctx, liquid.WithStrictFilters())
 	if err != nil {
-		return "", fmt.Errorf("%s: %s", sourcePath, err.Error())
+		return "", newLiquidError(sourcePath, sourcePath, source, "", nil, err)
 	}
 	if len(res.Errors) > 0 {
-		return "", fmt.Errorf("%s: %s", sourcePath, res.Errors[0].Error())
+		return "", newLiquidError(sourcePath, sourcePath, source, "", nil, res.Errors[0])
 	}
 	return res.Output, nil
 }
@@ -326,11 +333,7 @@ func (fs *alloyFileSystem) ReadTemplateFile(templatePath string) (string, error)
 	if err != nil {
 		return "", liquid.NewFileSystemError(fmt.Sprintf("cannot resolve includes root for %q", templatePath))
 	}
-	candidates := []string{
-		filepath.Join(fs.root, templatePath+".liquid"),
-		filepath.Join(fs.root, templatePath+".html"),
-	}
-	for _, path := range candidates {
+	for _, path := range partialCandidates(fs.root, templatePath) {
 		abs, err := filepath.Abs(path)
 		if err != nil {
 			continue
@@ -600,18 +603,23 @@ func (t *alloyBlockTag) Parse(tokenizer *liquid.Tokenizer) error {
 		if token == "" {
 			return fmt.Errorf("liquid syntax error: '%s' tag was never closed", t.TagName())
 		}
-		if strings.HasPrefix(token, "{%") && strings.HasSuffix(token, "%}") {
-			content := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(token, "{%"), "%}"))
-			content = strings.TrimLeft(content, "- ")
-			content = strings.TrimRight(content, "- ")
-			content = strings.TrimSpace(content)
-			if content == t.endTag {
-				t.bodyText = body.String()
-				return nil
-			}
+		if isEndTag(token, t.endTag) {
+			t.bodyText = body.String()
+			return nil
 		}
 		body.WriteString(token)
 	}
+}
+
+// isEndTag reports whether token is the end tag that closes a shortcode.
+func isEndTag(token, endTag string) bool {
+	if !strings.HasPrefix(token, "{%") || !strings.HasSuffix(token, "%}") {
+		return false
+	}
+	content := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(token, "{%"), "%}"))
+	content = strings.TrimLeft(content, "- ")
+	content = strings.TrimRight(content, "- ")
+	return strings.TrimSpace(content) == endTag
 }
 
 func (t *alloyBlockTag) Render(context liquid.TagContext) string {

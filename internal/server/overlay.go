@@ -15,6 +15,7 @@ type BuildError struct {
 	Message  string // Human-readable error description
 	Stage    string // Pipeline stage where the failure occurred (e.g., "template rendering")
 	Snippet  string // Relevant source code lines around the error
+	Page     string // Source file of the page being built ("" if unavailable)
 }
 
 // OverlayState tracks active build errors for the dev server error overlay.
@@ -95,6 +96,9 @@ func RenderOverlay(errs []BuildError) string {
 			b.WriteString(fmt.Sprintf(` line %d`, e.Line))
 		}
 		b.WriteString(`</div>`)
+		if e.Page != "" {
+			b.WriteString(fmt.Sprintf(`<div>Page: %s</div>`, html.EscapeString(e.Page)))
+		}
 		b.WriteString(fmt.Sprintf(`<div>Stage: %s</div>`, html.EscapeString(e.Stage)))
 		b.WriteString(fmt.Sprintf(`<div>%s</div>`, html.EscapeString(e.Message)))
 		if e.Snippet != "" {
