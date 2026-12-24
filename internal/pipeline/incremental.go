@@ -1077,7 +1077,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
 		ManagedDirs:         managedPassthroughDirs(cfg),
-		ContentPassthroughs: contentPassthroughs,
+		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("collecting output paths: %w", err)
