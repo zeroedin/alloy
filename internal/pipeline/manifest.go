@@ -102,19 +102,21 @@ func manifestLangCodes(cfg *config.Config) []string {
 	return codes
 }
 
-// pageLang returns a page's language on a multilingual site: its lang front
-// matter, else the language folder its file is in.
+// pageLang returns the language a page is built with on a multilingual site.
+// A content page's is the language folder its file is in, whatever its front
+// matter says. A page a plugin added has only its lang front matter: its path
+// isn't a file's, so a folder in it gives no language.
 func pageLang(page *content.Page, langCodes []string) string {
-	if lang, ok := page.FrontMatter["lang"].(string); ok && lang != "" {
-		return lang
-	}
-	rel := filepath.ToSlash(page.RelPath)
-	for _, code := range langCodes {
-		if strings.HasPrefix(rel, code+"/") {
-			return code
+	if page.Origin == "" {
+		rel := filepath.ToSlash(page.RelPath)
+		for _, code := range langCodes {
+			if strings.HasPrefix(rel, code+"/") {
+				return code
+			}
 		}
 	}
-	return ""
+	lang, _ := page.FrontMatter["lang"].(string)
+	return lang
 }
 
 // taxonomyManifestPages lists the pages one language's taxonomies make, as
@@ -147,6 +149,23 @@ func taxonomyManifestPages(cfg *config.Config, taxonomies map[string]*collection
 				url = "/" + urlPrefix + strings.TrimPrefix(url, "/")
 			}
 			result = append(result, manifestPage{URL: url, Source: source, Lang: lang})
+		}
+	}
+	return result
+}
+
+// writtenPages returns the pages whose output is in outputs. A rebuild knows of
+// a new term as soon as a page has it, but doesn't always write the term's
+// page, such as after a _data.yaml edit.
+func writtenPages(pages []manifestPage, outputs []string) []manifestPage {
+	written := make(map[string]bool, len(outputs))
+	for _, path := range outputs {
+		written[path] = true
+	}
+	var result []manifestPage
+	for _, p := range pages {
+		if written[output.ComputeOutputPath(p.URL)] {
+			result = append(result, p)
 		}
 	}
 	return result

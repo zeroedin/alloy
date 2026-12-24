@@ -970,7 +970,8 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		manifest := manifestPages(cfg, allPages, manifestLangCodes(cfg), layoutsDir, permalinkCfg)
 		if bc.Taxonomies != nil && ps.Engine != nil {
 			for _, lt := range langTaxonomies {
-				manifest = append(manifest, taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)...)
+				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
+				manifest = append(manifest, writtenPages(taxPages, buildCache.TaxonomyOutputs())...)
 			}
 		}
 		writePageManifest(cfg.ProjectRoot, manifest)
