@@ -44,6 +44,32 @@ type Config struct {
 	// Timezone is the IANA zone dates without an offset are read in, and
 	// every date is shown in (issue #1553). Empty means UTC.
 	Timezone string `yaml:"timezone" toml:"timezone" json:"timezone"`
+
+	// original is what the site's own config has for the settings an onConfig
+	// hook can change, nil when none ran in the last build (issue #1640).
+	original *hookSettings
+}
+
+// hookSettings are the settings an onConfig hook can change.
+type hookSettings struct {
+	build       BuildConfig
+	structure   StructureConfig
+	passthrough []PassthroughMapping
+	plugins     PluginsConfig
+}
+
+// KeepOriginal remembers the settings an onConfig hook can change, just before
+// the hooks run, for RestoreOriginal.
+func (c *Config) KeepOriginal() {
+	c.original = &hookSettings{c.Build, c.Structure, c.Passthrough, c.Plugins}
+}
+
+// RestoreOriginal undoes what onConfig hooks changed in the last build.
+func (c *Config) RestoreOriginal() {
+	if c.original != nil {
+		c.Build, c.Structure, c.Passthrough, c.Plugins = c.original.build, c.original.structure, c.original.passthrough, c.original.plugins
+		c.original = nil
+	}
 }
 
 // TimezoneLocation returns the zone Timezone names: UTC when it's empty.
