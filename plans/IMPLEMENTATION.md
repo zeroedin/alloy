@@ -1533,6 +1533,7 @@ After `loadSiteData()` loads local data files, the pipeline must iterate `cfg.So
 - `ContentTreeRoute(langCode string) string`: Returns `"content/<lang>/"` for language-specific content discovery.
 - `LanguageData(ctx LanguageContext) map[string]interface{}`: Returns `site.language` data cascade entry (`code`, `title`, `root`, `strings`).
 - `LanguageSiteTitle(globalTitle string, langCfg *config.LanguageConfig) string`: Returns language-specific title override, falling back to global.
+- **Files next to pages, by language (issue #1655)**: a colocated file needs two paths: its source, under `content/<lang>/`, and its output, with `OutputPrefix`. Use the same pair for the copy step and for the claims in `CollectCopyClaims`, so a conflict names the real file. `BuildResult.ContentPassthroughs` keeps the output paths. Spec: PLAN.md → "Files next to pages (issue #1655)". Tests: `test/integration/language_files_test.go` (all 5 fail before the change). A throwaway passed them, and the tests in `internal/` and `cmd`. #1624 needs this first: without it, a site with one root language and a file next to a page stops building. A `patch` changeset.
 - `FilterByLanguage(pages []*content.Page, langCode string) []*content.Page`: Filters pages by `lang` front matter field.
 - `LinkTranslations(pages []*content.Page, languages []string) error`: Groups pages by relative path (stripping language prefix), links matching pages as translations.
 - `GetTranslations(page *content.Page) []TranslationInfo`: Returns URL + language code for each linked translation.
