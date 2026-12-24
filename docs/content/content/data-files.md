@@ -263,9 +263,49 @@ Built-in `rest` and `graphql` types are single-request fetchers. They send one H
 
 ### Caching
 
-All fetched data is cached to `.alloy/fetch-cache/` on disk. The `cache` value sets the TTL in seconds. Cached data survives process restarts. If the TTL has not expired, the cached data is used without fetching.
+Set `cache` on a source to save a copy of its data in `.alloy/fetch-cache/`. Until the copy is that many seconds old, builds read it instead of fetching the source, so with `cache: 3600` two `alloy build` runs in a row make one request.
 
-In `alloy dev`, sources are fetched at startup and on each full rebuild. Editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result.
+A source without `cache` is fetched on every build.
+
+Changing a source's `url`, `endpoint` or `query` fetches it again. A plugin source's copy is saved under the plugin's name, so changing the plugin's code doesn't fetch it again.
+
+To fetch every source now and save fresh copies, add `--refetch`:
+
+```bash
+alloy build --refetch
+```
+
+`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` runs again on the result.
+
+### When a source fails
+
+A source that can't be fetched fails the build, and the error names it:
+
+```text
+Error: source "posts": fetch HTTP 503 from https://api.example.com/posts.json
+```
+
+So does a GraphQL response with errors, even when it also has some of the data:
+
+```text
+Error: source "products": graphql response has errors: Cannot query field "nme" on type "Product".
+```
+
+And so does a `type` that isn't `rest`, `graphql` or `plugin`:
+
+```text
+Error: source "posts": unknown type "rset": use rest, graphql or plugin
+```
+
+A failed response is never saved, and a saved copy that is too old isn't used in its place. While a source is down:
+
+- `alloy build` fails.
+- `alloy serve` doesn't start, and a running one stops at the next rebuild that fetches the source.
+- `alloy dev` keeps running and shows the error in the browser. Once the source is back, the next file change builds the site.
+
+A source with a copy that isn't too old isn't fetched, so it doesn't fail.
+
+To build the site without the data, use a [plugin source](/plugins/node/#data-source-plugins) that catches the error and returns a fallback.
 
 ### Combined with virtual pages
 
