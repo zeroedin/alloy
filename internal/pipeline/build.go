@@ -8,8 +8,10 @@ import (
 	"html"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -298,7 +300,14 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			siteData = make(map[string]interface{})
 		}
 		cacheDir := resolveDir(cfg.ProjectRoot, ".alloy/fetch-cache")
+		headers, err := expandSourceHeaders(cfg)
+		if err != nil {
+			return nil, err
+		}
 		for name, src := range cfg.Sources {
+			if headers[name].missing {
+				continue // alloy dev: no data, and the warning is logged
+			}
 			var fetched interface{}
 			var fetchErr error
 			switch src.Type {
@@ -311,11 +320,16 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 					}
 				}
 				if src.Type == "rest" {
-					fetched, fetchErr = fetch.FetchREST(src.URL)
+					fetched, fetchErr = fetch.FetchREST(src.URL, headers[name].headers...)
 				} else {
-					fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query)
+					fetched, fetchErr = fetch.FetchGraphQL(src.Endpoint, src.Query, headers[name].headers...)
 				}
+				fetchErr = fetch.Redact(fetchErr, headers[name].variables)
 				if fetchErr == nil && src.Cache > 0 {
+					if variable := fetch.FindVariable(fetched, headers[name].variables); variable != "" {
+						log.Printf("warning: source %q isn't cached: its reply has the value of %s", name, variable)
+						break
+					}
 					if cacheErr := fetch.SaveCache(entry, cacheDir, fetched); cacheErr != nil {
 						log.Printf("warning: caching source %s: %v", name, cacheErr)
 					}
@@ -822,6 +836,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				return nil, fmt.Errorf("copying passthrough files: %w", err)
 			}
 		}
+		if err := CheckOutput(cfg); err != nil {
+			return nil, err
+		}
 		timer.Stop()
 		r := &BuildResult{
 			OutputDir:    cfg.Build.Output,
@@ -836,6 +853,7 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			OutputClaims: outputEntries,
 			CopyOrigins:  copyOrigins,
 		}
+		writePageManifest(cfg.ProjectRoot, nil)
 		return r, nil
 	}
 
@@ -932,6 +950,9 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	layoutCache := make(map[string]tmpl.Template)
 	// A new list for this pass: the hooks above may have changed pages.
 	layoutSitePages := tmpl.NewSitePages()
+	// Added to pages after the loop: site.pages has no taxonomy pages, in any
+	// language (issue #1573).
+	var taxonomyPages []*content.Page
 	for _, batch := range batches {
 		rc := &RenderContext{
 			Cfg:            cfg,
@@ -995,9 +1016,10 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			if err != nil {
 				return nil, err
 			}
-			pages = append(pages, taxPages...)
+			taxonomyPages = append(taxonomyPages, taxPages...)
 		}
 	}
+	pages = append(pages, taxonomyPages...)
 	reportEndStage(reporter)
 
 	// Wait for worker pool before dispatching hooks.
@@ -1188,6 +1210,11 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 
 	reportEndStage(reporter)
 
+	timer.Start("Output check")
+	if err := CheckOutput(cfg); err != nil {
+		return nil, err
+	}
+
 	timer.Stop()
 
 	result := &BuildResult{
@@ -1214,6 +1241,28 @@ func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if _, err := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); err != nil {
 		return nil, fmt.Errorf("plugin hook onBuildComplete: %w", err)
 	}
+
+	// List each page this build made, with the file it came from, in
+	// .alloy/page-manifest.json (issue #1557). A failed build returned
+	// above, so the last good manifest stays in place.
+	var manifestLangs []string
+	if multiLang {
+		manifestLangs = langCodes
+	}
+	manifest := manifestPages(cfg, pages, manifestLangs, layoutsDir, permalinkCfg)
+	if engine != nil {
+		for i := range batches {
+			if batches[i].taxonomies == nil {
+				continue
+			}
+			var taxLangCtx *i18n.LanguageContext
+			if multiLang {
+				taxLangCtx = &batches[i].ctx
+			}
+			manifest = append(manifest, taxonomyManifestPages(cfg, batches[i].taxonomies, taxLangCtx, layoutsDir)...)
+		}
+	}
+	writePageManifest(cfg.ProjectRoot, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {
@@ -1628,12 +1677,17 @@ func formatConflicts(conflicts []validation.Conflict) error {
 }
 
 // sourceCacheEntry names a rest or graphql source's entry in
-// .alloy/fetch-cache/: its type, then a hash of the type, URL, endpoint and
-// query as written. The name is safe as a file name on every platform, and
-// a change to any of them starts a new entry (issue #1560).
+// .alloy/fetch-cache/: its type, then a hash of the type, URL, endpoint,
+// query and headers as written, so with the names of the headers' variables
+// and not their values. The name is safe as a file name on every platform,
+// and a change to any of them starts a new entry (issue #1560).
 func sourceCacheEntry(src *config.SourceConfig) string {
 	h := sha256.New()
-	for _, part := range []string{src.Type, src.URL, src.Endpoint, src.Query} {
+	parts := []string{src.Type, src.URL, src.Endpoint, src.Query}
+	for _, name := range slices.Sorted(maps.Keys(src.Headers)) {
+		parts = append(parts, name, src.Headers[name])
+	}
+	for _, part := range parts {
 		h.Write([]byte(part))
 		h.Write([]byte{0})
 	}

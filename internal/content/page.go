@@ -33,7 +33,11 @@ type Page struct {
 	BundleAssets []string
 	TOC          []TOCEntry
 	Dependencies []string // nil = untracked (always re-render); non-nil = tracked source file deps
-	renderedStr  string
+	// Origin is the file to edit to change a page that has no content file
+	// of its own, from the project root with forward slashes: for a page a
+	// plugin added, that plugin's file (issue #1557).
+	Origin      string
+	renderedStr string
 }
 
 // SetRenderedBody updates RenderedBody and clears the cached HTML string.

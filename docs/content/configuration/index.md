@@ -263,6 +263,7 @@ sources:
 | `sources.<name>.url` | string | — | Endpoint URL (rest). |
 | `sources.<name>.endpoint` | string | — | GraphQL endpoint URL. |
 | `sources.<name>.query` | string | — | GraphQL query string. |
+| `sources.<name>.headers` | map | — | [Request headers](/content/data-files/#request-headers) (rest and graphql). `${NAME}` in a value reads an environment variable. |
 | `sources.<name>.plugin` | string | — | Plugin source handler name (for `type: "plugin"`). |
 | `sources.<name>.cache` | integer | — | How many seconds to reuse the fetched data, saved in `.alloy/fetch-cache/`. Without it, the source is fetched on every build. |
 | `sources.<name>.as` | string | source key | `site.data.*` key for the fetched data. Defaults to the source map key. |
