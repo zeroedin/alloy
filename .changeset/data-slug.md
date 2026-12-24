@@ -2,7 +2,7 @@
 type: patch
 ---
 
-`{{ page.slug }}` now ignores a `slug` set in a `_data.yaml`, and always matches the page's URL. Before, a folder's `slug` showed on every page in it, though their URLs never used it, so a link built from `page.slug` could point at a page that doesn't exist.
+`{{ page.slug }}` now ignores a `slug` set in a `_data.yaml`, and gives the page's own slug: its front matter `slug`, else its title, else its file name. Before, a folder's `slug` showed on every page in it, though their URLs never used it, so a link built from `page.slug` could point at a page that doesn't exist.
 
 For example, with this `content/blog/_data.yaml`, and a `content/blog/post.md` titled "Post":
 
