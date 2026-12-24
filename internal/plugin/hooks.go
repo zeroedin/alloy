@@ -206,6 +206,22 @@ func (r *HookRegistry) ScopeFor(event HookName) []*HookScope {
 	return scopes
 }
 
+// SourceFor returns the plugin that registered each hook on the event, in
+// priority order, the order RunEachWithTimeout calls them in. A built-in
+// hook's entry is BuiltinHookSource. Returns nil when no hooks are
+// registered.
+func (r *HookRegistry) SourceFor(event HookName) []string {
+	hooks := r.hooks[event]
+	if len(hooks) == 0 {
+		return nil
+	}
+	sources := make([]string, len(hooks))
+	for i, h := range hooks {
+		sources[i] = h.source
+	}
+	return sources
+}
+
 // pagelessHooks are hooks whose payload does not contain pages.
 var pagelessHooks = map[HookName]bool{
 	OnConfig:           true,

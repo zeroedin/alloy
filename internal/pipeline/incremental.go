@@ -961,6 +961,22 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 
 	reportSummary(reporter, result.PageCount, result.Duration, result.PagesSkipped)
 
+	// The page manifest lists the whole site, not only the pages this
+	// rebuild rendered: allPages holds every page, so a deleted page leaves
+	// it and an unchanged one stays (issue #1557). A rebuild with a claim
+	// conflict keeps the last good manifest.
+	if fsMode && len(claimConflicts) == 0 {
+		manifest := manifestPages(cfg, allPages, manifestLangCodes(cfg))
+		if bc.Taxonomies != nil && ps.Engine != nil {
+			for _, lt := range langTaxonomies {
+				manifest = append(manifest, taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)...)
+			}
+		}
+		if err := writePageManifest(cfg.ProjectRoot, manifest); err != nil {
+			log.Printf("warning: writing .alloy/page-manifest.json: %v", err)
+		}
+	}
+
 	if ps.Hooks != nil && ps.Hooks.HasHooks(plugin.OnBuildComplete) {
 		if _, hookErr := ps.Hooks.RunWithTimeout(plugin.OnBuildComplete, buildCompletePayload(result)); hookErr != nil {
 			log.Printf("warning: plugin hook onBuildComplete: %v", hookErr)

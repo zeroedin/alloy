@@ -186,6 +186,25 @@ func (r *Registry) Plugins() []PluginInfo {
 	return r.plugins
 }
 
+// PluginFile returns the file of the plugin with the given name, from the
+// project root with forward slashes, such as "plugins/inject.js". It
+// returns "" when no discovered plugin has that name.
+func (r *Registry) PluginFile(name string) string {
+	for _, p := range r.plugins {
+		if p.Name != name {
+			continue
+		}
+		path := p.Path
+		if r.projectRoot != "" {
+			if rel, err := filepath.Rel(r.projectRoot, path); err == nil {
+				path = rel
+			}
+		}
+		return filepath.ToSlash(path)
+	}
+	return ""
+}
+
 // ConflictWarnings returns any name conflict warnings produced during plugin loading.
 func (r *Registry) ConflictWarnings() []string {
 	return r.conflictWarns

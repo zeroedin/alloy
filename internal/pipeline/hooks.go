@@ -586,11 +586,26 @@ func runOnPagesReady(pages []*content.Page, ps *PipelineState) ([]*content.Page,
 		}
 	}
 
+	// A page a hook adds records that hook's plugin file as its origin, the
+	// file to edit to change it (issue #1557).
+	sources := ps.Hooks.SourceFor(plugin.OnPagesReady)
+	originOf := func(i int) string {
+		if i >= len(sources) {
+			return ""
+		}
+		if ps.Registry != nil {
+			if file := ps.Registry.PluginFile(sources[i]); file != "" {
+				return file
+			}
+		}
+		return sources[i]
+	}
+
 	err := ps.Hooks.RunEachWithTimeout(plugin.OnPagesReady,
 		func(_ int, _ *plugin.HookScope) interface{} {
 			return buildPagesReadyPayload(pages, unionScope, ps.SiteData)
 		},
-		func(_ int, _ *plugin.HookScope, result interface{}) error {
+		func(i int, _ *plugin.HookScope, result interface{}) error {
 			resultMap, ok := toGoMap(result)
 			if !ok {
 				return nil
@@ -618,6 +633,7 @@ func runOnPagesReady(pages []*content.Page, ps *PipelineState) ([]*content.Page,
 						return fmt.Errorf("virtual page URL %q collides with existing page %s", vp.URL, existingPath)
 					}
 					urlIndex[vp.URL] = vp.RelPath
+					vp.Origin = originOf(i)
 					pages = append(pages, vp)
 				}
 				return nil
@@ -637,6 +653,7 @@ func runOnPagesReady(pages []*content.Page, ps *PipelineState) ([]*content.Page,
 						return fmt.Errorf("virtual page URL %q collides with existing page %s", vp.URL, existingPath)
 					}
 					urlIndex[vp.URL] = vp.RelPath
+					vp.Origin = originOf(i)
 					pages = append(pages, vp)
 				}
 				return nil
