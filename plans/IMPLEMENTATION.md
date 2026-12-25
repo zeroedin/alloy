@@ -1746,6 +1746,8 @@ Production server command (`alloy serve`). Uses `ModePreview` — same pipeline 
 9. Block until interrupt.
 10. **Remove server lockfile (issue #1094)**: In the shutdown path (after `<-sigCh`), read the lockfile and only remove if the PID matches the current process: `if info, _ := server.ReadLockfile(cfg.ProjectRoot); info != nil && info.PID == os.Getpid() { server.RemoveLockfile(cfg.ProjectRoot) }`. This PID guard prevents Process A from deleting a lockfile that Process B has since overwritten (cascade scenario, issue #1124).
 
+**Folders added while the server runs (issue #1673)** — do it in `startWatcher` (`cmd/watcher.go`), so `alloy dev` and `alloy serve` get the same events. For a new folder, add its watches first, then send a change for each file in it, and none for the folder itself. A removed or renamed folder can't be read anymore, so the watcher has to remember the files it has seen, and send a removal for each. Spec: PLAN.md → "Folders added while the server runs (issue #1673)". Tests: `test/integration/new_folders_test.go` (all 6 fail before the change). A throwaway that did this passed them. A `patch` changeset.
+
 **Recopy conflicts are judged when the batch settles (issue #1339)** — `cmd/serve.go` (`applyRecopy`, called per event from the watcher callback) and `cmd/dev.go` (the recopy loop using `recopyBlockedBy`) check each event against the claims as they stand at that moment, and append a conflict at once. A remove later in the same batch frees the claim, but the earlier conflict stays and the blocked copy is never retried.
 
 Fix, the same in both commands: after the per-event loop, go back over the recorded conflicts. For each:

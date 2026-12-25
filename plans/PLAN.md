@@ -1285,6 +1285,16 @@ passthrough:
 
 **Passthrough file watching** — `WatchDirs()` must include all passthrough `from:` directories from config. Passthrough sources are directory trees — the watcher must recursively watch subdirectories, including subdirectories created after the server starts. Changes to passthrough files are classified as `PassthroughChange` and trigger a targeted file recopy instead of a full pipeline rebuild.
 
+**Folders added while the server runs (issue #1673).** When a folder is copied, moved or renamed in a `static`, `assets` or passthrough folder, the output has what a build of the same files makes, in `alloy dev` and `alloy serve`:
+
+- **A new folder:** its files are copied, and those in its folders. The watcher watches them from then on.
+- **A folder moved out or renamed:** the files it had are removed from the output.
+- **Conflicts:** each file is checked as if it was added alone. Only a file with a conflict is left out.
+
+The system reports only the folder, not the files that were in it already. Before #1673, Alloy tried to copy the folder as a file. That left an empty file with its name in the output, and none of its files.
+
+A `patch` changeset.
+
 ### Watch Directories (issue #530)
 
 Plugin filters may read files from directories outside the standard content tree (e.g., `elements/rh-*/docs/*.md` for component documentation). These directories are invisible to the file watcher, so changes never trigger rebuilds during `alloy serve`.
