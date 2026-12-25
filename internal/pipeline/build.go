@@ -528,7 +528,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 
 		// Lifecycle filter
 		if !cfg.IncludeDrafts {
-			maps.Copy(drafts, draftOutputs(batchPages, pageURL))
+			maps.Copy(drafts, draftOutputs(batchPages, ps, layoutsDir, permalinkCfg, pageURL))
 		}
 		batchPages = content.FilterByLifecycle(batchPages, sitetime.Now(), cfg.IncludeDrafts)
 
@@ -624,6 +624,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// Return: { addOutputs: { "path": "source" } }. Added paths feed into
 	// DetectConflicts(). Fires here — after output path computation, after
 	// onPagesReady, after taxonomy collection and pagination (issue #975).
+	var pluginOutputs []validation.OutputPathEntry
 	if hooks.HasHooks(plugin.OnBeforeValidation) {
 		outputPaths := make([]string, len(outputEntries))
 		for i, e := range outputEntries {
@@ -653,7 +654,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 					return fmt.Errorf("onBeforeValidation addOutputs must be a map, got %T", addOutputsVal)
 				}
 				for path, source := range addOutputsMap {
-					outputEntries = append(outputEntries, validation.OutputPathEntry{
+					pluginOutputs = append(pluginOutputs, validation.OutputPathEntry{
 						Path:   path,
 						Source: fmt.Sprintf("%v", source),
 					})
@@ -664,6 +665,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		if err != nil {
 			return nil, fmt.Errorf("plugin hook onBeforeValidation: %w", err)
 		}
+		outputEntries = append(outputEntries, pluginOutputs...)
 	}
 
 	// sitemap.xml is generated into the output directory under the same
@@ -1253,7 +1255,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 	linked := linkedPages(manifest, read, nil)
 	addLinkedFrom(manifest, linked)
-	buildCache.SetLinks(linked, drafts)
+	buildCache.SetLinks(linked, drafts, unwrittenFormats(pages, layoutsDir, permalinkCfg))
+	buildCache.SetPluginOutputs(pluginOutputs)
 	broken := CheckLinks(cfg, buildCache, outputEntries)
 	// alloy dev goes on, so a page can link to one that isn't written yet.
 	if len(broken) > 0 && cfg.Links.FailOnBroken && !cfg.Dev {
@@ -1372,6 +1375,17 @@ type batchContext struct {
 	listMaps []listMap
 }
 
+// applyFolderData merges the site's data and that of the page's folders into
+// its front matter.
+func applyFolderData(page *content.Page, ps *PipelineState) {
+	var dirData map[string]interface{}
+	if len(ps.CascadeData) > 0 {
+		dirData = cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, page.RelPath)
+	}
+	pctx := cascade.BuildContext(ps.SiteData, dirData, page.FrontMatter)
+	page.FrontMatter = pctx.ToMap()
+}
+
 // applyBatchContext applies cascade data, runs onPagesReady hook for virtual
 // page injection, then builds collections and taxonomies for a set of pages.
 // Used in both Build()'s per-batch loop and BuildIncremental().
@@ -1382,12 +1396,7 @@ type batchContext struct {
 // language's pages, not the full site. Cross-language virtual page injection is not supported.
 func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineState, permalinkCfg map[string]string) ([]*content.Page, *batchContext, error) {
 	for _, page := range pages {
-		var dirData map[string]interface{}
-		if len(ps.CascadeData) > 0 {
-			dirData = cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, page.RelPath)
-		}
-		pctx := cascade.BuildContext(ps.SiteData, dirData, page.FrontMatter)
-		page.FrontMatter = pctx.ToMap()
+		applyFolderData(page, ps)
 	}
 
 	if ps.Hooks.HasHooks(plugin.OnPagesReady) {

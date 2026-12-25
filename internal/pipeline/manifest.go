@@ -69,16 +69,9 @@ func manifestPages(cfg *config.Config, pages []*content.Page, langCodes []string
 		if aliases, _ := permalink.ResolveAliases(page); len(aliases) > 0 {
 			mp.Aliases = append([]string(nil), aliases...)
 		}
-		if pageHasNonHTMLOutput(page) {
-			// A page without a layout, such as layout: false, gets no other
-			// formats: both builds skip them with the layout.
-			if layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg); err == nil && layoutPath != "" {
-				outPath := output.ComputeOutputPath(page.URL)
-				for _, format := range page.Outputs {
-					if format != "html" {
-						mp.Outputs = append(mp.Outputs, "/"+filepath.ToSlash(formatOutputPath(outPath, format)))
-					}
-				}
+		if formats, written := otherFormats(page, layoutsDir, permalinkCfg); written {
+			for _, path := range formats {
+				mp.Outputs = append(mp.Outputs, "/"+filepath.ToSlash(path))
 			}
 		}
 		if langCodes != nil {

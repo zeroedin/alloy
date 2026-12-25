@@ -407,12 +407,14 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 
 	plRenderer := newPermalinkRenderer(ps.Engine)
+	permalinkCfg := buildPermalinkCfg(ps)
+	layoutsDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Layouts)
 
 	// The output paths of the drafts that alloy dev --no-drafts leaves out
 	// (issue #1561).
 	var drafts map[string]bool
 	if !cfg.IncludeDrafts {
-		drafts = draftOutputs(allPages, func(page *content.Page) (string, error) {
+		drafts = draftOutputs(allPages, ps, layoutsDir, permalinkCfg, func(page *content.Page) (string, error) {
 			return resolvePagePermalink(page, ps, plRenderer)
 		})
 	}
@@ -430,8 +432,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 	pagesToRender = filteredToRender
-
-	permalinkCfg := buildPermalinkCfg(ps)
 
 	for _, page := range allPages {
 		url, err := resolvePagePermalink(page, ps, plRenderer)
@@ -678,7 +678,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// list for this pass: the hooks above may have changed pages
 	// (issue #1360).
 	rc.SitePages = tmpl.NewSitePages()
-	layoutsDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Layouts)
 	for _, page := range pagesToRender {
 		layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg)
 		if err != nil {
@@ -951,6 +950,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	for _, lt := range langTaxonomies {
 		claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
 	}
+	// So do the paths that plugins added in the last full build: a rebuild
+	// doesn't run onBeforeValidation (issue #1561).
+	if claimErr == nil {
+		claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
+	}
 	var claimConflicts []error
 	// A term that lost its last page gets no page from the regeneration,
 	// but its old output is still there, listing the page that left. A full
@@ -991,10 +995,10 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				manifest = append(manifest, writtenPages(taxPages, buildCache.TaxonomyOutputs())...)
 			}
 		}
-		previous, _ := buildCache.Links()
+		previous, _, _ := buildCache.Links()
 		linked := linkedPages(manifest, read, previous)
 		addLinkedFrom(manifest, linked)
-		buildCache.SetLinks(linked, drafts)
+		buildCache.SetLinks(linked, drafts, unwrittenFormats(allPages, layoutsDir, permalinkCfg))
 		if claimErr == nil { // or the site's output paths aren't known
 			broken = CheckLinks(cfg, buildCache, claimEntries)
 		}

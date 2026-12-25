@@ -91,15 +91,17 @@ func linkOutput(target string, outputs map[string]bool) (string, bool) {
 
 // CheckLinks returns the links that go nowhere in the pages c has from the
 // last build: those to a path that isn't in claims, every output path of the
-// site, nor in links.ignore.
+// site, nor in links.ignore. A page also claims formats that aren't written.
 func CheckLinks(cfg *config.Config, c *cache.Cache, claims []validation.OutputPathEntry) []builderr.Warning {
 	if c == nil {
 		return nil
 	}
-	pages, drafts := c.Links()
+	pages, drafts, unwritten := c.Links()
 	outputs := make(map[string]bool, len(claims))
 	for _, claim := range claims {
-		outputs[strings.TrimPrefix(filepath.ToSlash(claim.Path), "/")] = true
+		if path := strings.TrimPrefix(filepath.ToSlash(claim.Path), "/"); !unwritten[path] {
+			outputs[path] = true
+		}
 	}
 	ignored := func(target string) bool {
 		for _, prefix := range cfg.Links.Ignore {
@@ -180,8 +182,9 @@ func addLinkedFrom(manifest []manifestPage, pages []links.Page) {
 // draftOutputs returns the output paths the drafts among pages have in alloy
 // dev, for a warning to say that a link's target is one. resolve returns a
 // page's URL. A draft that doesn't resolve is left out: it isn't built, so it
-// can't fail the build.
-func draftOutputs(pages []*content.Page, resolve func(*content.Page) (string, error)) map[string]bool {
+// can't fail the build. The drafts may get their folder's data, so the build
+// must be done with them.
+func draftOutputs(pages []*content.Page, ps *PipelineState, layoutsDir string, permalinkCfg map[string]string, resolve func(*content.Page) (string, error)) map[string]bool {
 	outputs := make(map[string]bool)
 	for _, page := range pages {
 		if !page.Draft {
@@ -196,8 +199,34 @@ func draftOutputs(pages []*content.Page, resolve func(*content.Page) (string, er
 		for _, alias := range aliases {
 			outputs[output.ComputeOutputPath(alias)] = true
 		}
+		if pageHasNonHTMLOutput(page) {
+			page.URL = url
+			applyFolderData(page, ps) // it can set the layout
+			if formats, written := otherFormats(page, layoutsDir, permalinkCfg); written {
+				for _, path := range formats {
+					outputs[path] = true
+				}
+			}
+		}
 	}
 	return outputs
+}
+
+// unwrittenFormats returns the output paths that pages claim for formats the
+// build doesn't write. Every other claim is of a file that's there.
+func unwrittenFormats(pages []*content.Page, layoutsDir string, permalinkCfg map[string]string) map[string]bool {
+	unwritten := make(map[string]bool)
+	for _, page := range pages {
+		if page.Kind == "taxonomy" || page.Kind == "taxonomy_term" || !output.ShouldWrite(page.URL) {
+			continue
+		}
+		if formats, written := otherFormats(page, layoutsDir, permalinkCfg); !written {
+			for _, path := range formats {
+				unwritten[path] = true
+			}
+		}
+	}
+	return unwritten
 }
 
 // LogBrokenLinks prints a warning for each target of the broken links.
