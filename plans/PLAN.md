@@ -675,6 +675,13 @@ pagination:
 
 The user can change the segment word (`path: "p"` → `/articles/p/2/`, `path: "seite"` → `/articles/seite/2/`). First page always outputs at the base permalink with no segment.
 
+**Outputs and aliases (issue #1669).** The pages that pagination makes get these from their source:
+
+- `outputs`: each page is written in every format, next to its HTML: `/articles/index.json`, `/articles/page/2/index.json`.
+- `aliases`: they go to the first page. An alias is one URL, so it can't go to each of them.
+
+Before #1669, both did nothing on a paginated page. A `patch` changeset.
+
 ### Pagination Context
 
 Templates with pagination receive a `pagination` object:
