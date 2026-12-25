@@ -1487,6 +1487,7 @@ At this point, `alloy build` works end-to-end on test fixtures.
 
 - REST/GraphQL fetching, file-based caching, XML/CSV parsing, GraphQL data unwrapping
 - Plugin source handler registration, invocation, error propagation, reset/cleanup (issue #979)
+- **A source with no settings (issue #1670)**: YAML gives `nil` for `posts:`, and the fetch loop in `Build` reads `src.Type` from it. Treat `nil` as an empty `SourceConfig`. Spec: PLAN.md → "A source with no settings (issue #1670)". Tests: `test/integration/empty_source_test.go` (fails before the change). A `patch` changeset.
 - **Source headers from environment variables (issue #1559)**: `headers` on `rest` and `graphql` sources, with `${NAME}` read from the environment when the request is made. Spec: PLAN.md → "Source headers from environment variables (issue #1559)". Tests: `test/integration/source_headers_test.go` (26 specs fail before the change, 3 pass and guard the change). They run the real binary against local stand-in servers that record the headers they get. Variables are named `ALLOY_TEST_*`, and the spec removes any from its environment first.
   - Depends on #1560: two specs need its cache (the cache holds no value, and two sources with the same URL and different headers get separate entries). Both are on `main`, and so is #1576: a failed fetch stops the build, a 401 included.
   - No throwaway was tried: the change spans the config, the fetch code, the pipeline and the output. What each needs:

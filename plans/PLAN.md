@@ -1140,6 +1140,8 @@ A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
 
+**A source with no settings (issue #1670).** `posts:` with nothing after it means the same as `posts: {}`. It has no `type`, so the build stops: `source "posts": unknown type "": use rest, graphql or plugin`. Before #1670, it crashed the build. A `patch` changeset.
+
 **Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
 
 - **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
