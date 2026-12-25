@@ -13,7 +13,7 @@ warning: broken link to /blog/spring/ (a draft), from 1 page
 ```
 
 - **What's checked:** the addresses in `<a>`, `<img>`, `<source>`, `<link>` and `<script>`, `srcset` included. They can be paths, relative links, or full links that start with the site's `baseURL`. Links to other sites and to a `#section` aren't checked.
-- **What counts as there:** everything the build writes or copies: pages, aliases, tag pages, other formats, and files such as images and stylesheets. For a file that a plugin writes by itself, return its path as `addOutputs` from `onBeforeValidation`, or add it to `links.ignore`.
+- **What counts as there:** everything the build writes or copies: pages, aliases, tag pages, other formats, and files such as images and stylesheets. For a file that a plugin writes by itself, return its path as `addOutputs` from `onBeforeValidation`, or add it to `links.ignore`. `alloy dev` now keeps the paths from `addOutputs` after a rebuild too, so a page or a file that takes one shows as a conflict there, as in `alloy build`.
 - **Drafts:** `alloy build` leaves them out, so a link to one is broken, and the warning says why. `alloy dev` builds them, so there the link works.
 
 If the host serves some paths itself, such as an API or uploaded media, list how they start under `links.ignore`. Paths there are within the site, without the path of a `baseURL` such as `https://example.com/docs`. To make a broken link fail `alloy build` and `alloy serve`, set `links.failOnBroken`. For a single build, such as in CI, use `alloy build --fail-on-broken-links`. `alloy dev` only ever warns.
