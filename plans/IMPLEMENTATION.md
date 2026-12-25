@@ -1529,6 +1529,7 @@ After `loadSiteData()` loads local data files, the pipeline must iterate `cfg.So
 **File**: `internal/i18n/i18n.go`
 
 - `BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageContext, error)`: Returns contexts sorted by weight (lowest first = default). Errors when nil/empty.
+- **Languages with the same weight (issue #1671)**: `BuildLanguageContexts` ranges over a map, so with equal weights the sort keeps a random order. Compare the codes when the weights are equal. Spec: PLAN.md → "Languages with the same weight (issue #1671)". Tests: `test/integration/language_order_test.go` (both fail before the change). A `patch` changeset.
 - **A language with no settings (issue #1656)**: YAML gives `nil` for `fr:`, and `BuildLanguageContexts` reads it in two places: the loop over `cfg`, and the sort by weight. Treat `nil` as an empty `LanguageConfig`. Spec: PLAN.md → "A language with no settings (issue #1656)". Tests: `test/integration/empty_language_test.go` (both fail before the change). A `patch` changeset.
 - `OutputPrefix(langCode string, isRoot bool) string`: Returns `""` for root language, `"lang/"` for non-root.
 - `ContentTreeRoute(langCode string) string`: Returns `"content/<lang>/"` for language-specific content discovery.
