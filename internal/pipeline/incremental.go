@@ -454,10 +454,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 	// Taxonomies per language, as Build groups them (issue #1320). They
 	// come from the same pages as bc.Taxonomies, before pagination.
-	langTaxonomies, err := taxonomiesByLanguage(cfg, allPages, bc.Taxonomies)
+	siteLangs, err := siteLanguages(cfg, resolveDir(cfg.ProjectRoot, cfg.Structure.Content))
 	if err != nil {
 		return nil, err
 	}
+	langTaxonomies := taxonomiesByLanguage(cfg, siteLangs, allPages, bc.Taxonomies)
 
 	// Track which RelPaths need rendering before pagination expands them
 	renderRelPaths := make(map[string]bool, len(pagesToRender))
@@ -983,7 +984,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	var manifest []manifestPage
 	var broken []builderr.Warning
 	if fsMode {
-		manifest = manifestPages(cfg, allPages, manifestLangCodes(cfg), layoutsDir, permalinkCfg)
+		manifest = manifestPages(cfg, allPages, languageCodes(siteLangs), layoutsDir, permalinkCfg)
 		if bc.Taxonomies != nil && ps.Engine != nil {
 			for _, lt := range langTaxonomies {
 				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
@@ -1255,26 +1256,19 @@ type languageTaxonomies struct {
 
 // taxonomiesByLanguage splits the taxonomies by language, as Build's
 // per-language batches do (issue #1320): one batch per language whose content
-// directory exists. A site with one root language keeps the combined set, with
-// no language context, as Build does.
-func taxonomiesByLanguage(cfg *config.Config, pages []*content.Page, combined map[string]*collection.TaxonomyCollection) ([]languageTaxonomies, error) {
+// directory exists. With no langs, from siteLanguages, it keeps the combined
+// set, with no language context, as Build does.
+func taxonomiesByLanguage(cfg *config.Config, langs []i18n.LanguageContext, pages []*content.Page, combined map[string]*collection.TaxonomyCollection) []languageTaxonomies {
 	if combined == nil {
-		return nil, nil
+		return nil
 	}
-	if len(cfg.Languages) == 0 {
-		return []languageTaxonomies{{taxonomies: combined}}, nil
-	}
-	langContexts, err := i18n.BuildLanguageContexts(cfg.Languages)
-	if err != nil {
-		return nil, fmt.Errorf("i18n setup: %w", err)
-	}
-	if len(langContexts) == 1 && langContexts[0].Root {
-		return []languageTaxonomies{{taxonomies: combined}}, nil
+	if langs == nil {
+		return []languageTaxonomies{{taxonomies: combined}}
 	}
 	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
-	result := make([]languageTaxonomies, 0, len(langContexts))
-	for i := range langContexts {
-		lc := &langContexts[i]
+	result := make([]languageTaxonomies, 0, len(langs))
+	for i := range langs {
+		lc := &langs[i]
 		// Build skips a language with no content directory, so it gets no
 		// taxonomy pages or claims. An existing empty directory still does.
 		if _, statErr := os.Stat(filepath.Join(contentDir, lc.Code)); errors.Is(statErr, fs.ErrNotExist) {
@@ -1293,7 +1287,7 @@ func taxonomiesByLanguage(cfg *config.Config, pages []*content.Page, combined ma
 			taxonomies: collection.BuildTaxonomies(langPages, cfg.Taxonomies),
 		})
 	}
-	return result, nil
+	return result
 }
 
 // staleTaxonomyOutputs returns the taxonomy output paths the previous build

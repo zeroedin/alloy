@@ -89,23 +89,6 @@ func manifestPages(cfg *config.Config, pages []*content.Page, langCodes []string
 	return result
 }
 
-// manifestLangCodes returns the site's language codes on a multilingual
-// site, as Build's language batches decide it, and nil otherwise.
-func manifestLangCodes(cfg *config.Config) []string {
-	if len(cfg.Languages) == 0 {
-		return nil
-	}
-	langContexts, err := i18n.BuildLanguageContexts(cfg.Languages)
-	if err != nil || (len(langContexts) == 1 && langContexts[0].Root) {
-		return nil
-	}
-	codes := make([]string, len(langContexts))
-	for i, lc := range langContexts {
-		codes[i] = lc.Code
-	}
-	return codes
-}
-
 // pageLang returns the language a page is built with on a multilingual site.
 // A content page's is its lang when that's one of the site's languages: Build
 // sets it from the page's folder, and a hook can change it. A rebuild doesn't

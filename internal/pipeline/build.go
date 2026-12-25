@@ -438,20 +438,14 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// LinkTranslations between passes (no-op for single batch).
 	// Pass 2 (steps 12-15): layout resolution + rendering per batch.
 
-	var langContexts []i18n.LanguageContext
-	if len(cfg.Languages) > 0 {
-		var langErr error
-		langContexts, langErr = i18n.BuildLanguageContexts(cfg.Languages)
-		if langErr != nil {
-			return nil, fmt.Errorf("i18n setup: %w", langErr)
-		}
-	} else {
-		langContexts = []i18n.LanguageContext{{Code: cfg.Language, Root: true}}
+	langContexts, err := siteLanguages(cfg, contentDir)
+	if err != nil {
+		return nil, err
 	}
-	multiLang := len(langContexts) > 1 || (len(langContexts) == 1 && !langContexts[0].Root)
-	langCodes := make([]string, len(langContexts))
-	for idx, lc := range langContexts {
-		langCodes[idx] = lc.Code
+	langCodes := languageCodes(langContexts)
+	multiLang := langContexts != nil
+	if !multiLang {
+		langContexts = []i18n.LanguageContext{{Code: cfg.Language, Root: true}}
 	}
 
 	type langBatch struct {
@@ -1244,11 +1238,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// List each page this build made, with the file it came from, for
 	// .alloy/page-manifest.json (issue #1557).
 	timer.Start("Link check")
-	var manifestLangs []string
-	if multiLang {
-		manifestLangs = langCodes
-	}
-	manifest := manifestPages(cfg, pages, manifestLangs, layoutsDir, permalinkCfg)
+	manifest := manifestPages(cfg, pages, langCodes, layoutsDir, permalinkCfg)
 	if engine != nil {
 		for i := range batches {
 			if batches[i].taxonomies == nil {

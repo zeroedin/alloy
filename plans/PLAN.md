@@ -1476,6 +1476,17 @@ languages:
 
 With `root: true`, English pages output at `_site/about/index.html` while French pages output at `_site/fr/about/index.html`.
 
+**One language with `root: true` (issue #1624).** A site can have only one language, for example before its translations are ready. When that language has `root: true`, it works as the root language of a site with several does: `content/en/about.md` builds to `/about/`, and `page.lang`, `site.language` and folder collections are filled in. Adding a second language later doesn't move any page.
+
+- **Pages in `content/` itself:** such a site can also have no folder for its language. Then `content/` holds its pages, and it builds as a site without `languages` does, as before.
+- **With `content/en/`,** only that folder's pages are built, as on a site with several languages.
+
+Before #1624, a site with one root language was always built as if it had no `languages`. `content/en/about.md` went to `/en/about/`, there was no home page at `/`, and `page.lang`, `site.language` and folder collections were empty.
+
+A `minor` changeset with a migration note, since URLs change: `/en/about/` becomes `/about/`. To keep the old URLs, remove `languages`: the site was built as if it wasn't there. Removing only `root: true` isn't enough, since it moves the tag pages, a `404.html` and every page with its own `permalink` under `/en/`. Pages outside the language's folder aren't built anymore, so move them into it.
+
+A file next to a page moves with it: `content/en/blog/pic.png` goes to `/blog/pic.png` (see "Files next to pages (issue #1655)").
+
 ### Data Cascade Integration
 
 When building for a specific language, the active language's config block populates `site.language`:
