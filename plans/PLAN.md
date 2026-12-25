@@ -675,6 +675,10 @@ pagination:
 
 The user can change the segment word (`path: "p"` → `/articles/p/2/`, `path: "seite"` → `/articles/seite/2/`). First page always outputs at the base permalink with no segment.
 
+**A permalink from the item alone (issue #1675).** With `perPage: 1`, the whole permalink can come from the item: `permalink: "{{ product.url }}"`. Each page is at its item's URL. An item without one stops the build: `template permalink "{{ product.url }}" rendered to empty string for products.md`. The source page itself isn't written, so its own URL doesn't count.
+
+Before #1675, such a permalink always stopped the build. A `patch` changeset.
+
 ### Pagination Context
 
 Templates with pagination receive a `pagination` object:
