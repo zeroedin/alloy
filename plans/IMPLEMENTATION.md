@@ -1757,6 +1757,8 @@ Only the conflicts kept reach `fail` in `alloy serve` or `srv.Overlay().SetError
 
 Tests: "a recopy conflict is judged when the batch settles (issue #1339)" in `test/integration/recopy_batch_test.go` (3 red, 1 green guard; it runs the real binary). The existing "exits 1 when a changed static file claims a page's output path" in `serve_fails_test.go` must stay green. No docs change: the docs don't describe batches. Changeset: `patch`.
 
+**A conflict that a later change resolves (issue #1674)** — keep the copies that are still blocked from one batch to the next, and judge them again with the new ones in `settleBlockedCopies`. It drops a copy whose file is gone, and writes one whose path is free now. The overlay then gets the full list, so remove all its earlier conflicts first. A rebuild starts the list again from its own result. Spec: PLAN.md → "A conflict that a later change resolves (issue #1674)". Tests: `test/integration/stale_conflict_test.go` (2 fail before the change, 1 guards it). A throwaway that did this passed them, and the specs of #1339. A `patch` changeset.
+
 **`server.RecopyPassthroughFile(changedPath string, cfg *config.Config) (string, error)`** — Finds the matching passthrough mapping by checking which `from:` directory the `changedPath` is under. Computes the relative path within `from:`, constructs the output path as `_site/<to>/<relative-path>`, copies the single file, and returns the output path. Returns error if no matching mapping is found or the copy fails.
 
 **Test note**: The cmd tests verify both `dev` and `serve` commands are registered via `root.Find()` without calling `Execute()`. Server startup behavior is tested directly in `internal/server/server_test.go`.
