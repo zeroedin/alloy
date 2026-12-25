@@ -83,7 +83,7 @@ type BuildResult struct {
 	PagesRendered       []string                     // source paths of pages that were rendered
 	RenderedContent     map[string]string            // page key → final rendered HTML (RelPath for regular pages, URL for generated pages)
 	FormatContent       map[string]map[string]string // page key → format → rendered content (non-HTML format bodies, issue #1102)
-	ContentPassthroughs []string                     // relative paths of non-content files copied from content/ to output
+	ContentPassthroughs []string                     // output paths of non-content files copied from content/
 	StageTimings        []StageTiming                // per-stage durations (populated when BuildOptions.Profile is true)
 	Cache               *cache.Cache                 // in-memory cache with content hashes for incremental rebuild (issue #639)
 	SiteData            map[string]interface{}       // enriched site data (data files + external sources + hooks)
@@ -434,20 +434,14 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// LinkTranslations between passes (no-op for single batch).
 	// Pass 2 (steps 12-15): layout resolution + rendering per batch.
 
-	var langContexts []i18n.LanguageContext
-	if len(cfg.Languages) > 0 {
-		var langErr error
-		langContexts, langErr = i18n.BuildLanguageContexts(cfg.Languages)
-		if langErr != nil {
-			return nil, fmt.Errorf("i18n setup: %w", langErr)
-		}
-	} else {
-		langContexts = []i18n.LanguageContext{{Code: cfg.Language, Root: true}}
+	langContexts, err := siteLanguages(cfg, contentDir)
+	if err != nil {
+		return nil, err
 	}
-	multiLang := len(langContexts) > 1 || (len(langContexts) == 1 && !langContexts[0].Root)
-	langCodes := make([]string, len(langContexts))
-	for idx, lc := range langContexts {
-		langCodes[idx] = lc.Code
+	langCodes := languageCodes(langContexts)
+	multiLang := langContexts != nil
+	if !multiLang {
+		langContexts = []i18n.LanguageContext{{Code: cfg.Language, Root: true}}
 	}
 
 	type langBatch struct {
@@ -462,7 +456,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	var batches []langBatch
 	var pages []*content.Page
 	var rendered []string
-	var contentPassthroughs []string
+	var contentPassthroughs []static.PlannedCopy
 
 	// ── Pass 1a: discover + prepare per batch (steps 3-9) ──
 	timer.Start("Pass 1a: discovery+collections")
@@ -488,7 +482,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			}
 			return nil, fmt.Errorf("content discovery (%s): %w", lc.Code, err)
 		}
-		contentPassthroughs = append(contentPassthroughs, batchPassthroughs...)
+		contentPassthroughs = append(contentPassthroughs,
+			planContentFiles(batchContentDir, i18n.OutputPrefix(lc.Code, lc.Root), batchPassthroughs)...)
 
 		// Set lang + prefix RelPath for multi-language translation linking.
 		// Single-language builds skip this to avoid injecting i18n context
@@ -526,11 +521,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				if err != nil {
 					return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
 				}
-				if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
-					page.URL = url
-					continue
-				}
-				page.URL = "/" + prefix + strings.TrimPrefix(url, "/")
+				page.URL = withLanguagePrefix(url, prefix)
 			} else {
 				url, err := resolvePagePermalink(page, ps, plRenderer)
 				if err != nil {
@@ -553,7 +544,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 
 		// Pagination
-		batchPages, err = processPagination(batchPages, cfg, siteData, bc.Collections, engine)
+		batchPages, err = processPagination(batchPages, cfg, siteData, bc.Collections, engine, prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -1177,15 +1168,13 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 
 	// Copy content-colocated passthrough files (depends on content discovery)
-	if len(contentPassthroughs) > 0 {
-		for _, relPath := range contentPassthroughs {
-			src := filepath.Join(contentDir, relPath)
-			dst := filepath.Join(outputDir, relPath)
-			if err := fileutil.CopyFile(src, dst); err != nil {
-				reportEndStage(reporter)
-				return nil, fmt.Errorf("copying content passthrough %s: %w", relPath, err)
-			}
+	var contentPassthroughPaths []string
+	for _, f := range contentPassthroughs {
+		if err := fileutil.CopyFile(f.Src, filepath.Join(outputDir, f.Rel)); err != nil {
+			reportEndStage(reporter)
+			return nil, fmt.Errorf("copying content passthrough %s: %w", f.Rel, err)
 		}
+		contentPassthroughPaths = append(contentPassthroughPaths, f.Rel)
 	}
 	reportEndStage(reporter)
 
@@ -1242,7 +1231,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		PagesRendered:       rendered,
 		RenderedContent:     renderedContent,
 		FormatContent:       formatContent,
-		ContentPassthroughs: contentPassthroughs,
+		ContentPassthroughs: contentPassthroughPaths,
 		StageTimings:        timer.Timings(),
 		Cache:               buildCache,
 		SiteData:            siteData,
@@ -1262,11 +1251,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// List each page this build made, with the file it came from, in
 	// .alloy/page-manifest.json (issue #1557). A failed build returned
 	// above, so the last good manifest stays in place.
-	var manifestLangs []string
-	if multiLang {
-		manifestLangs = langCodes
-	}
-	manifest := manifestPages(cfg, pages, manifestLangs, layoutsDir, permalinkCfg)
+	manifest := manifestPages(cfg, pages, langCodes, layoutsDir, permalinkCfg)
 	if engine != nil {
 		for i := range batches {
 			if batches[i].taxonomies == nil {
@@ -1287,6 +1272,16 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 
 	return result, nil
+}
+
+// planContentFiles pairs each non-content file that discovery found in dir with
+// its place in the output, where prefix is the language's (issue #1655).
+func planContentFiles(dir, prefix string, rels []string) []static.PlannedCopy {
+	files := make([]static.PlannedCopy, 0, len(rels))
+	for _, rel := range rels {
+		files = append(files, static.PlannedCopy{Src: filepath.Join(dir, rel), Rel: prefix + rel})
+	}
+	return files
 }
 
 // BuildWithContent runs the pipeline with injected content for testing.
@@ -1421,6 +1416,15 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 		page.Slug = permalink.ResolveSlug(page)
 	}
 	return permalink.ResolveFromCascade(page, pageCascade, renderer)
+}
+
+// withLanguagePrefix puts prefix, a language's OutputPrefix, in front of a
+// page's URL. An empty URL and one on another site stay as they are.
+func withLanguagePrefix(url, prefix string) string {
+	if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
+		return url
+	}
+	return "/" + prefix + strings.TrimPrefix(url, "/")
 }
 
 // taxonomyOutputPaths returns the output paths, each format included, of the

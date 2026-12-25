@@ -1421,6 +1421,8 @@ languages:
 
 `strings` is optional. You can declare languages for content routing and output paths without using the strings map at all. If your layouts are language-neutral or you handle translations another way, omit it.
 
+**A language with no settings (issue #1656).** Every setting is optional, so `fr:` with nothing after it means the same as `fr: {}`: the language's pages build under `/fr/`, with the site's title. Before #1656, it crashed the build. A `patch` changeset.
+
 ### Content Structure
 
 Each language gets its own top-level directory under `content/`:
@@ -1440,6 +1442,13 @@ content/
 ```
 
 Content pages own their own content — they're written in their language. They don't use translation lookups.
+
+**Files next to pages (issue #1655).** A file that isn't content goes where its language's pages go, under the same name. With `en` as the root language, `content/en/blog/pic.png` is copied to `/blog/pic.png`, and `content/fr/blog/pic.png` to `/fr/blog/pic.png`. A language without `root` has its prefix there too: `/en/blog/pic.png`. Error messages name the file where it is: `content/en/blog/pic.png`.
+
+- As for pages, only the languages' folders count: a file in `content/` itself, outside them, isn't copied.
+- Before #1655, Alloy looked for the file in `content/` without the language, so the build stopped with "no such file or directory", or copied another file with the same name.
+
+A `patch` changeset.
 
 ### Output
 
@@ -1467,6 +1476,17 @@ languages:
 
 With `root: true`, English pages output at `_site/about/index.html` while French pages output at `_site/fr/about/index.html`.
 
+**One language with `root: true` (issue #1624).** A site can have only one language, for example before its translations are ready. When that language has `root: true`, it works as the root language of a site with several does: `content/en/about.md` builds to `/about/`, and `page.lang`, `site.language` and folder collections are filled in. Adding a second language later doesn't move any page.
+
+- **Pages in `content/` itself:** such a site can also have no folder for its language. Then `content/` holds its pages, and it builds as a site without `languages` does, as before.
+- **With `content/en/`,** only that folder's pages are built, as on a site with several languages.
+
+Before #1624, a site with one root language was always built as if it had no `languages`. `content/en/about.md` went to `/en/about/`, there was no home page at `/`, and `page.lang`, `site.language` and folder collections were empty.
+
+A `minor` changeset with a migration note, since URLs change: `/en/about/` becomes `/about/`. To keep the old URLs, remove `languages`: the site was built as if it wasn't there. Removing only `root: true` isn't enough, since it moves the tag pages, a `404.html` and every page with its own `permalink` under `/en/`. Pages outside the language's folder aren't built anymore, so move them into it.
+
+A file next to a page moves with it: `content/en/blog/pic.png` goes to `/blog/pic.png` (see "Files next to pages (issue #1655)").
+
 ### Data Cascade Integration
 
 When building for a specific language, the active language's config block populates `site.language`:
@@ -1476,6 +1496,14 @@ When building for a specific language, the active language's config block popula
 - `site.language.code` → the language key (`"en"`, `"fr"`)
 
 **Language-specific `_data.yaml` cascade (issue #914)**: Each language's content tree has its own `_data.yaml` cascade — `content/en/blog/_data.yaml` and `content/fr/blog/_data.yaml` are independent entries. `LoadDirectoryCascade` loads the entire `content/` tree, so cascade keys include the language prefix (e.g., `content/es/blog/`). The pipeline must use the full language-prefixed `RelPath` (e.g., `es/blog/my-post.md`) when looking up cascade data via `FindCascadeData`, even though permalink resolution uses the stripped `RelPath` (e.g., `blog/my-post.md`) to avoid URL doubling. This applies to permalink patterns, layouts, and any other cascade data in language-specific `_data.yaml` files.
+
+**One page per item (issue #1658).** With `perPage: 1` and a `permalink` template, each page gets its language's prefix, as every other permalink does: `permalink: "/team/{{ member.slug }}/"` in `content/fr/team.md` gives `/fr/team/a/`. So do `pagination.first`, `previousPage` and `nextPage`. A root language has no prefix, so its URLs don't change.
+
+A page that a plugin adds keeps its URLs as the plugin wrote them, with no prefix added.
+
+Before #1658, the prefix was missing, and the same page in two languages stopped the build with a path conflict.
+
+A `minor` changeset with a migration note, since URLs change: `/team/a/` becomes `/fr/team/a/`. A permalink that has the prefix written in it, such as `/fr/team/{{ member.slug }}/`, gets it twice, so remove it there.
 
 This happens at step 7 (data cascade assembly). By the time templates render, language data is in the context like any other site data. No special translation layer — just a map lookup.
 

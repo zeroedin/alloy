@@ -27,6 +27,10 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 
 	contexts := make([]LanguageContext, 0, len(cfg))
 	for code, langCfg := range cfg {
+		// "fr:" with nothing after it: every setting is optional (issue #1656).
+		if langCfg == nil {
+			langCfg = &config.LanguageConfig{}
+		}
 		contexts = append(contexts, LanguageContext{
 			Code:    code,
 			Title:   langCfg.Title,
@@ -39,10 +43,10 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 	sort.Slice(contexts, func(i, j int) bool {
 		wi := 0
 		wj := 0
-		if c, ok := cfg[contexts[i].Code]; ok {
+		if c := cfg[contexts[i].Code]; c != nil {
 			wi = c.Weight
 		}
-		if c, ok := cfg[contexts[j].Code]; ok {
+		if c := cfg[contexts[j].Code]; c != nil {
 			wj = c.Weight
 		}
 		return wi < wj
