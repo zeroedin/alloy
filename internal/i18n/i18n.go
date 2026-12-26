@@ -27,6 +27,10 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 
 	contexts := make([]LanguageContext, 0, len(cfg))
 	for code, langCfg := range cfg {
+		// "fr:" with nothing after it: every setting is optional (issue #1656).
+		if langCfg == nil {
+			langCfg = &config.LanguageConfig{}
+		}
 		contexts = append(contexts, LanguageContext{
 			Code:    code,
 			Title:   langCfg.Title,
@@ -39,10 +43,10 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 	sort.Slice(contexts, func(i, j int) bool {
 		wi := 0
 		wj := 0
-		if c, ok := cfg[contexts[i].Code]; ok {
+		if c := cfg[contexts[i].Code]; c != nil {
 			wi = c.Weight
 		}
-		if c, ok := cfg[contexts[j].Code]; ok {
+		if c := cfg[contexts[j].Code]; c != nil {
 			wj = c.Weight
 		}
 		return wi < wj
@@ -54,21 +58,28 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 // LinkTranslations connects pages across languages by matching relative paths.
 // It strips any leading language prefix (matching entries in `languages`) from
 // RelPath before grouping, so "en/about.md" and "fr/about.md" are linked.
+// The pages that pagination makes share their source's path, so they're
+// matched by page number too: page 2 with page 2 (issue #1657).
 func LinkTranslations(pages []*content.Page, languages []string) error {
 	langSet := make(map[string]bool, len(languages))
 	for _, l := range languages {
 		langSet[l] = true
 	}
 
-	// Group pages by RelPath with language prefix stripped
-	byPath := make(map[string][]*content.Page)
+	// Group pages by RelPath with language prefix stripped, and page number.
+	// A page without pagination counts as page 1.
+	type pageKey struct {
+		path   string
+		number int
+	}
+	groups := make(map[pageKey][]*content.Page)
 	for _, page := range pages {
-		key := stripLangPrefix(page.RelPath, langSet)
-		byPath[key] = append(byPath[key], page)
+		key := pageKey{stripLangPrefix(page.RelPath, langSet), max(page.PageNumber, 1)}
+		groups[key] = append(groups[key], page)
 	}
 
 	// For each group with multiple pages, link them as translations
-	for _, group := range byPath {
+	for _, group := range groups {
 		if len(group) < 2 {
 			continue
 		}
