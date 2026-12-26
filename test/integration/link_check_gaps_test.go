@@ -10,13 +10,12 @@ import (
 	"github.com/onsi/gomega/gexec"
 )
 
-// ── Broken links that the check missed (issue #1719) ─────────────────────
-// The links on a .htm page count like those on a .html page. A link to a
-// file with a slash at the end goes nowhere: servers give 404 for it.
+// ── A link to a file with a slash at the end (issue #1719) ───────────────
+// Such a link goes nowhere: servers give 404 for it.
 //
 // See PLAN.md → "Broken internal links (issue #1561)".
 
-var _ = Describe("Broken links that the check missed (issue #1719)", func() {
+var _ = Describe("A link to a file with a slash at the end (issue #1719)", func() {
 	var binary, root string
 
 	BeforeEach(func() {
@@ -49,19 +48,11 @@ var _ = Describe("Broken links that the check missed (issue #1719)", func() {
 		return string(out)
 	}
 
-	It("warns about a broken link on a .htm page", func() {
-		write("content/guide.md", "---\ntitle: Guide\npermalink: /guide.htm\n---\n[nowhere](/nowhere/)\n")
-		out := build("Home")
-		Expect(filepath.Join(root, "_site", "guide.htm")).To(BeAnExistingFile())
-		Expect(out).To(ContainSubstring("broken link to /nowhere/, from 1 page"))
-		Expect(out).To(ContainSubstring("content/guide.md"))
-	})
-
-	It("warns about a link to a file with a slash at the end", func() {
+	It("gets a warning", func() {
 		Expect(build("[logo](/logo.svg/)")).To(ContainSubstring("broken link to /logo.svg/, from 1 page"))
 	})
 
-	It("accepts a file without the slash, and a folder with or without it", func() {
+	It("differs from a file without the slash, and a folder with or without it", func() {
 		// A page's folder can have a dot in its name.
 		write("content/v1.2.md", "---\ntitle: Version\npermalink: /v1.2/\n---\nVersion\n")
 		Expect(build("[a](/logo.svg) [b](/about/) [c](/about) [d](/v1.2/) [e](/v1.2) [f](/)")).

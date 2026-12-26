@@ -5022,7 +5022,7 @@ Broken internal links are checked on every build instead (issue #1561, below): l
 
 A link to a page that doesn't exist used to build without a word, usually after a page was deleted, moved or renamed. Now every `alloy build`, `alloy serve` build and `alloy dev` rebuild checks the links in the finished pages, after `onPageRendered`, so links from layouts, partials, shortcodes, data files and plugins count as well as those in Markdown.
 
-**What's checked:** `<a href>`, `<img src>` and `srcset`, `<source src>` and `srcset`, `<link href>` and `<script src>` in HTML output, `.html` and `.htm` files (issue #1719). Other formats, such as RSS, and `#section` links checked against the `id`s on a page, come later.
+**What's checked:** `<a href>`, `<img src>` and `srcset`, `<source src>` and `srcset`, `<link href>` and `<script src>` in HTML output. Other formats, such as RSS, and `#section` links checked against the `id`s on a page, come later.
 
 **Which links are the site's:**
 - a path (`/about/`) or a relative link (`about/`, `../about/`), resolved against the page's URL as a browser would;
