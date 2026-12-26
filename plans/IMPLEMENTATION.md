@@ -1462,6 +1462,7 @@ No throwaway was tried. Where to look:
 - **Targets:** `BuildResult.OutputClaims` has every output path the build claimed: pages, aliases, extra formats and taxonomy pages. `CopyOrigins` has copied files. Together they're the set of valid targets.
 - **Links:** read each HTML output once after `onPageRendered` (Go's `golang.org/x/net/html` tokenizer, or a scan for the attributes above), resolve each link against the page's URL with `net/url`, and keep the list per page in the build cache so an incremental rebuild can check pages it didn't render.
 - **Drafts:** in `alloy build`, keep the draft pages' URLs from discovery to say `(a draft)`.
+- **A copy in `alloy serve` (issue #1684):** in `cmd/serve.go`, a batch that only copies runs `CheckOutput` and nothing else. Keep the last build's `Cache`, and call `CheckLinks` with the updated claims, as `outputCheck.links` does in `cmd/dev.go`. Write the file when the result differs, also when `CheckOutput` fails. With `links.failOnBroken`, a broken link goes to `fail`. Tests: `test/integration/serve_link_check_test.go` (both fail before the change). No changeset: #1561's isn't released yet and covers it.
 - **Config:** a `Links` block on `Config` with `Ignore []string` and `FailOnBroken bool`, and a `--fail-on-broken-links` flag on `alloy build`.
 - A `minor` changeset.
 

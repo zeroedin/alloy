@@ -5004,6 +5004,8 @@ A target that is a draft, so it exists in `alloy dev` but not in `alloy build`, 
 
 **In `alloy dev`,** an incremental rebuild checks every page's links, not only those it rendered again: deleting a page breaks links on pages that didn't change. Alloy keeps each page's links from its last render.
 
+**In `alloy serve`,** a change to a static, asset or passthrough file only copies or removes it, and the links are checked after that too, as in `alloy dev` (issue #1684). A link that's broken now is a warning, or with `links.failOnBroken` an error that stops the server, as after a rebuild. A link that works again leaves `.alloy/build-errors.json`. Before #1684, only a build and a rebuild checked them.
+
 **Cost:** a rough check of Alloy's own docs site (2,529 links on 55 pages) took 0.42 seconds in a script. The check runs in parallel with the page set and reads each output file once.
 
 Depends on #1542 and #1557. Docs: the check, `links.ignore`, `links.failOnBroken` and `--fail-on-broken-links`, on the configuration and CLI pages. A `minor` changeset.
