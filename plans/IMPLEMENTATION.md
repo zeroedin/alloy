@@ -1485,6 +1485,8 @@ No throwaway was tried. Where to look:
 - **Config:** a `Links` block on `Config` with `Ignore []string` and `FailOnBroken bool`, and a `--fail-on-broken-links` flag on `alloy build`.
 - A `minor` changeset.
 
+**Two kinds of links the check missed (issue #1719)** — in `internal/pipeline/links.go`: `readLinks` reads `.htm` pages too, and `linkOutput` takes a link that ends in `/` only as a folder. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/link_check_gaps_test.go` (2 fail before the change, 1 guards it). A throwaway of both changes passed them and the #1561 specs. A `patch` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
