@@ -46,12 +46,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			continue
 		}
 
-		perPage := 1
-		if pp, ok := paginationMap["perPage"].(int); ok && pp > 0 {
-			perPage = pp
-		} else if pp, ok := paginationMap["perPage"].(float64); ok && int(pp) > 0 {
-			perPage = int(pp)
-		}
+		perPage := paginationPerPage(paginationMap)
 		asVar, _ := paginationMap["as"].(string)
 		if asVar == "" {
 			asVar = "item"
@@ -105,6 +100,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				Origin:      page.Origin,
 			}
 			vp.PaginatedFrom = page.SourcePath
+			vp.PageNumber = pctx.PageNumber
 			// Store pagination context for top-level template injection.
 			// Keys prefixed with "_pagination" are hoisted by buildTemplateContext
 			// to the top level (not nested under page.*) per spec §1c.
@@ -158,4 +154,16 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 		}
 	}
 	return result, nil
+}
+
+// paginationPerPage returns how many items a page gets with the front matter
+// pagination: 1 when it doesn't say.
+func paginationPerPage(pagination interface{}) int {
+	switch n := fieldOf(pagination, "perPage").(type) {
+	case int:
+		return max(n, 1)
+	case float64:
+		return max(int(n), 1)
+	}
+	return 1
 }

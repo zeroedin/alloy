@@ -113,6 +113,20 @@ func parseYAMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 	return fm, []byte(body), nil
 }
 
+// YAMLFrontMatter returns raw's front matter when it's YAML, and how many
+// lines of raw come before it.
+func YAMLFrontMatter(raw []byte) (fm []byte, before int, ok bool) {
+	rest, ok := bytes.CutPrefix(raw, []byte("---"))
+	if !ok {
+		return nil, 0, false
+	}
+	if len(rest) > 0 && rest[0] == '\n' {
+		rest, before = rest[1:], 1
+	}
+	fm, _, ok = bytes.Cut(rest, []byte("\n---"))
+	return fm, before, ok
+}
+
 func parseTOMLFrontMatter(s string) (map[string]interface{}, []byte, error) {
 	rest := s[3:] // skip opening +++
 	if len(rest) > 0 && rest[0] == '\n' {
