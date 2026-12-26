@@ -380,16 +380,16 @@ Experimental server-side rendering. See [SSR](/experimental/ssr/) for details.
 
 ```yaml
 ssr:
-  command: "node ssr-worker.js"
-  mode: "full"
+  command: "node ssr-worker.mjs"
+  mode: "exec"
   timeout: "10s"
 ```
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `ssr.command` | string | — | SSR worker command. |
-| `ssr.mode` | string | — | Rendering mode. |
-| `ssr.timeout` | string | — | Per-page timeout (Go duration string, e.g., `"10s"`). |
+| `ssr.command` | string | — | Command that reads a page's HTML and writes it back rendered. |
+| `ssr.mode` | string | `"exec"` | `"exec"` starts the command for each page. `"stream"` starts it once and sends it one page at a time. |
+| `ssr.timeout` | string | `"30s"` | How long a page can take, with a unit, such as `"10s"` or `"500ms"`. |
 
 ## Full example
 
