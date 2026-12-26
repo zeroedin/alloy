@@ -229,6 +229,16 @@ func unwrittenFormats(pages []*content.Page, layoutsDir string, permalinkCfg map
 	return unwritten
 }
 
+// FailOnBrokenLinks returns the error that broken links are with
+// links.failOnBroken, or nil. alloy dev goes on, so a page can link to one
+// that isn't written yet.
+func FailOnBrokenLinks(cfg *config.Config, broken []builderr.Warning) error {
+	if len(broken) == 0 || !cfg.Links.FailOnBroken || cfg.Dev {
+		return nil
+	}
+	return &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+}
+
 // LogBrokenLinks prints a warning for each target of the broken links.
 func LogBrokenLinks(broken []builderr.Warning) {
 	for _, m := range brokenLinkMessages(broken) {
