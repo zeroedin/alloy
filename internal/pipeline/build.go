@@ -88,6 +88,9 @@ type BuildResult struct {
 	StageTimings        []StageTiming                // per-stage durations (populated when BuildOptions.Profile is true)
 	Cache               *cache.Cache                 // in-memory cache with content hashes for incremental rebuild (issue #639)
 	SiteData            map[string]interface{}       // enriched site data (data files + external sources + hooks)
+	// PreHookData is SiteData as it was before onAfterValidation. See
+	// PipelineState.SiteData.
+	PreHookData map[string]interface{}
 	// SourceData holds each source's value by its site.data key, as fetched,
 	// before onDataFetched. alloy dev puts these back after a data file
 	// edit, which reloads only the data files (issue #1402).
@@ -702,20 +705,10 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// Payload: { outputPaths: [...], cascade: { ...siteData... } }.
 	// Return: { cascade: { ... } } merged into siteData. outputPaths changes
 	// in the return are ignored. Fires after conflict detection passes (issue #975).
-	if hooks.HasHooks(plugin.OnAfterValidation) {
-		err := hooks.RunEachWithTimeout(plugin.OnAfterValidation,
-			func(_ int, _ *plugin.HookScope) interface{} {
-				return afterValidationPayload(outputEntries, siteData)
-			},
-			func(_ int, _ *plugin.HookScope, result interface{}) error {
-				return applyAfterValidation(siteData, result)
-			},
-		)
-		if err != nil {
-			return nil, fmt.Errorf("plugin hook onAfterValidation: %w", err)
-		}
-		// A key onDataFetched added is still not a data file's here.
-		markDataOrigins(siteData, dataFileKeys)
+	// ps.SiteData keeps the data from before the hook (issue #1681).
+	siteData, err = runAfterValidation(hooks, outputEntries, siteData, dataFileKeys)
+	if err != nil {
+		return nil, fmt.Errorf("plugin hook onAfterValidation: %w", err)
 	}
 
 	// Output directory cleaning and creation (issue #1255). This runs after the
@@ -822,6 +815,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			SSRSkipped:   cfg.SSR == nil || options.SkipSSR,
 			StageTimings: timer.Timings(),
 			SiteData:     siteData,
+			PreHookData:  ps.SiteData,
 			SourceData:   sourceData,
 			// A site with no content still copies static, asset, and
 			// passthrough files, so the watcher needs its claims (issue #1238).
@@ -1234,6 +1228,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		StageTimings:        timer.Timings(),
 		Cache:               buildCache,
 		SiteData:            siteData,
+		PreHookData:         ps.SiteData,
 		SourceData:          sourceData,
 		OutputClaims:        outputEntries,
 		CopyOrigins:         copyOrigins,
