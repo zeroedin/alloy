@@ -17,6 +17,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/pipeline"
 	"github.com/zeroedin/alloy/internal/server"
@@ -59,6 +60,10 @@ func newServeCommand() *cobra.Command {
 				config.MergeFlags(cfg, flags)
 			}
 
+			lock, err := checkAlloyLock(cmd, cfg)
+			if err != nil {
+				return err
+			}
 			if err := config.Validate(cfg); err != nil {
 				return configError(cfg.ProjectRoot, cfg.File, err)
 			}
@@ -91,13 +96,17 @@ func newServeCommand() *cobra.Command {
 			// Its output path claims are kept so a watcher recopy can check a
 			// destination before writing it (issue #1238).
 			var outputClaims []validation.OutputPathEntry
+			var broken []builderr.Warning
 			copyOrigins := map[string]string{}
 			buildResult, err := pipeline.Build(cfg, pipeline.BuildOptions{Reporter: reporter})
 			if err != nil {
 				return withDetails(cfg, fmt.Errorf("build failed: %w", err))
 			}
+			if err := lock.built(); err != nil {
+				return err
+			}
 			if buildResult != nil {
-				outputClaims = buildResult.OutputClaims
+				outputClaims, broken = buildResult.OutputClaims, buildResult.BrokenLinks
 				if buildResult.CopyOrigins != nil {
 					copyOrigins = buildResult.CopyOrigins
 				}
@@ -214,8 +223,11 @@ func newServeCommand() *cobra.Command {
 						fail(fmt.Errorf("rebuild failed: %w", err))
 						return
 					} else {
+						if err := srv.RefreshOutputDir(); err != nil {
+							log.Printf("warning: %v", err)
+						}
 						if rebuilt != nil {
-							outputClaims = rebuilt.OutputClaims
+							outputClaims, broken = rebuilt.OutputClaims, rebuilt.BrokenLinks
 							copyOrigins = map[string]string{}
 							if rebuilt.CopyOrigins != nil {
 								copyOrigins = rebuilt.CopyOrigins
@@ -228,7 +240,7 @@ func newServeCommand() *cobra.Command {
 				} else if err := pipeline.CheckOutput(cfg); err != nil {
 					// A copied file can have a value that a source sends in
 					// its headers. A build checks that itself (issue #1559).
-					pipeline.WriteBuildErrors(cfg.ProjectRoot, err)
+					pipeline.WriteBuildErrors(cfg.ProjectRoot, broken, err)
 					fail(err)
 					return
 				}
@@ -264,6 +276,7 @@ func newServeCommand() *cobra.Command {
 
 	cmd.Flags().StringP("port", "p", "3000", "Port to serve on")
 	addBaseURLFlag(cmd)
+	addUpdateLockFlag(cmd)
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
 
 	return cmd
