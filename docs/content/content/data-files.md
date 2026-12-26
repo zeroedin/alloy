@@ -74,6 +74,12 @@ Error: data directory /path/to/site/data: data file stem conflict: "nav.yaml" an
 ```
 {% endraw %}
 
+## Editing data in `alloy dev`
+
+After you edit a data file, restart `alloy dev` to see the change on every page. Without a restart, only the pages that [paginate](/content/pagination/) over `site.data` update at once. Any other page shows the new data the next time it renders, for example when you edit it or its layout.
+
+`alloy build` and `alloy serve` always use the current data on every page, and so does `alloy dev` on a site with [`languages`](/configuration/#languages).
+
 ## Key order
 
 **If order matters, use a list.** A list iterates in file order, with no special handling:
