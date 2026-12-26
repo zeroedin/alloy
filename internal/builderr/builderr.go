@@ -20,6 +20,7 @@ const (
 	StageData    = "data"    // data files
 	StageHook    = "hook"    // a plugin hook
 	StageRender  = "render"  // templates, filters and shortcodes
+	StageLinks   = "links"   // broken links in the finished pages
 )
 
 // Error adds what one layer of the pipeline knows about a failure to Err.
@@ -78,6 +79,17 @@ type Report struct {
 	Markup   string  `json:"markup,omitempty"`
 	Values   []Value `json:"values,omitempty"`
 	Untraced bool    `json:"-"`
+}
+
+// Warning is a broken link as tools read it (issue #1561). Its JSON form is
+// one entry under warnings in .alloy/build-errors.json.
+type Warning struct {
+	Stage  string `json:"stage"`
+	Page   string `json:"page"`   // the file to edit: the page's content file, or a taxonomy page's layout
+	URL    string `json:"url"`    // the page with the link
+	Link   string `json:"link"`   // as the page has it
+	Target string `json:"target"` // the address within the site
+	Draft  bool   `json:"draft"`  // the target is a draft
 }
 
 // Describe reports err, with paths from root. Where several layers know a
@@ -211,21 +223,25 @@ func (r Report) Details() string {
 // that could break a reader raises it.
 const fileVersion = 1
 
-// Write writes .alloy/build-errors.json under root, with an empty list when
-// the build passed. It writes a temporary file and renames it, so a reader
+// Write writes .alloy/build-errors.json under root, with an empty list of
+// errors when the build passed. It writes a temporary file and renames it, so a reader
 // never sees half a file.
-func Write(root string, reports []Report) error {
+func Write(root string, reports []Report, warnings []Warning) error {
 	if reports == nil {
 		reports = []Report{}
+	}
+	if warnings == nil {
+		warnings = []Warning{}
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false) // markup reads as written: {{ a > b }}
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(struct {
-		Version int      `json:"version"`
-		Errors  []Report `json:"errors"`
-	}{fileVersion, reports}); err != nil {
+		Version  int       `json:"version"`
+		Errors   []Report  `json:"errors"`
+		Warnings []Warning `json:"warnings"`
+	}{fileVersion, reports, warnings}); err != nil {
 		return err
 	}
 
