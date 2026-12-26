@@ -53,16 +53,14 @@ func (rc *RenderContext) withValues(page *content.Page, src string, hooksRan boo
 		"page": ctx["page"],
 		"site": siteVar{"data": rc.SiteData},
 	}
-	names := []string{"page", "site"}
 	as, _ := page.FrontMatter["_paginationAs"].(string)
 	if as != "" {
 		vars[as] = ctx[as]
-		names = append(names, as)
 	}
 	t := &valueTracer{rc: rc, page: page, hooksRan: hooksRan}
 	layoutsDir := resolveDir(rc.Cfg.ProjectRoot, rc.Cfg.Structure.Layouts)
 	seen := map[string]bool{}
-	for _, path := range tmpl.FailingPaths(src, layoutsDir, te, names) {
+	for _, path := range tmpl.FailingPaths(src, layoutsDir, te, vars) {
 		if len(path.Keys) == 0 && path.Root != as {
 			continue // page or site itself, given to a partial
 		}
