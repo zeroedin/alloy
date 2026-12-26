@@ -1813,6 +1813,14 @@ Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 
 **Data file changes and PipelineState (issue #717)** — In dev mode, `PipelineState` is created at server startup, and again each time a successful full rebuild reloads the plugins (issue #1474). Each one is reused across the `BuildIncremental` calls that follow it. `PipelineState.SiteData` is loaded from `cfg.Structure.Data` at creation time. When data files change on disk during a dev session, `BuildIncremental` must re-load site data from disk and update `PipelineState.SiteData` before `processPagination` runs. Without this, paginated virtual pages that reference `site.data.*` use stale data — new items are invisible, modified values don't appear, and removed items persist as ghost pages. Data file changes must also invalidate all paginated pages whose `pagination.data` references the changed data source, forcing re-rendering even when the source template's content hash is unchanged. **Error resilience (issue #1018)**: when `loadSiteData` returns an error during the data reload (e.g., a missing external data file or an external-vs-directory key collision), `BuildIncremental` logs the error as a warning and preserves the previous `ps.SiteData` — pages continue rendering with stale data rather than crashing or producing empty output.
 
+**A data file edit doesn't re-render every page (decided in #1288 and #1326).** After an edit in `data/`, `alloy dev` re-renders only the pages paginated over `site.data`. Any other page that prints the data keeps the old value until it renders again, or until `alloy dev` is restarted. This is deliberate:
+
+- **Rendering every page is too slow to force on a site.** With SSR or heavy plugins, it can take more than 16 seconds for each edit. A timing on a plain blog doesn't show that.
+- **Tracking which page reads which data is too complex** for what it saves (#1326).
+- **A restart is the way to see it on every page.** The docs say so.
+
+Don't open this again as a bug.
+
 **Sources stay after a data file edit (issue #1402).** When a data file changes in `alloy dev`, the rebuild reloads the data files from disk, as above, and keeps every source (plugin, REST and GraphQL) as it was last fetched. `site.data` after the reload holds both:
 
 - **Data files:** read again from disk.
@@ -4123,7 +4131,7 @@ When a component source file changes (detected by file watcher or definition has
 | A blog post's content | Re-render that post | Re-SSR that page | 1 |
 | A Liquid layout | Re-render pages using that layout | Re-SSR affected pages | N (layout users) |
 | `<ds-button>` component def | Skip entirely | Re-SSR all pages using `<ds-button>` (via component tracking) | 0 re-rendered, M re-SSR'd |
-| Global data file | Re-render all pages that could be affected | Re-SSR only if Phase 1 output changed | N (all potential readers) |
+| Global data file | Re-render the pages paginated over `site.data` (decided in #1288) | Re-SSR those pages | N (paginated pages) |
 
 ### Markdown Library: goldmark
 
