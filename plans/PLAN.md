@@ -1285,6 +1285,16 @@ passthrough:
 
 **Passthrough file watching** — `WatchDirs()` must include all passthrough `from:` directories from config. Passthrough sources are directory trees — the watcher must recursively watch subdirectories, including subdirectories created after the server starts. Changes to passthrough files are classified as `PassthroughChange` and trigger a targeted file recopy instead of a full pipeline rebuild.
 
+**Folders added while the server runs (issue #1673).** When a folder is copied, moved or renamed in a `static`, `assets` or passthrough folder, the output has what a build of the same files makes, in `alloy dev` and `alloy serve`:
+
+- **A new folder:** its files are copied, and those in its folders. The watcher watches them from then on.
+- **A folder moved out or renamed:** the files it had are removed from the output.
+- **Conflicts:** each file is checked as if it was added alone. Only a file with a conflict is left out.
+
+The system reports only the folder, not the files that were in it already. Before #1673, Alloy tried to copy the folder as a file. That left an empty file with its name in the output, and none of its files.
+
+A `patch` changeset.
+
 **Site folders that appear while the server runs (issue #1691).** `alloy dev` and `alloy serve` use a folder from the moment it's there, whether or not it was there at startup. That goes for every folder they watch: the `structure.*` folders, and those under `passthrough` and `watch`.
 
 - **A folder created later,** such as a first `data/` or `static/`: its files count as changed, and later edits in it are seen.
