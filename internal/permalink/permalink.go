@@ -1,6 +1,7 @@
 package permalink
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/links"
 	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
@@ -87,6 +89,24 @@ func ResolveTokens(pattern string, page *content.Page) string {
 	}
 
 	return result
+}
+
+// ErrNotPath is the error for a permalink that isn't a path on this site.
+var ErrNotPath = errors.New("must be a path")
+
+// CheckPath returns ErrNotPath, with the reason, for a permalink that a
+// browser would take for an address on another site (issue #1672).
+func CheckPath(permalink string) error {
+	permalink = strings.TrimSpace(permalink)
+	start := ""
+	if scheme, _, ok := links.CutScheme(permalink); ok {
+		start = permalink[:len(scheme)+1]
+	} else if strings.HasPrefix(permalink, "//") {
+		start = "//"
+	} else {
+		return nil
+	}
+	return fmt.Errorf("permalink %q %w, such as \"/about/\": %q at its start makes it an address on another site", permalink, ErrNotPath, start)
 }
 
 // ContainsLiquidTags returns true if the string contains {{ }} Liquid expressions.
