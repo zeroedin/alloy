@@ -42,17 +42,21 @@ type Error struct {
 }
 
 // Value says where a value on the failing line came from: the file, or the
-// plugin hook, that set it (issue #1543).
+// plugin hook, that set it (issue #1543), or that nothing did (issue #1686).
 type Value struct {
 	Name   string `json:"name"` // as in page.count or site.data.team[1].count
 	File   string `json:"file,omitempty"`
 	Line   int    `json:"line,omitempty"`   // the line in File, from 1; 0 when it isn't known
 	Plugin string `json:"plugin,omitempty"` // the plugin's file
 	Hook   string `json:"hook,omitempty"`
+	Unset  bool   `json:"unset,omitempty"`
 }
 
 // String returns v as the terminal and the overlay show it.
 func (v Value) String() string {
+	if v.Unset {
+		return v.Name + " isn't set"
+	}
 	if v.Plugin != "" {
 		return fmt.Sprintf("%s was set by %s in %s", v.Name, v.Plugin, v.Hook)
 	}
