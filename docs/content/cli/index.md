@@ -26,9 +26,12 @@ alloy build --base-url https://staging.example.com
 alloy build --verbose
 alloy build --profile
 alloy build --refetch
+alloy build --fail-on-broken-links
 ```
 
 Every page is rendered, every file is written. No incremental shortcuts -- the output is deterministic and complete. Any page failure aborts the entire build with no partial output. A [data source that can't be fetched](/content/data-files/#when-a-source-fails), or that has an unknown `type`, fails the build too.
+
+A link within the site that goes nowhere is a warning, and the build still passes. With `--fail-on-broken-links` it fails the build. See [Broken links](#broken-links).
 
 When `--profile` is passed, Alloy records per-stage wall-clock timings and writes `cpu.prof` and `mem.prof` to `.alloy/profiles` (or the directory specified by `--profile-dir`).
 
@@ -54,7 +57,7 @@ Key behaviors:
 - **Incremental rebuilds.** After the initial build, file changes trigger incremental rebuilds -- only changed and invalidated pages are re-rendered. Template changes invalidate pages that use that specific template, not all pages.
 - **A multilingual site is rebuilt in full.** With [`languages`](/configuration/#languages) in the config, every rebuild is a full one. Each rebuild then also loads the plugins again, and fetches every [source without a `cache` time](/content/data-files/#caching) again.
 - **Build errors show in the browser.** After a failed rebuild, the error shows on every page, including pages that are missing because the build failed. Those still return 404, and every page reloads once the error is fixed.
-- **A broken data file shows there too.** The rebuild doesn't fail: the pages keep the last good data, and the error stays until the file is fixed or deleted, whatever else you edit in the meantime.
+- **A broken data file shows there too.** The rebuild doesn't fail: the pages keep the last good data, and the error stays until the file is fixed or deleted, whatever else you edit in the meantime. On a multilingual site the rebuild does fail: no page changes until the file is fixed.
 - **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, a plugin or component change, or any rebuild of a multilingual site) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
 - **Live reload works over HTTPS.** `alloy dev` serves plain HTTP. If a reverse proxy, a tunnel or a hosted development environment puts HTTPS in front of it, pages still reload after a change. The proxy has to pass WebSocket connections to `/_alloy/ws` through to `alloy dev`.
 - **Port auto-increment.** If the default port (3000) is occupied, Alloy tries up to 10 consecutive ports before failing.
@@ -287,10 +290,32 @@ Error: template rendering: liquid render error in blog/hello.md: Liquid error: d
   file:   content/blog/hello.md:9
   page:   content/blog/hello.md
   markup: Views per day: {{ page.views | divided_by: 0 }}
+  page.views came from content/blog/hello.md, line 3
 ```
 {% endraw %}
 
 In a content file, lines count from the top of the file, front matter included. `alloy build`, `alloy serve` and `alloy dev` all print these details, and `alloy dev` shows them in the browser too.
+
+### Where a value came from
+
+A page's data can come from front matter, a folder's `_data.yaml`, a data file or a plugin. When a template fails, the error names the source of each value on the failing line, so you know which file to fix:
+
+{% raw %}
+```text
+  file:   layouts/post.liquid:2
+  page:   content/blog/hello.md
+  markup: <p>{{ page.words | divided_by: page.wordsPerMinute }} minute read</p>
+  page.words came from content/blog/hello.md, line 3
+  page.wordsPerMinute came from content/blog/_data.yaml, line 2
+```
+{% endraw %}
+
+- It covers `page.…`, `site.data.…` and the variable that [pagination's `as`](/content/pagination/) names.
+- Only the source that the page used is named. A value in both `_data.yaml` and front matter names the front matter.
+- YAML files give the line. TOML, JSON and CSV give only the file.
+- A value that a plugin set names the plugin and the hook: `page.updated was set by plugins/dates.js in onContentLoaded`. To find the hook, Alloy runs the site's data and content hooks once more after the failure, so what they log can show twice.
+- A value that isn't set anywhere isn't listed.
+- When none of the values can be traced, the error says `Alloy couldn't trace where the values on this line came from.` That's the case for a value that Alloy works out itself, such as `page.url`, and for data from [`sources`](/configuration/#sources).
 
 ### For editors and CI
 
@@ -307,28 +332,85 @@ Every build, and every rebuild in `alloy dev`, also writes `.alloy/build-errors.
       "file": "content/blog/hello.md",
       "line": 9,
       "page": "content/blog/hello.md",
-      "markup": "Views per day: {{ page.views | divided_by: 0 }}"
+      "markup": "Views per day: {{ page.views | divided_by: 0 }}",
+      "values": [
+        {
+          "name": "page.views",
+          "file": "content/blog/hello.md",
+          "line": 3
+        }
+      ]
     }
-  ]
+  ],
+  "warnings": []
 }
 ```
 {% endraw %}
 
-`errors` is empty when the build passed. A build stops at its first error, so there's usually one. A rebuild in `alloy dev` can also list a problem that doesn't stop it, such as a broken data file, which stays listed until it's fixed.
+`errors` is empty when there's nothing to report. A build stops at its first error, so there's usually one. A rebuild in `alloy dev` can also list a problem that doesn't stop it, such as a broken data file, which stays listed until it's fixed.
 
 | Field | Description |
 |---|---|
 | `message` | The error, as in the terminal. |
-| `stage` | What failed: `config`, `content` (front matter), `data` (data files), `hook` (a plugin hook) or `render` (templates, filters and shortcodes). |
+| `stage` | What failed: `config`, `content` (front matter), `data` (data files), `hook` (a plugin hook), `render` (templates, filters and shortcodes) or `links` ([broken links](#broken-links), when they fail the build). |
 | `hook` | The hook that failed, such as `onPagesReady`. |
 | `file`, `line` | The file that failed, from the project root with forward slashes, and the line in it. For a hook, `file` is the plugin's. |
 | `page` | The content file of the page being built. |
 | `markup` | The line that failed. |
+| `values` | [Where the values on that line came from](#where-a-value-came-from). Each has a `name`, and either `file` and `line` or `plugin` and `hook`. |
 
 - Only `message` is always there. The others are left out when they aren't known.
-- Warnings aren't listed.
 - A plugin's error is written as is, so keep keys, and replies from a service that could repeat one, out of it.
 - The format is stable: `version` goes up if a change could break a tool that reads it.
+
+`warnings` lists the [broken links](#broken-links), one entry for each link on each page:
+
+```json
+{
+  "stage": "links",
+  "page": "content/about.md",
+  "url": "/about/",
+  "link": "/team/",
+  "target": "/team/",
+  "draft": false
+}
+```
+
+| Field | Description |
+|---|---|
+| `page`, `url` | The page with the link: the file to edit, and its URL. |
+| `link` | The link as the page has it, such as `../team/#staff`. |
+| `target` | Where it leads within the site, without the path of the `baseURL`. |
+| `draft` | Whether the target is a draft. |
+
+Other warnings aren't listed.
+
+## Broken links
+
+Every `alloy build` and `alloy serve` build, and every rebuild in `alloy dev`, checks the links in the finished pages. That includes links from layouts, partials, shortcodes, data and plugins. One that goes nowhere within the site, such as a link to a page that was deleted, moved or renamed, is a warning:
+
+```text
+warning: broken link to /team/, from 2 pages
+  / (content/index.md): /team/
+  /about/ (content/about.md): /team/
+warning: broken link to /blog/spring/ (a draft), from 1 page
+  /about/ (content/about.md): /blog/spring/
+```
+
+- **What's checked:** the addresses in `<a>`, `<img>`, `<source>`, `<link>` and `<script>`, `srcset` included. They can be paths, relative links, or full links that start with the site's `baseURL`. Links to other sites and to a `#section` aren't checked.
+- **What a link can lead to:** everything the build writes or copies: pages, aliases, tag pages, other formats, and files such as images and stylesheets.
+- **Drafts:** `alloy build` leaves them out, so a link to one is broken. `alloy dev` builds them, so there the link works.
+- **Files a plugin writes by itself:** return their paths as `addOutputs` from [`onBeforeValidation`](/hooks/#onbeforevalidation), or add them to `links.ignore`.
+
+Paths that the host serves itself, such as an API or uploaded media, go under [`links.ignore`](/configuration/#links) in the config.
+
+To make broken links fail the build, for example in CI:
+
+```bash
+alloy build --fail-on-broken-links
+```
+
+To always do that, set `links.failOnBroken: true` in the config. It counts for `alloy build` and `alloy serve`. `alloy dev` only warns, so you can link to a page before you write it.
 
 ## Exit codes
 

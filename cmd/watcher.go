@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -22,6 +21,7 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 		return nil
 	}
 
+	folders := newWatchedFolders(watcher)
 	watchDirs := server.WatchDirs(cfg)
 	for _, dir := range watchDirs {
 		absDir := dir
@@ -29,7 +29,7 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 			absDir = filepath.Join(cfg.ProjectRoot, dir)
 		}
 		if info, err := os.Stat(absDir); err == nil && info.IsDir() {
-			if err := addRecursiveWatch(watcher, absDir); err != nil {
+			if _, err := folders.add(filepath.Clean(absDir)); err != nil {
 				log.Printf("warning: watching %s: %v", dir, err)
 			}
 		}
@@ -55,26 +55,36 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 					continue
 				}
 
-				relPath := event.Name
-				if cfg.ProjectRoot != "" {
-					if r, err := filepath.Rel(cfg.ProjectRoot, event.Name); err == nil && !strings.HasPrefix(r, "..") {
-						relPath = r
-					}
-				}
-
-				changeType := server.ClassifyChange(relPath, cfg)
-				pending = append(pending, server.ChangeEvent{
-					Path:       relPath,
-					ChangeType: changeType,
-					IsRemove:   event.Op&(fsnotify.Remove|fsnotify.Rename) != 0,
-				})
-
-				if event.Op&fsnotify.Create != 0 {
-					if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-						if err := addRecursiveWatch(watcher, event.Name); err != nil {
+				// A folder counts as a change for each file in it
+				// (issue #1673).
+				var paths []string
+				isRemove := event.Op&(fsnotify.Remove|fsnotify.Rename) != 0
+				if isRemove {
+					paths = folders.remove(event.Name)
+				} else if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
+					if event.Op&fsnotify.Create != 0 {
+						if paths, err = folders.add(event.Name); err != nil {
 							log.Printf("warning: watching %s: %v", event.Name, err)
 						}
 					}
+				} else {
+					folders.addFile(event.Name)
+					paths = []string{event.Name}
+				}
+				if len(paths) == 0 {
+					continue
+				}
+				for _, path := range paths {
+					if cfg.ProjectRoot != "" {
+						if r, err := filepath.Rel(cfg.ProjectRoot, path); err == nil && !strings.HasPrefix(r, "..") {
+							path = r
+						}
+					}
+					pending = append(pending, server.ChangeEvent{
+						Path:       path,
+						ChangeType: server.ClassifyChange(path, cfg),
+						IsRemove:   isRemove,
+					})
 				}
 
 				timer.Reset(time.Duration(srv.DebounceInterval()) * time.Millisecond)
@@ -100,16 +110,4 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 	}()
 
 	return watcher
-}
-
-func addRecursiveWatch(watcher *fsnotify.Watcher, root string) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			return watcher.Add(path)
-		}
-		return nil
-	})
 }

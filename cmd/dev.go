@@ -111,6 +111,7 @@ func newDevCommand() *cobra.Command {
 			// (issue #1316). The startup build counts too.
 			fullBuildFailed := initialBuildErr != nil
 			check := &outputCheck{cfg: cfg}
+			check.rebuilt(initialResult)
 			// Output path claims from the last full build. The watcher recopies
 			// static, asset, and passthrough files itself — BuildIncremental
 			// copies none of them — so the claim set has to outlive Build() for
@@ -267,8 +268,7 @@ func newDevCommand() *cobra.Command {
 					case server.PassthroughChange:
 						dest, err := server.RecopyPassthroughFile(ev.Path, cfg)
 						if err != nil {
-							log.Printf("warning: passthrough recopy: %v", err)
-							continue
+							continue // passthrough leaves this file out
 						}
 						destPath = filepath.Join(cfg.ProjectRoot, dest)
 					}
@@ -294,7 +294,7 @@ func newDevCommand() *cobra.Command {
 						if clash {
 							continue
 						}
-						if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+						if err := removeCopy(destPath, claimPath); err != nil {
 							log.Printf("warning: recopy remove %s: %v", ev.Path, err)
 						}
 						outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
@@ -372,6 +372,7 @@ func newDevCommand() *cobra.Command {
 					errs := slices.DeleteFunc(srv.Overlay().Errors(), func(e server.BuildError) bool {
 						return e.Stage == secretStage || e.Stage == conflictStage && len(conflicts) > 0
 					})
+					check.links(previousCache, outputClaims)
 					srv.Overlay().SetErrors(append(append(errs, conflicts...), check.errors()...))
 					srv.BroadcastReload()
 					return
@@ -397,9 +398,9 @@ func newDevCommand() *cobra.Command {
 				if needsRestart {
 					if err := registry.RestartNodeRuntimes(); err != nil {
 						log.Printf("warning: restarting Node bridge: %v", err)
-						var shown []server.BuildError
-						check.rebuildErrs, shown = rebuildErrors(cfg, err, ps.RecheckData(cfg), "runtime restart")
-						pipeline.WriteBuildErrors(cfg.ProjectRoot, check.rebuildErrs...)
+						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "runtime restart")
+						check.failed(errs)
+						pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
 						srv.Overlay().SetErrors(shown)
 						srv.BroadcastReload()
 						return
@@ -416,12 +417,12 @@ func newDevCommand() *cobra.Command {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "rebuild")
 						if len(errs) > 1 { // Build has written the first
-							pipeline.WriteBuildErrors(cfg.ProjectRoot, errs...)
+							pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
 						}
 						srv.Overlay().SetErrors(shown)
 					} else {
 						fullBuildFailed = false
-						check.rebuildErrs = nil
+						check.rebuilt(fullResult)
 						if err := srv.RefreshOutputDir(); err != nil {
 							log.Printf("warning: %v", err)
 						}
@@ -448,7 +449,7 @@ func newDevCommand() *cobra.Command {
 							// that loads the plugins again (issue #1474).
 							fullBuildFailed = true
 							log.Printf("rebuild failed: %v", withDetails(cfg, reloadErr))
-							pipeline.WriteBuildErrors(cfg.ProjectRoot, reloadErr)
+							pipeline.WriteBuildErrors(cfg.ProjectRoot, check.broken, reloadErr)
 							srv.Overlay().SetErrors([]server.BuildError{
 								overlayError(cfg, reloadErr, "rebuild"),
 							})
@@ -489,8 +490,8 @@ func newDevCommand() *cobra.Command {
 					}
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
-						var shown []server.BuildError
-						check.rebuildErrs, shown = rebuildErrors(cfg, err, ps.DataError(), "rebuild")
+						errs, shown := rebuildErrors(cfg, err, ps.DataError(), "rebuild")
+						check.failed(errs)
 						// A file with a leaked value is still in the output,
 						// or this batch copied one.
 						srv.Overlay().SetErrors(append(shown, check.errors()...))
@@ -502,9 +503,8 @@ func newDevCommand() *cobra.Command {
 						// claims and reports collisions without failing, so the
 						// server keeps serving (issue #1238).
 						var claimErrs []server.BuildError
-						check.rebuildErrs = nil
+						check.rebuilt(incrResult)
 						if incrResult != nil {
-							check.rebuildErrs = incrResult.Errors
 							if incrResult.OutputClaims != nil {
 								outputClaims = incrResult.OutputClaims
 							}
@@ -610,13 +610,45 @@ func rebuildErrors(cfg *config.Config, err, dataErr error, stage string) ([]erro
 
 // outputCheck looks for the values that sources send in their headers in the
 // output, after a copy or a rebuild that isn't a full build, which checks it
-// itself (issue #1559).
+// itself (issue #1559). After a copy it checks the links again too: the copied
+// file can be what one points to (issue #1561).
 type outputCheck struct {
 	cfg *config.Config
 	// rebuildErrs are the errors of the last rebuild. When the check finds a
 	// value, .alloy/build-errors.json lists that after them (issue #1542).
 	rebuildErrs []error
 	listed      bool // the file lists a value the last check found
+
+	linksChecked bool               // the last rebuild didn't fail
+	broken       []builderr.Warning // the broken links in the file
+}
+
+// rebuilt records the result of a rebuild that didn't fail.
+func (c *outputCheck) rebuilt(r *pipeline.BuildResult) {
+	c.failed(nil)
+	if r != nil {
+		c.rebuildErrs, c.linksChecked, c.broken = r.Errors, true, r.BrokenLinks
+	}
+}
+
+// failed records the errors of a rebuild that failed, and so checked no links.
+func (c *outputCheck) failed(errs []error) {
+	c.rebuildErrs, c.linksChecked, c.broken = errs, false, nil
+}
+
+// links checks the links after a copy, in the pages of the last rebuild, which
+// last holds. claims are the site's output paths as they are now.
+func (c *outputCheck) links(last *cache.Cache, claims []validation.OutputPathEntry) {
+	if !c.linksChecked {
+		return
+	}
+	broken := pipeline.CheckLinks(c.cfg, last, claims)
+	if slices.Equal(broken, c.broken) {
+		return
+	}
+	c.broken = broken
+	pipeline.WriteBuildErrors(c.cfg.ProjectRoot, broken, c.rebuildErrs...)
+	pipeline.LogBrokenLinks(broken)
 }
 
 // errors checks the output, keeps .alloy/build-errors.json up to date with
@@ -624,7 +656,7 @@ type outputCheck struct {
 func (c *outputCheck) errors() []server.BuildError {
 	err := pipeline.CheckOutput(c.cfg)
 	if err != nil || c.listed {
-		pipeline.WriteBuildErrors(c.cfg.ProjectRoot, append(slices.Clone(c.rebuildErrs), err)...)
+		pipeline.WriteBuildErrors(c.cfg.ProjectRoot, c.broken, append(slices.Clone(c.rebuildErrs), err)...)
 	}
 	c.listed = err != nil
 	if err == nil {
