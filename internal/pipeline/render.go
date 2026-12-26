@@ -130,13 +130,15 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 				}
 				rendered, err := tpl.Render(ctx)
 				if err != nil {
-					return nil, contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					err = contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					return nil, rc.withValues(page, string(html), false, err)
 				}
 				html = rendered
 			} else {
 				result, err := tmpl.RenderTemplate(string(html), page.RelPath, ctx)
 				if err != nil {
-					return nil, contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					err = contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					return nil, rc.withValues(page, string(html), false, err)
 				}
 				html = []byte(result)
 			}
@@ -314,7 +316,7 @@ func renderPageFormats(page *content.Page, layoutsDir string, rc *RenderContext)
 		fmtCtx["content"] = page.HTML()
 		fmtResult, err := fmtTpl.Render(fmtCtx)
 		if err != nil {
-			return layoutError(page, fmtLayoutPath, fmt.Errorf("rendering format layout %s: %w", fmtLayoutPath, err))
+			return rc.layoutRenderError(page, fmtLayoutPath, fmt.Errorf("rendering format layout %s: %w", fmtLayoutPath, err))
 		}
 		page.FormatBodies[format] = fmtResult
 	}
@@ -350,7 +352,7 @@ func renderPageThroughLayouts(page *content.Page, layoutPath, layoutsDir string,
 		ctx["content"] = page.HTML()
 		layoutResult, err := tpl.Render(ctx)
 		if err != nil {
-			return layoutError(page, lp, fmt.Errorf("rendering layout %s: %w", lp, err))
+			return rc.layoutRenderError(page, lp, fmt.Errorf("rendering layout %s: %w", lp, err))
 		}
 		page.SetRenderedBody(layoutResult)
 	}
