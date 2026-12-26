@@ -562,6 +562,25 @@ Three developer steps, each its own PR into `feature/remove-gotemplate`. D3 can 
 
 - `CopyFile(src, dst string) error`: Copies a file from `src` to `dst`, preserving the source file's permissions. Creates parent directories of `dst` via `os.MkdirAll`. Propagates `os.ErrNotExist` from `os.Stat` when the source file does not exist — callers must check `os.IsNotExist(err)` if a missing source is expected (e.g., transient files in the dev server watcher).
 
+### 4B-1: Where a failing value came from (issue #1543)
+
+A failed build names the source of each `page.…`, `site.…` and pagination value on the failing line: the file and line, or the plugin and hook. Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/value_sources_test.go` (all 9 fail before the change). They run the real binary and read `values` from `.alloy/build-errors.json`, which #1542 added. They cover:
+- a `_data.yaml` value with its line, and front matter winning over `_data.yaml`;
+- a global data file, and a list item by index;
+- a TOML data file, named by file only;
+- two values on one line;
+- a plugin hook;
+- a pagination variable;
+- the `alloy dev` overlay.
+
+Each fixture fails the build with `divided by 0` today. One trap: a number a JavaScript hook sets arrives as a float, and `divided_by` a float 0 gives `Infinity`, not an error. So the hook spec sets the string `'none'`.
+
+No throwaway was tried. Where to look:
+- **The failing line:** #1542's `markup`. Find the `page.…`, `site.…` and pagination-variable paths on it (a small scanner over Liquid's `{{ }}` and `{% %}` expressions, splitting on filters).
+- **The layers:** `cascade.DeepMerge` (`internal/cascade/merge.go`) lays each layer over the last. Re-run the failing page's cascade with each layer tagged: global data from `internal/data/loader.go`, the `_data.yaml` chain, front matter, and the hooks, by comparing the page before and after each plugin's hook.
+- **Lines:** YAML goes through `yaml.Node` (`internal/data/keyorder.go`), which has line numbers. BurntSushi/toml's `MetaData` and `ordered.UnmarshalJSONValue` may not give key positions, so naming only the file is fine for them.
+- A `minor` changeset.
+
 ### 4C: `internal/static` — 10 tests + 12 passthrough filtering tests (issue #547)
 **File**: `internal/static/copy.go`
 
@@ -1441,6 +1460,31 @@ The pipeline uses `cascade.PageContext` per spec §3 for proper 3-level cascade:
 3. `cascade.BuildContext(siteData, dirData, page.FrontMatter)` — creates a `PageContext` with shared pointers for Global (level 1) and Directory (level 2), per-page FrontMatter (level 3)
 4. `pctx.ToMap()` — flattens via `PageContext.Get()` (lazy deep-merge only for conflicting nested keys) into `page.FrontMatter` so downstream consumers (taxonomy building, collection sorting) see effective values
 
+### 4D-3: Broken internal links (issue #1561)
+
+Every build and `alloy dev` rebuild checks the links in the finished HTML. A broken link is a warning, unless `--fail-on-broken-links` or `links.failOnBroken: true` makes it fail the build. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/broken_links_test.go` (11 fail before the change, 2 guards pass). They run the real binary and cover:
+- warnings for missing pages, with the build passing;
+- `<img>`, `srcset`, `<source>`, `<link>` and `<script>`;
+- every kind of output accepted as a target, including relative, no-slash, query, fragment, `%`-encoded and own-`baseURL` links, while other sites are ignored;
+- a full link to the site's `baseURL`, and a `baseURL` path;
+- one terminal warning per target with a count;
+- a draft target;
+- `links.ignore`;
+- the flag and the config key;
+- `linkedFrom` in the page manifest;
+- a page deleted in `alloy dev`.
+
+The guards: every kind of output is a valid target, and a link to a draft doesn't warn in `alloy dev`.
+
+Builds on #1542 (`warnings` in `.alloy/build-errors.json`) and #1557 (`linkedFrom` in `.alloy/page-manifest.json`), which are both in.
+
+No throwaway was tried. Where to look:
+- **Targets:** `BuildResult.OutputClaims` has every output path the build claimed: pages, aliases, extra formats and taxonomy pages. `CopyOrigins` has copied files. Together they're the set of valid targets.
+- **Links:** read each HTML output once after `onPageRendered` (Go's `golang.org/x/net/html` tokenizer, or a scan for the attributes above), resolve each link against the page's URL with `net/url`, and keep the list per page in the build cache so an incremental rebuild can check pages it didn't render.
+- **Drafts:** in `alloy build`, keep the draft pages' URLs from discovery to say `(a draft)`.
+- **Config:** a `Links` block on `Config` with `Ignore []string` and `FailOnBroken bool`, and a `--fail-on-broken-links` flag on `alloy build`.
+- A `minor` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
@@ -1620,6 +1664,24 @@ Key points:
 - `data/` globals are shared, but `site.language` and `site.title` are overridden per-language iteration via a shallow copy
 - Collections and taxonomies are per-language: `collections.blog` for English only contains English posts
 - Languages can build in parallel (independent content trees) but initial implementation should be sequential
+
+### 5C-1: `alloy schema` (issue #1548)
+
+`alloy schema config` and `alloy schema front-matter` print JSON Schemas (draft 2020-12) for the installed version. Spec: PLAN.md → "JSON Schema for the config and front matter (issue #1548)". Tests: `cmd/schema_test.go` (8 fail before the change). They cover:
+- `$schema`, `$id` and the title;
+- every config key with an entry and a description (a reflection walk over `config.Config`, by `yaml` tag);
+- `plugins.timeout` and `plugins.workers`;
+- `additionalProperties: false` at the top level and on `plugins`;
+- `x-alloy-experimental` on `ssr` and `structure.components`;
+- every top-level key named in the configuration docs;
+- the front matter fields;
+- an unknown argument.
+
+A ninth spec compiles both schemas with `santhosh-tekuri/jsonschema/v6` (v6.0.3, a test-only dependency already in `go.mod`) and validates the docs site's own config, a typo, and front matter samples. It runs in every `go test`, with no Node. I ran the same steps against a small hand-written schema, and they gave the expected results. No throwaway was tried. Where to look:
+- **Generating:** walk `config.Config` by its `yaml` tags, as the test does. Keep the descriptions, defaults and forms in one Go table keyed by path (or in struct tags), so a new field without a description fails the test. Defaults come from `ApplyDefaults`.
+- **Several forms:** `PluginsConfig.Workers` is `interface{}`; `SitemapConfig` and `TaxonomyConfig` have custom unmarshalers. Their entries need `oneOf`. The test looks for properties inside `oneOf`/`anyOf` branches.
+- **The docs check:** if a key from #1553, #1559 or #1561 isn't on the configuration page yet when this is built, the test names it. I'll have written those docs once each of them merges.
+- A `minor` changeset.
 
 ### 5D-0: `internal/update` — 30 tests (issue #1071)
 **File**: `internal/update/update.go`
