@@ -4983,7 +4983,57 @@ v1 plugin hooks are synchronous barriers — all pages batch through each hook b
 
 ### `alloy check` Command
 
-A validation-only command that reuses Phase 0 logic without running a full build. Useful in CI to catch errors early. Could validate: front matter schemas, broken internal links, missing layouts, unused data files, output path conflicts, and taxonomy/collection integrity.
+A validation-only command that reuses Phase 0 logic without running a full build. Useful in CI to catch errors early. Could validate: front matter schemas, missing layouts, unused data files, output path conflicts, and taxonomy/collection integrity.
+
+Broken internal links are checked on every build instead (issue #1561, below): links that come from templates and plugins only exist once pages are rendered, which a validation-only command never does.
+
+### Broken internal links (issue #1561)
+
+A link to a page that doesn't exist used to build without a word, usually after a page was deleted, moved or renamed. Now every `alloy build`, `alloy serve` build and `alloy dev` rebuild checks the links in the finished pages, after `onPageRendered`, so links from layouts, partials, shortcodes, data files and plugins count as well as those in Markdown.
+
+**What's checked:** `<a href>`, `<img src>` and `srcset`, `<source src>` and `srcset`, `<link href>` and `<script src>` in HTML output. Other formats, such as RSS, and `#section` links checked against the `id`s on a page, come later.
+
+**Which links are the site's:**
+- a path (`/about/`) or a relative link (`about/`, `../about/`), resolved against the page's URL as a browser would;
+- a full link that starts with the site's `baseURL` (with `--base-url`, the option's value, issue #1555).
+
+Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` links, `//host` links, and a link that's only `#fragment`.
+
+**With a `baseURL` path,** such as `https://example.com/docs`, a site link starts with `/docs/`, which is removed before checking. A root link outside it, such as `/elsewhere/`, belongs to something else on the host and isn't checked.
+
+**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`, with or without a trailing slash on the link.
+
+**Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
+
+**`links.ignore`** lists path prefixes the host serves itself, such as uploaded media or an API, which are never warned about:
+
+```yaml
+links:
+  ignore: ["/api/", "/media/"]
+  failOnBroken: true
+```
+
+**A broken link is a warning;** the build succeeds and the site is written. The terminal shows one warning per broken target, with how many pages link to it and each page by URL and source file:
+
+```
+warning: broken link to /team/, from 2 pages
+  / (content/index.md): /team/
+  /about/ (content/about.md): /team/
+```
+
+A target that is a draft, so it exists in `alloy dev` but not in `alloy build`, says `(a draft)`. In `alloy dev`, which builds drafts, such a link works and isn't warned about.
+
+**Failing on broken links:** `alloy build --fail-on-broken-links`, for CI, or `links.failOnBroken: true` for every build of the site. Either one makes broken links fail the build with exit code 1, naming them as above. Without both, they stay warnings.
+
+**For tools:**
+- `.alloy/build-errors.json` (issue #1542) has a `warnings` list next to `errors`, with one entry per broken link: `{"stage": "links", "page": "content/about.md", "url": "/about/", "link": "/team/", "target": "/team/", "draft": false}`. `link` is as written; `target` is the resolved path within the site, `baseURL` path removed.
+- `.alloy/page-manifest.json` (issue #1557) gives each page `linkedFrom`: the URLs of the pages that link to it, each once, sorted, left out when none. An editor can say "2 pages link to this one" before someone deletes it.
+
+**In `alloy dev`,** an incremental rebuild checks every page's links, not only those it rendered again: deleting a page breaks links on pages that didn't change. Alloy keeps each page's links from its last render.
+
+**Cost:** a rough check of Alloy's own docs site (2,529 links on 55 pages) took 0.42 seconds in a script. The check runs in parallel with the page set and reads each output file once.
+
+Depends on #1542 and #1557. Docs: the check, `links.ignore`, `links.failOnBroken` and `--fail-on-broken-links`, on the configuration and CLI pages. A `minor` changeset.
 
 
 ### ~~`alloy serve --preview` Flag Naming~~ (Resolved)

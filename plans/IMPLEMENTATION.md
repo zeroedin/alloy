@@ -1459,6 +1459,31 @@ The pipeline uses `cascade.PageContext` per spec §3 for proper 3-level cascade:
 3. `cascade.BuildContext(siteData, dirData, page.FrontMatter)` — creates a `PageContext` with shared pointers for Global (level 1) and Directory (level 2), per-page FrontMatter (level 3)
 4. `pctx.ToMap()` — flattens via `PageContext.Get()` (lazy deep-merge only for conflicting nested keys) into `page.FrontMatter` so downstream consumers (taxonomy building, collection sorting) see effective values
 
+### 4D-3: Broken internal links (issue #1561)
+
+Every build and `alloy dev` rebuild checks the links in the finished HTML. A broken link is a warning, unless `--fail-on-broken-links` or `links.failOnBroken: true` makes it fail the build. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/broken_links_test.go` (11 fail before the change, 2 guards pass). They run the real binary and cover:
+- warnings for missing pages, with the build passing;
+- `<img>`, `srcset`, `<source>`, `<link>` and `<script>`;
+- every kind of output accepted as a target, including relative, no-slash, query, fragment, `%`-encoded and own-`baseURL` links, while other sites are ignored;
+- a full link to the site's `baseURL`, and a `baseURL` path;
+- one terminal warning per target with a count;
+- a draft target;
+- `links.ignore`;
+- the flag and the config key;
+- `linkedFrom` in the page manifest;
+- a page deleted in `alloy dev`.
+
+The guards: every kind of output is a valid target, and a link to a draft doesn't warn in `alloy dev`.
+
+Builds on #1542 (`warnings` in `.alloy/build-errors.json`) and #1557 (`linkedFrom` in `.alloy/page-manifest.json`), which are both in.
+
+No throwaway was tried. Where to look:
+- **Targets:** `BuildResult.OutputClaims` has every output path the build claimed: pages, aliases, extra formats and taxonomy pages. `CopyOrigins` has copied files. Together they're the set of valid targets.
+- **Links:** read each HTML output once after `onPageRendered` (Go's `golang.org/x/net/html` tokenizer, or a scan for the attributes above), resolve each link against the page's URL with `net/url`, and keep the list per page in the build cache so an incremental rebuild can check pages it didn't render.
+- **Drafts:** in `alloy build`, keep the draft pages' URLs from discovery to say `(a draft)`.
+- **Config:** a `Links` block on `Config` with `Ignore []string` and `FailOnBroken bool`, and a `--fail-on-broken-links` flag on `alloy build`.
+- A `minor` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
