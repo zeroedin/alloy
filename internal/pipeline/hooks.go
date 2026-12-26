@@ -972,6 +972,31 @@ func afterValidationPayload(claims []validation.OutputPathEntry, siteData map[st
 	}
 }
 
+// runAfterValidation runs onAfterValidation and returns site.data with what the
+// hooks changed. Only templates read that. siteData stays as it was: pages and
+// pagination have used it by then, and plugins have it as alloy.data. After an
+// error, the result has the changes of the hooks that ran before it.
+func runAfterValidation(hooks *plugin.HookRegistry, claims []validation.OutputPathEntry, siteData map[string]interface{}, dataFileKeys map[string]bool) (map[string]interface{}, error) {
+	if hooks == nil || !hooks.HasHooks(plugin.OnAfterValidation) {
+		return siteData, nil
+	}
+	changed := make(map[string]interface{}, len(siteData))
+	for k, v := range siteData {
+		changed[k] = v
+	}
+	err := hooks.RunEachWithTimeout(plugin.OnAfterValidation,
+		func(_ int, _ *plugin.HookScope) interface{} {
+			return afterValidationPayload(claims, changed)
+		},
+		func(_ int, _ *plugin.HookScope, result interface{}) error {
+			return applyAfterValidation(changed, result)
+		},
+	)
+	// A key onDataFetched added is still not a data file's here.
+	markDataOrigins(changed, dataFileKeys)
+	return changed, err
+}
+
 // applyAfterValidation writes the cascade an onAfterValidation hook returned
 // back to siteData.
 func applyAfterValidation(siteData map[string]interface{}, result interface{}) error {
