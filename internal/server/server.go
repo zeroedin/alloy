@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -69,6 +70,7 @@ const (
 // Server is the Alloy dev/preview server.
 type Server struct {
 	config     *config.Config
+	outputDir  atomic.Pointer[string] // absolute; see RefreshOutputDir
 	mode       ServerMode
 	noDrafts   bool
 	pages      map[string][]byte // in-memory page store for dev mode
@@ -154,29 +156,39 @@ const liveReloadScript = `<script>
 (function(){var ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/_alloy/ws");ws.onmessage=function(e){var d=JSON.parse(e.data);if(d.type==="reload")location.reload()};ws.onclose=function(){setTimeout(function(){location.reload()},1000)}})();
 </script>`
 
+// RefreshOutputDir makes the server use the config's output directory. The
+// commands call it after each full rebuild: an edited plugin can set another
+// one in onConfig, or no longer set one (issue #1640).
+func (s *Server) RefreshOutputDir() error {
+	dir := s.config.Build.Output
+	if dir == "" {
+		dir = "_site"
+	}
+	if s.config.ProjectRoot != "" {
+		dir = filepath.Join(s.config.ProjectRoot, dir)
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return fmt.Errorf("resolve output dir: %w", err)
+	}
+	s.outputDir.Store(&abs)
+	return nil
+}
+
 func (s *Server) startOnAddr(addr string) error {
 	mux := http.NewServeMux()
 
-	// Serve from the built output directory
-	outputDir := s.config.Build.Output
-	if outputDir == "" {
-		outputDir = "_site"
-	}
-	if s.config.ProjectRoot != "" {
-		outputDir = filepath.Join(s.config.ProjectRoot, outputDir)
+	if err := s.RefreshOutputDir(); err != nil {
+		return err
 	}
 
 	// WebSocket endpoint for live reload
 	s.wsClients = make(map[*websocket.Conn]struct{})
 	mux.HandleFunc("/_alloy/ws", s.handleWebSocket)
 
-	absOutputDir, err := filepath.Abs(outputDir)
-	if err != nil {
-		return fmt.Errorf("resolve output dir: %w", err)
-	}
-
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		urlPath := r.URL.Path
+		outputDir := *s.outputDir.Load()
 		filePath := filepath.Join(outputDir, filepath.FromSlash(urlPath))
 
 		// If path ends with /, try index.html
@@ -185,12 +197,7 @@ func (s *Server) startOnAddr(addr string) error {
 		}
 
 		// Defense-in-depth: reject paths that escape the output directory.
-		absFile, err := filepath.Abs(filePath)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		rel, err := filepath.Rel(absOutputDir, absFile)
+		rel, err := filepath.Rel(outputDir, filePath)
 		if err != nil || strings.HasPrefix(rel, "..") {
 			http.NotFound(w, r)
 			return

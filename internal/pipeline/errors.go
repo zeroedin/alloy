@@ -92,6 +92,17 @@ func layoutError(page *content.Page, path string, err error) error {
 	return e
 }
 
+// layoutRenderError is layoutError for a layout that parses but fails to
+// render: it adds where the values on the failing line came from too.
+func (rc *RenderContext) layoutRenderError(page *content.Page, path string, err error) error {
+	err = layoutError(page, path, err)
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil {
+		return err
+	}
+	return rc.withValues(page, tmpl.StripLayoutFrontMatter(string(raw)), true, err)
+}
+
 // markdownFunc renders Markdown to the HTML that's then run as Liquid. It also
 // returns the text that went through render hooks.
 type markdownFunc func(body []byte) (rendered, hooked []byte, err error)
