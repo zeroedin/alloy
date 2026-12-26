@@ -268,8 +268,7 @@ func newDevCommand() *cobra.Command {
 					case server.PassthroughChange:
 						dest, err := server.RecopyPassthroughFile(ev.Path, cfg)
 						if err != nil {
-							log.Printf("warning: passthrough recopy: %v", err)
-							continue
+							continue // passthrough leaves this file out
 						}
 						destPath = filepath.Join(cfg.ProjectRoot, dest)
 					}
