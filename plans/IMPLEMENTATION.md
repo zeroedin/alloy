@@ -581,6 +581,8 @@ No throwaway was tried. Where to look:
 - **Lines:** YAML goes through `yaml.Node` (`internal/data/keyorder.go`), which has line numbers. BurntSushi/toml's `MetaData` and `ordered.UnmarshalJSONValue` may not give key positions, so naming only the file is fine for them.
 - A `minor` changeset.
 
+**A value that isn't set (issue #1686).** `withValues` skips a path that `readPath` returns with `set: false`. Add a `builderr.Value` with `Unset` for it instead, and give `Value.String` the wording. A path that can't be read (`ok` false) still counts as untraced. Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/unset_values_test.go` (3 fail before the change, 1 guards an empty field). A throwaway that did this passed them, and the specs of #1543. No new changeset: `.changeset/value-sources.md` isn't released yet, so change its line "A value that isn't set anywhere isn't listed." there.
+
 ### 4C: `internal/static` — 10 tests + 12 passthrough filtering tests (issue #547)
 **File**: `internal/static/copy.go`
 

@@ -1958,6 +1958,7 @@ A page's data is merged from global data files, each folder's `_data.yaml`, its 
   ```
 
   A value a hook set reads `page.count was set by plugins/zero.js in onContentLoaded`.
+- **A value that isn't set (issue #1686)** is listed too, in its place on the line: `page.perMinute isn't set`, and `{"name": "page.perMinute", "unset": true}` in `values`. It's often the cause, such as a typo in a field's name. It counts for `page.…`, `site.data.…` and the pagination variable. A field that a file has without a value (`count:`) is set: the error names that file. Before #1686, only the other values on the line were listed.
 - **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
 - **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
 
