@@ -1539,6 +1539,14 @@ Templates can access a page's translations:
 
 `page.translations` is an array of the same page in other languages, matched by relative path. Each entry has `url`, `lang`, and `title`. If no counterpart exists in a language, that language is absent from the array.
 
+**Paginated pages (issue #1657).** A page made by pagination is matched by its page number too: page 2 with page 2. So `page.translations` has at most one entry per language, and never one in the page's own language.
+
+- A language that has no page with that number is left out.
+- A page without pagination counts as page 1.
+- Pages made per item, with their own permalinks, are matched by number as well. So the items need the same order in each language.
+
+Before #1657, each page listed the source's other pages, in its own language, and every page of the other languages. A `patch` changeset.
+
 ### Build Behavior
 
 The build iterates over declared languages. Each language is effectively a normal build with:
