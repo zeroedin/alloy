@@ -1990,6 +1990,7 @@ A page at `content/blog/2024/march/post.md` inherits from the nearest ancestor `
   # To include both, list all values in the front matter array.
   ```
 - Front matter always wins over directory data, which wins over global data
+- **Both rules hold at every level (issue #1680).** An object in front matter or `_data.yaml` merges with an object from a data file, a source or a data hook, at every depth, and the higher level's keys win. It replaces a list or a single value at a lower level. The merge makes a new object for the page: `site.data` and the other pages keep theirs. Before #1680, the lower level won in all these cases: with `name: Data` in `data/author.yaml` and `author: {name: Ana}` in front matter, `page.author.name` was `Data`. A build error names the file each value of a merged object came from (issue #1543). A `minor` changeset with a migration note, since a page can show other values than before.
 
 ### Performance: Layered Lookup, Not Deep Copy
 
