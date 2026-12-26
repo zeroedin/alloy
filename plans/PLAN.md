@@ -581,6 +581,14 @@ Non-index files follow the full chain: front matter `permalink:` → `_data.yaml
 
 **Performance:** 3000 pages with token replacement ≈ 1ms. Only pages with `{{ }}` in their permalink pay the template rendering cost (~50µs each). Pages without `{{` skip the template engine entirely — zero overhead.
 
+### A permalink is a path (issue #1672)
+
+A page is part of this site, so its `permalink` has to be a path. One that starts with a scheme, such as `https://x.example/a/`, or with `//`, stops the build. The error names the page and the permalink, and says that it must be a path. That goes for each way to set one: front matter, `_data.yaml`, a template, and the pages that pagination makes per item.
+
+Before #1672, such a page was written to `_site/https:/x.example/a/`, and the sitemap had `http://localhosthttps://x.example/a/`.
+
+A `minor` changeset with a migration note, since a build that passed can now fail: use a path, or `permalink: false` for a page that shouldn't be written.
+
 ### `permalink: false`
 
 Process the page (include it in collections, make its data available) but don't write an output file. Useful for data-only pages that feed into other pages via collections:
