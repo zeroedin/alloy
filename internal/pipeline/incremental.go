@@ -89,15 +89,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		// path is the case that silently loses a page (issue #1238).
 		allPages, incrementalPassthroughs, err = content.DiscoverWithPassthrough(contentDir, cfg.Content.Formats)
 		if err != nil {
-			if os.IsNotExist(err) {
-				writePageManifest(cfg.ProjectRoot, nil)
-				return &BuildResult{
-					OutputDir:  cfg.Build.Output,
-					PageCount:  0,
-					SSRSkipped: cfg.SSR == nil || options.SkipSSR,
-					Duration:   time.Since(start),
-				}, nil
-			}
 			return nil, fmt.Errorf("content discovery: %w", err)
 		}
 	} else {

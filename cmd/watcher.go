@@ -2,9 +2,6 @@ package cmd
 
 import (
 	"log"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -21,19 +18,7 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 		return nil
 	}
 
-	folders := newWatchedFolders(watcher)
-	watchDirs := server.WatchDirs(cfg)
-	for _, dir := range watchDirs {
-		absDir := dir
-		if cfg.ProjectRoot != "" && !filepath.IsAbs(dir) {
-			absDir = filepath.Join(cfg.ProjectRoot, dir)
-		}
-		if info, err := os.Stat(absDir); err == nil && info.IsDir() {
-			if _, err := folders.add(filepath.Clean(absDir)); err != nil {
-				log.Printf("warning: watching %s: %v", dir, err)
-			}
-		}
-	}
+	folders := newWatchedFolders(watcher, cfg.ProjectRoot, server.WatchDirs(cfg))
 
 	debouncer := server.NewDebouncer(
 		time.Duration(srv.DebounceInterval())*time.Millisecond,
@@ -57,33 +42,16 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 
 				// A folder counts as a change for each file in it
 				// (issue #1673).
-				var paths []string
-				isRemove := event.Op&(fsnotify.Remove|fsnotify.Rename) != 0
-				if isRemove {
-					paths = folders.remove(event.Name)
-				} else if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-					if event.Op&fsnotify.Create != 0 {
-						if paths, err = folders.add(event.Name); err != nil {
-							log.Printf("warning: watching %s: %v", event.Name, err)
-						}
-					}
-				} else {
-					folders.addFile(event.Name)
-					paths = []string{event.Name}
-				}
-				if len(paths) == 0 {
+				changed, removed := folders.change(event)
+				if len(changed)+len(removed) == 0 {
 					continue
 				}
-				for _, path := range paths {
-					if cfg.ProjectRoot != "" {
-						if r, err := filepath.Rel(cfg.ProjectRoot, path); err == nil && !strings.HasPrefix(r, "..") {
-							path = r
-						}
-					}
+				for i, path := range append(removed, changed...) {
+					path = folders.rel(path)
 					pending = append(pending, server.ChangeEvent{
 						Path:       path,
 						ChangeType: server.ClassifyChange(path, cfg),
-						IsRemove:   isRemove,
+						IsRemove:   i < len(removed),
 					})
 				}
 
