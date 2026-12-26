@@ -79,10 +79,11 @@ func linkedPages(manifest []manifestPage, read pageLinks, previous []links.Page)
 }
 
 // linkOutput returns the output file that a link to target opens: the file
-// itself or the index.html in the folder, with or without a slash at the end.
+// itself or the index.html in the folder. A slash at the end is only for a
+// folder: servers give 404 for /logo.svg/ (issue #1719).
 func linkOutput(target string, outputs map[string]bool) (string, bool) {
 	path := strings.Trim(target, "/")
-	if path != "" && outputs[path] {
+	if !strings.HasSuffix(target, "/") && outputs[path] {
 		return path, true
 	}
 	path = strings.TrimPrefix(path+"/index.html", "/")
