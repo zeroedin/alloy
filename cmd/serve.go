@@ -60,6 +60,10 @@ func newServeCommand() *cobra.Command {
 				config.MergeFlags(cfg, flags)
 			}
 
+			lock, err := checkAlloyLock(cmd, cfg)
+			if err != nil {
+				return err
+			}
 			if err := config.Validate(cfg); err != nil {
 				return configError(cfg.ProjectRoot, cfg.File, err)
 			}
@@ -97,6 +101,9 @@ func newServeCommand() *cobra.Command {
 			buildResult, err := pipeline.Build(cfg, pipeline.BuildOptions{Reporter: reporter})
 			if err != nil {
 				return withDetails(cfg, fmt.Errorf("build failed: %w", err))
+			}
+			if err := lock.built(); err != nil {
+				return err
 			}
 			if buildResult != nil {
 				outputClaims, broken = buildResult.OutputClaims, buildResult.BrokenLinks
@@ -269,6 +276,7 @@ func newServeCommand() *cobra.Command {
 
 	cmd.Flags().StringP("port", "p", "3000", "Port to serve on")
 	addBaseURLFlag(cmd)
+	addUpdateLockFlag(cmd)
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
 
 	return cmd

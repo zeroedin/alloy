@@ -5,6 +5,9 @@ alloy
 _site/
 .alloy/
 
+# The docs site builds with this repo's own Alloy, whatever its version
+/alloy.lock
+
 # Test artifact: cmd tests create this in CWD
 cmd/alloy.config.yaml
 .worktrees
