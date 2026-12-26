@@ -474,15 +474,20 @@ type layerValue struct {
 }
 
 // inLayer returns v with a layerValue for each value in it that merging
-// replaces whole: everything but a map.
+// replaces whole: everything but an object.
 func inLayer(file string, v interface{}) interface{} {
-	m, ok := v.(map[string]interface{})
-	if !ok {
+	out := map[string]interface{}{}
+	switch v := v.(type) {
+	case map[string]interface{}:
+		for k, item := range v {
+			out[k] = inLayer(file, item)
+		}
+	case *ordered.Map:
+		for _, e := range v.Entries() {
+			out[e.Key] = inLayer(file, e.Value)
+		}
+	default:
 		return layerValue{file, v}
-	}
-	out := make(map[string]interface{}, len(m))
-	for k, v := range m {
-		out[k] = inLayer(file, v)
 	}
 	return out
 }

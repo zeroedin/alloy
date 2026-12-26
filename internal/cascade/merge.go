@@ -10,12 +10,16 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/zeroedin/alloy/internal/ordered"
 	"github.com/zeroedin/alloy/internal/sitetime"
 )
 
 // DeepMerge merges overlay into base following Alloy's rules:
 // - Objects are deep-merged (nested keys merge recursively)
 // - Arrays are replaced (not concatenated)
+//
+// An object is a map, or the *ordered.Map that a data file gives. The result is
+// new, and base and overlay stay as they are: pages share them.
 func DeepMerge(base, overlay map[string]interface{}) map[string]interface{} {
 	if base == nil && overlay == nil {
 		return nil
@@ -34,17 +38,35 @@ func DeepMerge(base, overlay map[string]interface{}) map[string]interface{} {
 			result[k] = ov
 			continue
 		}
-		// If both are maps, deep merge recursively
-		bMap, bIsMap := bv.(map[string]interface{})
-		oMap, oIsMap := ov.(map[string]interface{})
-		if bIsMap && oIsMap {
-			result[k] = DeepMerge(bMap, oMap)
-		} else {
-			// Arrays and scalars: overlay wins (replaces)
-			result[k] = ov
-		}
+		result[k] = mergeValue(bv, ov)
 	}
 	return result
+}
+
+// mergeValue returns overlay merged into base when both are objects, and
+// overlay when they aren't.
+func mergeValue(base, overlay interface{}) interface{} {
+	bMap, bIsMap := asMap(base)
+	oMap, oIsMap := asMap(overlay)
+	if bIsMap && oIsMap {
+		return DeepMerge(bMap, oMap)
+	}
+	return overlay
+}
+
+// asMap returns the keys and values of the object v.
+func asMap(v interface{}) (map[string]interface{}, bool) {
+	switch v := v.(type) {
+	case map[string]interface{}:
+		return v, true
+	case *ordered.Map:
+		m := make(map[string]interface{}, v.Len())
+		for _, e := range v.Entries() {
+			m[e.Key] = e.Value
+		}
+		return m, true
+	}
+	return nil, false
 }
 
 // copyMap creates a shallow copy of a map.
