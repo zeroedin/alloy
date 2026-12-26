@@ -1291,6 +1291,8 @@ A change made while the startup build runs isn't covered: it shows with the next
 
 Before #1715, the line came first, and a change in between was missed. A `patch` changeset.
 
+**Waiting for `onDevServerStart` (issue #1721).** `alloy dev` can't go on until that hook ends, so it prints no address before then. When the hook runs past `plugins.timeout`, `alloy dev` prints a warning right away, at startup and when it loads an edited plugin again. The warning names the plugin's file, the hook and the time limit, and says that `alloy dev` waits for it. Before #1721, nothing showed.
+
 ### Watch Directories (issue #530)
 
 Plugin filters may read files from directories outside the standard content tree (e.g., `elements/rh-*/docs/*.md` for component documentation). These directories are invisible to the file watcher, so changes never trigger rebuilds during `alloy serve`.

@@ -1812,6 +1812,8 @@ Production server command (`alloy serve`). Uses `ModePreview` — same pipeline 
 
 **"Serving at" after the watcher starts (issue #1715)** — in `cmd/dev.go` and `cmd/serve.go`, move the block that prints `Showing the site as of` (dev), `Serving at` and the update notice to after `startWatcher` returns. The server, the lockfile and the port stay where they are. Tests: `test/integration/serving_at_test.go` (both fail before the change, every time). A throwaway that did this passed them.
 
+**A warning while `alloy dev` waits for `onDevServerStart` (issue #1721)** — `RunWithTimeoutValidated` in `internal/plugin/hooks.go` only keeps the warning for a hook that ran out of time, and `alloy dev` prints those after a rebuild, which this hook holds up. For `onDevServerStart`, print it when the time is up, and don't keep it, or each rebuild would print it again. Both calls, at startup and in `reloadDevPlugins`, need it. Spec: PLAN.md → "Waiting for `onDevServerStart` (issue #1721)". Tests: `test/integration/startup_hook_warning_test.go` (3 fail before the change, 1 guards it). A throwaway in that function passed them. A `patch` changeset.
+
 **Recopy conflicts are judged when the batch settles (issue #1339)** — `cmd/serve.go` (`applyRecopy`, called per event from the watcher callback) and `cmd/dev.go` (the recopy loop using `recopyBlockedBy`) check each event against the claims as they stand at that moment, and append a conflict at once. A remove later in the same batch frees the claim, but the earlier conflict stays and the blocked copy is never retried.
 
 Fix, the same in both commands: after the per-event loop, go back over the recorded conflicts. For each:
