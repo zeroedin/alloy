@@ -738,6 +738,8 @@ sitemap:
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
 
+A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
+
 Disable sitemap generation entirely at the site level:
 ```yaml
 sitemap: false

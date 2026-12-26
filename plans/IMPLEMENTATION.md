@@ -412,7 +412,7 @@ Implement all 50+ filter functions and `ApplyFilter` dispatch table. **Package-l
 
 - `WriteFile`/`CleanOutputDir`/`ComputeOutputPath`/`WriteAliases`/`ShouldWrite`
 - **Note**: Feeds use the standard multi-format output mechanism (`outputs: ["html", "xml"]` + format layouts). No dedicated feed discovery or rendering code — `ResolveFeedTemplates`/`RenderFeedTemplate` were removed in issue #822.
-- `GenerateSitemap`: XML sitemap with baseURL prefix, per-page exclusions. Skipped when `cfg.Sitemap.Enabled` is false (issue #825). `SitemapConfig` has a custom `UnmarshalYAML` to accept `sitemap: false` (sets `Enabled: false`) alongside the object form. `ApplyDefaults` sets `Enabled: true` when not explicitly disabled.
+- `GenerateSitemap`: XML sitemap with baseURL prefix, per-page exclusions. Skipped when `cfg.Sitemap.Enabled` is false (issue #825). `SitemapConfig` has a custom `UnmarshalYAML` to accept `sitemap: false` (sets `Enabled: false`) alongside the object form. `ApplyDefaults` sets `Enabled: true` when not explicitly disabled. **Whole-number priority (issue #1689)**: a page's `priority` is used only when it's a `float64`, but YAML reads `1` as `int` and TOML as `int64`. Take every number type, `0` as now. Tests: `test/integration/sitemap_priority_test.go` (2 fail before the change, 1 guard).
 - `ResolveOutputFormat(page) string`: Returns first entry from `page.Outputs`, defaulting to `"html"` when unset.
 - `ResolveFormatLayout`: **Deleted (issue #864)** — format layout resolution is now unified with the standard chain in `internal/template.ResolveLayoutForFormat`. This function was a duplicate resolver with a hardcoded `single` default.
 
