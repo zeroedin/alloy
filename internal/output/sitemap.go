@@ -60,8 +60,13 @@ func GenerateSitemap(pages []*content.Page, cfg config.SitemapConfig, baseURL st
 			if cf, ok := sm["changefreq"].(string); ok {
 				changeFreq = cf
 			}
-			if p, ok := sm["priority"].(float64); ok {
+			switch p := sm["priority"].(type) {
+			case float64:
 				priority = p
+			case int: // 1 in YAML
+				priority = float64(p)
+			case int64: // 1 in TOML
+				priority = float64(p)
 			}
 		}
 
