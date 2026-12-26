@@ -1809,7 +1809,7 @@ Not part of this rule: `collections.*` items don't carry what these hooks add, i
 
 Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 
-**A broken data file in alloy dev (issue #1608).** When a data file breaks while `alloy dev` runs, the rebuild keeps the last good data and renders the pages with it (issues #719 and #1018), and the browser's error overlay names the file. The rebuild reports the error without failing, as it does an output path conflict (issue #1238). The error stays, whatever else is edited, until the data loads again: the file is fixed or deleted. The same goes for the other errors the data reload can give, such as two files with the same key. Before #1608, only the terminal said so, as `warning: reloading site data: …`, and the overlay was empty. An ordinary page still isn't re-rendered by a data edit alone (issue #1288, not planned). A `patch` changeset.
+**A broken data file in alloy dev (issue #1608).** When a data file breaks while `alloy dev` runs, the rebuild keeps the last good data and renders the pages with it (issues #719 and #1018), and the browser's error overlay names the file. The rebuild reports the error without failing, as it does an output path conflict (issue #1238). The error stays, whatever else is edited, until the data loads again: the file is fixed or deleted. The same goes for the other errors the data reload can give, such as two files with the same key. Before #1608, only the terminal said so, as `warning: reloading site data: …`, and the overlay was empty. An ordinary page still isn't re-rendered by a data edit alone (issue #1288, not planned). On a site with `languages` every rebuild is a full one (issue #1625), so there a broken data file fails it, as it fails `alloy build`: the pages stay as they were until the file is fixed, and as in any full build, only the first error shows. A `patch` changeset.
 
 **Data file changes and PipelineState (issue #717)** — In dev mode, `PipelineState` is created at server startup, and again each time a successful full rebuild reloads the plugins (issue #1474). Each one is reused across the `BuildIncremental` calls that follow it. `PipelineState.SiteData` is loaded from `cfg.Structure.Data` at creation time. When data files change on disk during a dev session, `BuildIncremental` must re-load site data from disk and update `PipelineState.SiteData` before `processPagination` runs. Without this, paginated virtual pages that reference `site.data.*` use stale data — new items are invisible, modified values don't appear, and removed items persist as ghost pages. Data file changes must also invalidate all paginated pages whose `pagination.data` references the changed data source, forcing re-rendering even when the source template's content hash is unchanged. **Error resilience (issue #1018)**: when `loadSiteData` returns an error during the data reload (e.g., a missing external data file or an external-vs-directory key collision), `BuildIncremental` logs the error as a warning and preserves the previous `ps.SiteData` — pages continue rendering with stale data rather than crashing or producing empty output.
 
@@ -4466,6 +4466,29 @@ alloy dev --base-url http://192.168.1.20:3000
 - **The config file isn't changed.** `alloy dev` and `alloy serve` don't reload the config while they run, so the value holds for the whole run.
 - **Without the option,** nothing changes.
 - Docs: the option in `docs/content/cli/index.md`, a note on the `baseURL` row in `docs/content/configuration/index.md`, and the `url` and `absolute_url` filters. A `minor` changeset.
+
+### JSON Schema for the config and front matter (issue #1548)
+
+Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the config file and the built-in front matter fields. Code editors use them to autocomplete and check `alloy.config.yaml` and front matter (VS Code's YAML extension, Taplo for TOML), and tools that drive Alloy can build forms from them.
+
+**How to get them:**
+- `alloy schema config` and `alloy schema front-matter` print them, for the installed version. Any other argument fails, naming the two.
+- Each release adds them to the docs site at `https://alloyssg.dev/schema/v<version>/config.json` and `front-matter.json`, which is each schema's `$id`. They're made with the released binary's `alloy schema` and added in the release notes PR. Listing them in SchemaStore, so editors match `alloy.config.*` with no setup, can come later.
+
+**The config schema:**
+- `"title": "Alloy config (v<version>)"`.
+- **Generated from the config structs** (`internal/config/config.go`), so it can't drift. Every key the config reads has an entry with its type, its default where it has one, and a one-line description. A test walks the structs and fails when a key has no entry or no description.
+- **Values that take more than one form** use `oneOf`: `plugins.workers` is an integer or `"auto"`; `sitemap` is `false` or an object; a taxonomy is a bare declaration or an object.
+- **Objects with fixed keys reject unknown keys** (`additionalProperties: false`), at the top level too, so a typo such as `plugins.timout` is flagged before a build runs. Maps keyed by the site's own names (`sources`, `taxonomies`, `languages`, `collections`) take any name.
+- **Experimental features** (`ssr`, `structure.components`) carry `"x-alloy-experimental": true`.
+- **Descriptions** live with the config code. A test checks that every top-level key is named in `docs/content/configuration/index.md`, so the docs and the schema describe the same keys.
+- New keys, such as `timezone` (#1553), `sources.<name>.headers` (#1559) and `links` (#1561), are covered as soon as they're in the structs.
+
+**The front matter schema:** the built-in fields (`title`, `date`, `layout`, `permalink`, `slug`, `description`, `summary`, `tags`, `draft`, `publishDate`, `expiryDate`, `aliases`, `outputs`, `sitemap`, `pagination`), each with a description. Written by hand, since front matter has no single struct. Custom fields stay allowed.
+
+**Checked with a standard validator:** every `go test` compiles both schemas with `santhosh-tekuri/jsonschema` (v6, which passes the official JSON Schema test suite for draft 2020-12), and checks that the docs site's own `alloy.config.yaml` is valid, a typo isn't, and a page with built-in and custom fields is valid. It's a test-only dependency, so no Node is needed anywhere: editors read the schema themselves, and Alloy checks the config in Go as before.
+
+Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
 
 ### Build Progress Output
 
