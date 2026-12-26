@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,6 +59,65 @@ func copyMap(m map[string]interface{}) map[string]interface{} {
 	return result
 }
 
+// folderDataNames are the names of a folder's data file. When a folder has
+// both, the last one counts.
+var folderDataNames = []string{"_data.yaml", "_data.yml"}
+
+// readFolderData reads the _data.yaml at path. setsSlug says it has a slug,
+// which is left out: a folder can't set its pages' slug. Each page's URL is
+// worked out before the folder data reaches its front matter, so page.slug
+// would differ from the URL (issue #1572).
+func readFolderData(path string) (data map[string]interface{}, setsSlug bool, err error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false, err
+	}
+	// Dates without an offset are read in the site's zone (issue #1553).
+	if err := sitetime.UnmarshalYAML(b, &data); err != nil {
+		return nil, false, err
+	}
+	sitetime.InZone(data)
+	_, setsSlug = data["slug"]
+	delete(data, "slug")
+	return data, setsSlug, nil
+}
+
+// FolderFile is a _data.yaml and what it sets.
+type FolderFile struct {
+	Path string
+	Data map[string]interface{}
+}
+
+// FolderFiles returns each _data.yaml that the page at relPath gets data
+// from, from the content directory down to the page's own folder: the order
+// LoadDirectoryCascade merges them in (issue #1543).
+func FolderFiles(contentDir, relPath string) ([]FolderFile, error) {
+	dirs := []string{contentDir}
+	if parent := filepath.Dir(filepath.FromSlash(relPath)); parent != "." {
+		dir := contentDir
+		for _, name := range strings.Split(parent, string(filepath.Separator)) {
+			dir = filepath.Join(dir, name)
+			dirs = append(dirs, dir)
+		}
+	}
+	var files []FolderFile
+	for _, dir := range dirs {
+		for _, name := range slices.Backward(folderDataNames) {
+			path := filepath.Join(dir, name)
+			data, _, err := readFolderData(path)
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, FolderFile{Path: path, Data: data})
+			break
+		}
+	}
+	return files, nil
+}
+
 // LoadDirectoryCascade loads and merges _data.yaml files from root through
 // nested directories, producing the cumulative data at each level.
 // Returns a map of directory path -> merged data at that level.
@@ -80,27 +140,15 @@ func LoadDirectoryCascade(contentDir string) (map[string]map[string]interface{},
 		if d.IsDir() {
 			return nil
 		}
-		name := d.Name()
-		if name != "_data.yaml" && name != "_data.yml" {
+		if !slices.Contains(folderDataNames, d.Name()) {
 			return nil
 		}
 
-		b, err := os.ReadFile(path)
+		data, setsSlug, err := readFolderData(path)
 		if err != nil {
 			return err
 		}
-		var data map[string]interface{}
-		// Dates without an offset are read in the site's zone (issue #1553).
-		if err := sitetime.UnmarshalYAML(b, &data); err != nil {
-			return err
-		}
-		sitetime.InZone(data)
-
-		// A folder can't set its pages' slug: each page's URL is worked out
-		// before the folder data reaches its front matter, so page.slug
-		// would differ from the URL (issue #1572).
-		if _, ok := data["slug"]; ok {
-			delete(data, "slug")
+		if setsSlug {
 			slugFiles = append(slugFiles, path)
 		}
 
