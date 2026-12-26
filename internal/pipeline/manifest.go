@@ -32,6 +32,9 @@ type manifestPage struct {
 	Aliases []string `json:"aliases,omitempty"`
 	Outputs []string `json:"outputs,omitempty"`
 	Lang    string   `json:"lang,omitempty"`
+	// LinkedFrom holds the URLs of the pages that link to this one
+	// (issue #1561).
+	LinkedFrom []string `json:"linkedFrom,omitempty"`
 }
 
 type pageManifest struct {
@@ -66,16 +69,9 @@ func manifestPages(cfg *config.Config, pages []*content.Page, langCodes []string
 		if aliases, _ := permalink.ResolveAliases(page); len(aliases) > 0 {
 			mp.Aliases = append([]string(nil), aliases...)
 		}
-		if pageHasNonHTMLOutput(page) {
-			// A page without a layout, such as layout: false, gets no other
-			// formats: both builds skip them with the layout.
-			if layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg); err == nil && layoutPath != "" {
-				outPath := output.ComputeOutputPath(page.URL)
-				for _, format := range page.Outputs {
-					if format != "html" {
-						mp.Outputs = append(mp.Outputs, "/"+filepath.ToSlash(formatOutputPath(outPath, format)))
-					}
-				}
+		if formats, written := otherFormats(page, layoutsDir, permalinkCfg); written {
+			for _, path := range formats {
+				mp.Outputs = append(mp.Outputs, "/"+filepath.ToSlash(path))
 			}
 		}
 		if langCodes != nil {
@@ -84,23 +80,6 @@ func manifestPages(cfg *config.Config, pages []*content.Page, langCodes []string
 		result = append(result, mp)
 	}
 	return result
-}
-
-// manifestLangCodes returns the site's language codes on a multilingual
-// site, as Build's language batches decide it, and nil otherwise.
-func manifestLangCodes(cfg *config.Config) []string {
-	if len(cfg.Languages) == 0 {
-		return nil
-	}
-	langContexts, err := i18n.BuildLanguageContexts(cfg.Languages)
-	if err != nil || (len(langContexts) == 1 && langContexts[0].Root) {
-		return nil
-	}
-	codes := make([]string, len(langContexts))
-	for i, lc := range langContexts {
-		codes[i] = lc.Code
-	}
-	return codes
 }
 
 // pageLang returns the language a page is built with on a multilingual site.

@@ -1421,6 +1421,8 @@ languages:
 
 `strings` is optional. You can declare languages for content routing and output paths without using the strings map at all. If your layouts are language-neutral or you handle translations another way, omit it.
 
+**A language with no settings (issue #1656).** Every setting is optional, so `fr:` with nothing after it means the same as `fr: {}`: the language's pages build under `/fr/`, with the site's title. Before #1656, it crashed the build. A `patch` changeset.
+
 ### Content Structure
 
 Each language gets its own top-level directory under `content/`:
@@ -1440,6 +1442,13 @@ content/
 ```
 
 Content pages own their own content — they're written in their language. They don't use translation lookups.
+
+**Files next to pages (issue #1655).** A file that isn't content goes where its language's pages go, under the same name. With `en` as the root language, `content/en/blog/pic.png` is copied to `/blog/pic.png`, and `content/fr/blog/pic.png` to `/fr/blog/pic.png`. A language without `root` has its prefix there too: `/en/blog/pic.png`. Error messages name the file where it is: `content/en/blog/pic.png`.
+
+- As for pages, only the languages' folders count: a file in `content/` itself, outside them, isn't copied.
+- Before #1655, Alloy looked for the file in `content/` without the language, so the build stopped with "no such file or directory", or copied another file with the same name.
+
+A `patch` changeset.
 
 ### Output
 
@@ -1467,6 +1476,17 @@ languages:
 
 With `root: true`, English pages output at `_site/about/index.html` while French pages output at `_site/fr/about/index.html`.
 
+**One language with `root: true` (issue #1624).** A site can have only one language, for example before its translations are ready. When that language has `root: true`, it works as the root language of a site with several does: `content/en/about.md` builds to `/about/`, and `page.lang`, `site.language` and folder collections are filled in. Adding a second language later doesn't move any page.
+
+- **Pages in `content/` itself:** such a site can also have no folder for its language. Then `content/` holds its pages, and it builds as a site without `languages` does, as before.
+- **With `content/en/`,** only that folder's pages are built, as on a site with several languages.
+
+Before #1624, a site with one root language was always built as if it had no `languages`. `content/en/about.md` went to `/en/about/`, there was no home page at `/`, and `page.lang`, `site.language` and folder collections were empty.
+
+A `minor` changeset with a migration note, since URLs change: `/en/about/` becomes `/about/`. To keep the old URLs, remove `languages`: the site was built as if it wasn't there. Removing only `root: true` isn't enough, since it moves the tag pages, a `404.html` and every page with its own `permalink` under `/en/`. Pages outside the language's folder aren't built anymore, so move them into it.
+
+A file next to a page moves with it: `content/en/blog/pic.png` goes to `/blog/pic.png` (see "Files next to pages (issue #1655)").
+
 ### Data Cascade Integration
 
 When building for a specific language, the active language's config block populates `site.language`:
@@ -1476,6 +1496,14 @@ When building for a specific language, the active language's config block popula
 - `site.language.code` → the language key (`"en"`, `"fr"`)
 
 **Language-specific `_data.yaml` cascade (issue #914)**: Each language's content tree has its own `_data.yaml` cascade — `content/en/blog/_data.yaml` and `content/fr/blog/_data.yaml` are independent entries. `LoadDirectoryCascade` loads the entire `content/` tree, so cascade keys include the language prefix (e.g., `content/es/blog/`). The pipeline must use the full language-prefixed `RelPath` (e.g., `es/blog/my-post.md`) when looking up cascade data via `FindCascadeData`, even though permalink resolution uses the stripped `RelPath` (e.g., `blog/my-post.md`) to avoid URL doubling. This applies to permalink patterns, layouts, and any other cascade data in language-specific `_data.yaml` files.
+
+**One page per item (issue #1658).** With `perPage: 1` and a `permalink` template, each page gets its language's prefix, as every other permalink does: `permalink: "/team/{{ member.slug }}/"` in `content/fr/team.md` gives `/fr/team/a/`. So do `pagination.first`, `previousPage` and `nextPage`. A root language has no prefix, so its URLs don't change.
+
+A page that a plugin adds keeps its URLs as the plugin wrote them, with no prefix added.
+
+Before #1658, the prefix was missing, and the same page in two languages stopped the build with a path conflict.
+
+A `minor` changeset with a migration note, since URLs change: `/team/a/` becomes `/fr/team/a/`. A permalink that has the prefix written in it, such as `/fr/team/{{ member.slug }}/`, gets it twice, so remove it there.
 
 This happens at step 7 (data cascade assembly). By the time templates render, language data is in the context like any other site data. No special translation layer — just a map lookup.
 
@@ -1510,6 +1538,14 @@ Templates can access a page's translations:
 ```
 
 `page.translations` is an array of the same page in other languages, matched by relative path. Each entry has `url`, `lang`, and `title`. If no counterpart exists in a language, that language is absent from the array.
+
+**Paginated pages (issue #1657).** A page made by pagination is matched by its page number too: page 2 with page 2. So `page.translations` has at most one entry per language, and never one in the page's own language.
+
+- A language that has no page with that number is left out.
+- A page without pagination counts as page 1.
+- Pages made per item, with their own permalinks, are matched by number as well. So the items need the same order in each language.
+
+Before #1657, each page listed the source's other pages, in its own language, and every page of the other languages. A `patch` changeset.
 
 ### Build Behavior
 
@@ -1773,6 +1809,8 @@ Not part of this rule: `collections.*` items don't carry what these hooks add, i
 
 Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 
+**A broken data file in alloy dev (issue #1608).** When a data file breaks while `alloy dev` runs, the rebuild keeps the last good data and renders the pages with it (issues #719 and #1018), and the browser's error overlay names the file. The rebuild reports the error without failing, as it does an output path conflict (issue #1238). The error stays, whatever else is edited, until the data loads again: the file is fixed or deleted. The same goes for the other errors the data reload can give, such as two files with the same key. Before #1608, only the terminal said so, as `warning: reloading site data: …`, and the overlay was empty. An ordinary page still isn't re-rendered by a data edit alone (issue #1288, not planned). A `patch` changeset.
+
 **Data file changes and PipelineState (issue #717)** — In dev mode, `PipelineState` is created at server startup, and again each time a successful full rebuild reloads the plugins (issue #1474). Each one is reused across the `BuildIncremental` calls that follow it. `PipelineState.SiteData` is loaded from `cfg.Structure.Data` at creation time. When data files change on disk during a dev session, `BuildIncremental` must re-load site data from disk and update `PipelineState.SiteData` before `processPagination` runs. Without this, paginated virtual pages that reference `site.data.*` use stale data — new items are invisible, modified values don't appear, and removed items persist as ghost pages. Data file changes must also invalidate all paginated pages whose `pagination.data` references the changed data source, forcing re-rendering even when the source template's content hash is unchanged. **Error resilience (issue #1018)**: when `loadSiteData` returns an error during the data reload (e.g., a missing external data file or an external-vs-directory key collision), `BuildIncremental` logs the error as a warning and preserves the previous `ps.SiteData` — pages continue rendering with stale data rather than crashing or producing empty output.
 
 **Sources stay after a data file edit (issue #1402).** When a data file changes in `alloy dev`, the rebuild reloads the data files from disk, as above, and keeps every source (plugin, REST and GraphQL) as it was last fetched. `site.data` after the reload holds both:
@@ -1897,6 +1935,33 @@ Simplified from 11ty's model. **3 levels, last wins:**
 ```
 
 Plugin hooks change page data imperatively through hook chaining — each plugin sees cumulative state from prior hooks: `onContentTransformed` and `onContentLoaded` change pages, and `onPagesReady` only adds them (issue #1430). They are not cascade levels.
+
+### Where a failing value came from (issue #1543)
+
+A page's data is merged from global data files, each folder's `_data.yaml`, its front matter, pagination's `as:` variable and plugin hooks. After the merge nothing records which layer a value came from, so when a template fails on a value, the author has to search the cascade for the file to fix. Now a failed build names it.
+
+- **Which values:** Alloy reads the failing line (`markup` from #1542) and names the source of each `page.…` and `site.…` path on it, and of the pagination variable (`member.…` for `as: member`). A line with two or three such values names two or three sources. No change to Liquid is needed.
+- **Which source:** only the layer whose value the page used. A value in front matter that's also in `_data.yaml` names the front matter.
+- **What it names:**
+  - a data file, `_data.yaml` or front matter: the file, from the project root, and the line, where it's known. YAML files carry lines (`yaml.Node`). TOML and JSON data files name only the file.
+  - a value a plugin hook set or changed: the plugin's file and the hook, such as `plugins/zero.js` and `onContentLoaded`.
+  - a pagination variable: the data it came from, such as `data/team.yaml`, line 2.
+- **Names** use dots and list indexes: `page.count`, `site.data.settings.count`, `site.data.team[1].count`, `member.count`.
+- **Where it shows:** in `.alloy/build-errors.json` as `values`, a list of `{name, file, line}` or `{name, plugin, hook}`; in the terminal and the `alloy dev` overlay as one line per value:
+
+  ```
+  Error: …: Liquid error: divided by 0
+    file:   layouts/default.liquid:3
+    page:   content/blog/post.md
+    markup: {{ 10 | divided_by: page.count }}
+    page.count came from content/blog/_data.yaml, line 2
+  ```
+
+  A value a hook set reads `page.count was set by plugins/zero.js in onContentLoaded`.
+- **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
+- **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
+
+Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
 
 ### Directory Data Cascading
 
@@ -3503,6 +3568,8 @@ Fire **once per build**. Payload is a JSON-serializable representation of the Go
 
 **Multiple hooks chain correctly:** When multiple plugins (or the same plugin) register multiple `onConfig` hooks, they execute in priority order. Each hook receives the return value of the previous hook (not the original config). The pipeline applies the final chained result to `cfg` via the mutable allowlist. This allows composable config transformations across plugins.
 
+**Every build starts from the site's own config (issue #1640).** `onConfig` gets the config as loaded, with the command's options (such as `--base-url` and `--output`), on every build: at startup and on each full rebuild in `alloy serve` and `alloy dev`. It never gets what the hooks made of it in an earlier build, and that also goes when the plugin that made a change is edited or deleted. An incremental rebuild in `alloy dev` doesn't fire `onConfig`, and uses the config of the last full build. Before #1640, each full rebuild started from the changed config, so a hook that adds a passthrough added it twice: the rebuild failed with an output path conflict, and `alloy serve` stopped at the first edit. A `patch` changeset.
+
 **Edge cases (issue #999):**
 - **Null/nil return**: Returning null from an `onConfig` hook produces a build error identifying `onConfig` as the source. Plugins must return the config object.
 - **Hook timeout**: When an `onConfig` hook exceeds the configured timeout, `RunWithTimeout` restores the payload that was passed to that hook (`preHook`). The timed-out hook's mutations are discarded while earlier successful hooks' mutations are preserved. For a single-hook chain, this restores the original `*config.Config`; `applyOnConfigResult` treats `*config.Config` as a no-op.
@@ -4945,7 +5012,57 @@ v1 plugin hooks are synchronous barriers — all pages batch through each hook b
 
 ### `alloy check` Command
 
-A validation-only command that reuses Phase 0 logic without running a full build. Useful in CI to catch errors early. Could validate: front matter schemas, broken internal links, missing layouts, unused data files, output path conflicts, and taxonomy/collection integrity.
+A validation-only command that reuses Phase 0 logic without running a full build. Useful in CI to catch errors early. Could validate: front matter schemas, missing layouts, unused data files, output path conflicts, and taxonomy/collection integrity.
+
+Broken internal links are checked on every build instead (issue #1561, below): links that come from templates and plugins only exist once pages are rendered, which a validation-only command never does.
+
+### Broken internal links (issue #1561)
+
+A link to a page that doesn't exist used to build without a word, usually after a page was deleted, moved or renamed. Now every `alloy build`, `alloy serve` build and `alloy dev` rebuild checks the links in the finished pages, after `onPageRendered`, so links from layouts, partials, shortcodes, data files and plugins count as well as those in Markdown.
+
+**What's checked:** `<a href>`, `<img src>` and `srcset`, `<source src>` and `srcset`, `<link href>` and `<script src>` in HTML output. Other formats, such as RSS, and `#section` links checked against the `id`s on a page, come later.
+
+**Which links are the site's:**
+- a path (`/about/`) or a relative link (`about/`, `../about/`), resolved against the page's URL as a browser would;
+- a full link that starts with the site's `baseURL` (with `--base-url`, the option's value, issue #1555).
+
+Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` links, `//host` links, and a link that's only `#fragment`.
+
+**With a `baseURL` path,** such as `https://example.com/docs`, a site link starts with `/docs/`, which is removed before checking. A root link outside it, such as `/elsewhere/`, belongs to something else on the host and isn't checked.
+
+**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`, with or without a trailing slash on the link.
+
+**Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
+
+**`links.ignore`** lists path prefixes the host serves itself, such as uploaded media or an API, which are never warned about:
+
+```yaml
+links:
+  ignore: ["/api/", "/media/"]
+  failOnBroken: true
+```
+
+**A broken link is a warning;** the build succeeds and the site is written. The terminal shows one warning per broken target, with how many pages link to it and each page by URL and source file:
+
+```
+warning: broken link to /team/, from 2 pages
+  / (content/index.md): /team/
+  /about/ (content/about.md): /team/
+```
+
+A target that is a draft, so it exists in `alloy dev` but not in `alloy build`, says `(a draft)`. In `alloy dev`, which builds drafts, such a link works and isn't warned about.
+
+**Failing on broken links:** `alloy build --fail-on-broken-links`, for CI, or `links.failOnBroken: true` for every build of the site. Either one makes broken links fail the build with exit code 1, naming them as above. Without both, they stay warnings.
+
+**For tools:**
+- `.alloy/build-errors.json` (issue #1542) has a `warnings` list next to `errors`, with one entry per broken link: `{"stage": "links", "page": "content/about.md", "url": "/about/", "link": "/team/", "target": "/team/", "draft": false}`. `link` is as written; `target` is the resolved path within the site, `baseURL` path removed.
+- `.alloy/page-manifest.json` (issue #1557) gives each page `linkedFrom`: the URLs of the pages that link to it, each once, sorted, left out when none. An editor can say "2 pages link to this one" before someone deletes it.
+
+**In `alloy dev`,** an incremental rebuild checks every page's links, not only those it rendered again: deleting a page breaks links on pages that didn't change. Alloy keeps each page's links from its last render.
+
+**Cost:** a rough check of Alloy's own docs site (2,529 links on 55 pages) took 0.42 seconds in a script. The check runs in parallel with the page set and reads each output file once.
+
+Depends on #1542 and #1557. Docs: the check, `links.ignore`, `links.failOnBroken` and `--fail-on-broken-links`, on the configuration and CLI pages. A `minor` changeset.
 
 
 ### ~~`alloy serve --preview` Flag Naming~~ (Resolved)

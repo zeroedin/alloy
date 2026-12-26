@@ -36,6 +36,7 @@ type Config struct {
 	Watch         []WatchMapping               `yaml:"watch" toml:"watch" json:"watch"`
 	Sources       map[string]*SourceConfig     `yaml:"sources" toml:"sources" json:"sources"`
 	Sitemap       SitemapConfig                `yaml:"sitemap" toml:"sitemap" json:"sitemap"`
+	Links         LinksConfig                  `yaml:"links" toml:"links" json:"links"`
 	Structure     StructureConfig              `yaml:"structure" toml:"structure" json:"structure"`
 	Languages     map[string]*LanguageConfig   `yaml:"languages" toml:"languages" json:"languages"`
 	Collections   map[string]*CollectionConfig `yaml:"collections" toml:"collections" json:"collections"`
@@ -44,6 +45,32 @@ type Config struct {
 	// Timezone is the IANA zone dates without an offset are read in, and
 	// every date is shown in (issue #1553). Empty means UTC.
 	Timezone string `yaml:"timezone" toml:"timezone" json:"timezone"`
+
+	// original is what the site's own config has for the settings an onConfig
+	// hook can change, nil when none ran in the last build (issue #1640).
+	original *hookSettings
+}
+
+// hookSettings are the settings an onConfig hook can change.
+type hookSettings struct {
+	build       BuildConfig
+	structure   StructureConfig
+	passthrough []PassthroughMapping
+	plugins     PluginsConfig
+}
+
+// KeepOriginal remembers the settings an onConfig hook can change, just before
+// the hooks run, for RestoreOriginal.
+func (c *Config) KeepOriginal() {
+	c.original = &hookSettings{c.Build, c.Structure, c.Passthrough, c.Plugins}
+}
+
+// RestoreOriginal undoes what onConfig hooks changed in the last build.
+func (c *Config) RestoreOriginal() {
+	if c.original != nil {
+		c.Build, c.Structure, c.Passthrough, c.Plugins = c.original.build, c.original.structure, c.original.passthrough, c.original.plugins
+		c.original = nil
+	}
 }
 
 // TimezoneLocation returns the zone Timezone names: UTC when it's empty.
@@ -209,6 +236,16 @@ type SitemapConfig struct {
 	enabledSet bool    // true when Enabled was explicitly set (by UnmarshalYAML or caller)
 	ChangeFreq string  `yaml:"changefreq" toml:"changefreq" json:"changefreq"`
 	Priority   float64 `yaml:"priority" toml:"priority" json:"priority"`
+}
+
+// LinksConfig controls the check for broken links within the site
+// (issue #1561).
+type LinksConfig struct {
+	// Ignore lists the start of paths that the host serves itself, such as
+	// "/api/". Links to them aren't checked.
+	Ignore []string `yaml:"ignore" toml:"ignore" json:"ignore"`
+	// FailOnBroken makes a broken link fail alloy build and alloy serve.
+	FailOnBroken bool `yaml:"failOnBroken" toml:"failOnBroken" json:"failOnBroken"`
 }
 
 // UnmarshalYAML accepts both `sitemap: false` (boolean) and
@@ -408,6 +445,11 @@ func MergeFlags(cfg *Config, flags map[string]interface{}) {
 			cfg.Refetch = b
 		}
 	}
+	if v, ok := flags["fail-on-broken-links"]; ok {
+		if b, ok := v.(bool); ok {
+			cfg.Links.FailOnBroken = b
+		}
+	}
 	if v, ok := flags["root"]; ok {
 		if s, ok := v.(string); ok && s != "" {
 			abs, err := filepath.Abs(s)
@@ -436,6 +478,11 @@ func Validate(cfg *Config) error {
 	}
 	if _, err := cfg.TimezoneLocation(); err != nil {
 		return fmt.Errorf("validation error: %w", err)
+	}
+	for i, prefix := range cfg.Links.Ignore {
+		if !strings.HasPrefix(prefix, "/") {
+			return fmt.Errorf("validation error: links.ignore[%d] must be a path that starts with / (got %q)", i, prefix)
+		}
 	}
 	// A collection's order is "asc" or "desc"; empty means "desc"
 	// (issue #1418). Names in order, so the same config fails the same way.
