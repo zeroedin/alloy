@@ -1809,6 +1809,8 @@ Production server command (`alloy serve`). Uses `ModePreview` — same pipeline 
 9. Block until interrupt.
 10. **Remove server lockfile (issue #1094)**: In the shutdown path (after `<-sigCh`), read the lockfile and only remove if the PID matches the current process: `if info, _ := server.ReadLockfile(cfg.ProjectRoot); info != nil && info.PID == os.Getpid() { server.RemoveLockfile(cfg.ProjectRoot) }`. This PID guard prevents Process A from deleting a lockfile that Process B has since overwritten (cascade scenario, issue #1124).
 
+**"Serving at" after the watcher starts (issue #1715)** — in `cmd/dev.go` and `cmd/serve.go`, move the block that prints `Showing the site as of` (dev), `Serving at` and the update notice to after `startWatcher` returns. The server, the lockfile and the port stay where they are. Tests: `test/integration/serving_at_test.go` (both fail before the change, every time). A throwaway that did this passed them.
+
 **Recopy conflicts are judged when the batch settles (issue #1339)** — `cmd/serve.go` (`applyRecopy`, called per event from the watcher callback) and `cmd/dev.go` (the recopy loop using `recopyBlockedBy`) check each event against the claims as they stand at that moment, and append a conflict at once. A remove later in the same batch frees the claim, but the earlier conflict stays and the blocked copy is never retried.
 
 Fix, the same in both commands: after the per-event loop, go back over the recorded conflicts. For each:

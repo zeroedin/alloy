@@ -1285,6 +1285,12 @@ passthrough:
 
 **Passthrough file watching** — `WatchDirs()` must include all passthrough `from:` directories from config. Passthrough sources are directory trees — the watcher must recursively watch subdirectories, including subdirectories created after the server starts. Changes to passthrough files are classified as `PassthroughChange` and trigger a targeted file recopy instead of a full pipeline rebuild.
 
+**"Serving at" means that changes are seen (issue #1715).** `alloy dev` and `alloy serve` print `Serving at` once they watch the files, so every change after that line shows. In `alloy dev` it therefore comes after the plugins' `onDevServerStart` hooks. The line still prints when the watcher can't start, with the warning that says so.
+
+A change made while the startup build runs isn't covered: it shows with the next change to that file.
+
+Before #1715, the line came first, and a change in between was missed. A `patch` changeset.
+
 ### Watch Directories (issue #530)
 
 Plugin filters may read files from directories outside the standard content tree (e.g., `elements/rh-*/docs/*.md` for component documentation). These directories are invisible to the file watcher, so changes never trigger rebuilds during `alloy serve`.
@@ -4401,7 +4407,7 @@ Starts the development server with live reload. Phase 1 only, in-memory, drafts 
 2. Run initial build via `pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true})` with `cfg.IncludeDrafts = true` (unless `--no-drafts`). Build persists cache to disk for subsequent incremental rebuilds.
 3. Start HTTP server on `--port` (default 3000). If the port is occupied, auto-increment up to 10 consecutive ports. If all 10 are occupied, exit 1 with an error listing the range tried.
 4. Start file watcher for live reload. On file changes, rebuild incrementally — only re-render changed/invalidated pages using the persisted build cache. Falls back to full rebuild for bulk changes (more than 10 file events in one batch that needs a rebuild; static, asset and passthrough files alone are only recopied, unless a plugin's `onFileChanged` returns `invalidateByDependency` paths or the last full build failed) or component changes. Always passes `SkipSSR: true`.
-5. Print startup message: `Serving at http://localhost:<actual-port>` (always shows the actual port, which may differ from `--port` if auto-increment kicked in).
+5. Once the file watcher runs (issue #1715), print startup message: `Serving at http://localhost:<actual-port>` (always shows the actual port, which may differ from `--port` if auto-increment kicked in).
 6. Block until interrupted (Ctrl+C).
 
 **Live reload behind an HTTPS proxy (issue #1556).** `alloy dev` serves plain HTTP and handles no certificates, but a reverse proxy, a tunnel or a hosted development environment can put HTTPS in front of it, so the page the browser sees is `https://`. Browsers block a `ws://` WebSocket from an `https://` page: the constructor throws, and the page never reloads. The live-reload script injected into each page (and into the 404 overlay page, issue #1316) therefore connects with the scheme that matches the page:
