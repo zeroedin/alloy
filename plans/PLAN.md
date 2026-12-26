@@ -581,6 +581,14 @@ Non-index files follow the full chain: front matter `permalink:` → `_data.yaml
 
 **Performance:** 3000 pages with token replacement ≈ 1ms. Only pages with `{{ }}` in their permalink pay the template rendering cost (~50µs each). Pages without `{{` skip the template engine entirely — zero overhead.
 
+### A permalink is a path (issue #1672)
+
+A page is part of this site, so its `permalink` has to be a path. One that starts with a scheme, such as `https://x.example/a/`, or with `//`, stops the build. The error names the page and the permalink, and says that it must be a path. That goes for each way to set one: front matter, `_data.yaml`, a template, and the pages that pagination makes per item.
+
+Before #1672, such a page was written to `_site/https:/x.example/a/`, and the sitemap had `http://localhosthttps://x.example/a/`.
+
+A `minor` changeset with a migration note, since a build that passed can now fail: use a path, or `permalink: false` for a page that shouldn't be written.
+
 ### `permalink: false`
 
 Process the page (include it in collections, make its data available) but don't write an output file. Useful for data-only pages that feed into other pages via collections:
@@ -674,6 +682,13 @@ pagination:
 ```
 
 The user can change the segment word (`path: "p"` → `/articles/p/2/`, `path: "seite"` → `/articles/seite/2/`). First page always outputs at the base permalink with no segment.
+
+**Outputs and aliases (issue #1669).** The pages that pagination makes get these from their source:
+
+- `outputs`: each page is written in every format, next to its HTML: `/articles/index.json`, `/articles/page/2/index.json`.
+- `aliases`: they go to the first page. An alias is one URL, so it can't go to each of them.
+
+Before #1669, both did nothing on a paginated page. A `patch` changeset.
 
 ### Pagination Context
 
@@ -5022,7 +5037,7 @@ Broken internal links are checked on every build instead (issue #1561, below): l
 
 A link to a page that doesn't exist used to build without a word, usually after a page was deleted, moved or renamed. Now every `alloy build`, `alloy serve` build and `alloy dev` rebuild checks the links in the finished pages, after `onPageRendered`, so links from layouts, partials, shortcodes, data files and plugins count as well as those in Markdown.
 
-**What's checked:** `<a href>`, `<img src>` and `srcset`, `<source src>` and `srcset`, `<link href>` and `<script src>` in HTML output, `.html` and `.htm` files (issue #1719). Other formats, such as RSS, and `#section` links checked against the `id`s on a page, come later.
+**What's checked:** `<a href>`, `<img src>` and `srcset`, `<source src>` and `srcset`, `<link href>` and `<script src>` in HTML output. Other formats, such as RSS, and `#section` links checked against the `id`s on a page, come later.
 
 **Which links are the site's:**
 - a path (`/about/`) or a relative link (`about/`, `../about/`), resolved against the page's URL as a browser would;
