@@ -157,19 +157,6 @@ func newDevCommand() *cobra.Command {
 				log.Printf("warning: write server lockfile: %v", err)
 			}
 
-			if !cfg.Quiet {
-				if !cfg.Datetime.IsZero() {
-					fmt.Fprintf(cmd.OutOrStdout(), "Showing the site as of %s\n", cfg.Datetime.Format(time.RFC3339))
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
-				// --no-update-check turns the check off for this run,
-				// whatever updateCheck says (issue #1552).
-				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
-				if cfg.UpdateCheckValue() && !noUpdateCheck {
-					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
-				}
-			}
-
 			// Set up plugin hooks for dev server — uses the same init path as Build()
 			// so WASM cache, conflict detection, and path resolution are consistent.
 			registry, hooks, pluginWarnings := pipeline.DiscoverPlugins(cfg)
@@ -563,6 +550,21 @@ func newDevCommand() *cobra.Command {
 			})
 			if watcher != nil {
 				defer watcher.Close()
+			}
+
+			// Changes are watched now, so every one after this line shows (issue
+			// #1715).
+			if !cfg.Quiet {
+				if !cfg.Datetime.IsZero() {
+					fmt.Fprintf(cmd.OutOrStdout(), "Showing the site as of %s\n", cfg.Datetime.Format(time.RFC3339))
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
+				// --no-update-check turns the check off for this run,
+				// whatever updateCheck says (issue #1552).
+				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+				if cfg.UpdateCheckValue() && !noUpdateCheck {
+					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
+				}
 			}
 
 			sigCh := make(chan os.Signal, 1)

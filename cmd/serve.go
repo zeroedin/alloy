@@ -128,16 +128,6 @@ func newServeCommand() *cobra.Command {
 				log.Printf("warning: write server lockfile: %v", err)
 			}
 
-			if !cfg.Quiet {
-				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
-				// --no-update-check turns the check off for this run,
-				// whatever updateCheck says (issue #1552).
-				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
-				if cfg.UpdateCheckValue() && !noUpdateCheck {
-					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
-				}
-			}
-
 			// alloy serve fails like alloy build (issue #1318): an error that
 			// fails a build stops the server instead of leaving it up over an
 			// emptied _site. The watcher hands the first one to the main
@@ -242,6 +232,18 @@ func newServeCommand() *cobra.Command {
 			})
 			if watcher != nil {
 				defer watcher.Close()
+			}
+
+			// Changes are watched now, so every one after this line shows (issue
+			// #1715).
+			if !cfg.Quiet {
+				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
+				// --no-update-check turns the check off for this run,
+				// whatever updateCheck says (issue #1552).
+				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+				if cfg.UpdateCheckValue() && !noUpdateCheck {
+					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
+				}
 			}
 
 			sigCh := make(chan os.Signal, 1)
