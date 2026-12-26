@@ -11,8 +11,8 @@ import (
 )
 
 // detailedError is a build error as the terminal prints it: the message,
-// then the file and line, the page and the markup on their own lines, where
-// they're known (issue #1542).
+// then the file and line, the page, the markup and where its values came from
+// on their own lines, where they're known (issues #1542, #1543).
 type detailedError struct {
 	err     error
 	details string
@@ -65,5 +65,6 @@ func overlayError(cfg *config.Config, err error, stage string) server.BuildError
 		Message:  r.Message,
 		Stage:    stage,
 		Snippet:  r.Markup,
+		Values:   r.ValueLines(),
 	}
 }
