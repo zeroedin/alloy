@@ -32,6 +32,7 @@ func NewRootCommand() *cobra.Command {
 	root.AddCommand(newServeCommand())
 	root.AddCommand(newInitCommand())
 	root.AddCommand(newVersionCommand())
+	root.AddCommand(newSchemaCommand())
 	return root
 }
 
