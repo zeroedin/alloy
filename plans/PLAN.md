@@ -743,6 +743,8 @@ Disable sitemap generation entirely at the site level:
 sitemap: false
 ```
 
+`false`, `true` and the object work the same in YAML, TOML and JSON configs. Before #1688, only YAML took `false` and `true`: the other two stopped the build with a type error. A `patch` changeset.
+
 **RSS/Atom Feed**:
 Feeds are **not auto-generated** and have no dedicated feed system. They use the standard multi-format output mechanism — a content page declares `outputs: ["html", "xml"]` and a matching format layout (e.g., `layouts/blog.xml.liquid`) renders the feed XML. The template has access to the same `collections.*`, `taxonomy.*`, and `site.*` context as any other template. No `feed:` config block exists.
 
