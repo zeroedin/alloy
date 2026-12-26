@@ -1,3 +1,601 @@
+## v0.13.0 (2026-12-26)
+
+### Minor Changes
+
+- `alloy build`, `alloy dev` and `alloy serve` take a new option, `--base-url`, which overrides `baseURL` for one run. Use it to build one site for more than one address, such as production, staging or a branch preview, without editing the config or keeping a second one.
+
+  With `baseURL: https://www.example.com` in `alloy.config.yaml`, a page with:
+
+  ```liquid
+  Site: {{ site.baseURL }}
+
+  About: {{ "/about/" | absolute_url }}
+  ```
+
+  `alloy build` gives:
+
+  ```html
+  <p>Site: https://www.example.com</p>
+  <p>About: https://www.example.com/about/</p>
+  ```
+
+  and `alloy build --base-url https://staging.example.com` gives:
+
+  ```html
+  <p>Site: https://staging.example.com</p>
+  <p>About: https://staging.example.com/about/</p>
+  ```
+
+  The option's value is used everywhere `baseURL` is for that run: `site.baseURL`, the `url` and `absolute_url` filters, the sitemap, and the config a plugin gets in `onConfig`. The config file isn't changed.
+
+  The value follows the same rules as `baseURL`: it must start with `http://` or `https://`, and it may include a path. An invalid value stops the command:
+
+  ```
+  Error: invalid --base-url "staging.example.com": must start with http:// or https://
+  ```
+
+  The config still needs its own `baseURL`. The option overrides it, and doesn't stand in for a missing one.
+- Alloy now warns about links within the site that go nowhere, such as one to a page that was deleted, moved or renamed. Every `alloy build` and `alloy serve` build, and every rebuild in `alloy dev`, checks the links in the finished pages, so links from layouts, partials, shortcodes, data and plugins count as well as those in Markdown. The build still passes:
+
+  ```text
+  warning: broken link to /team/, from 2 pages
+    / (content/index.md): /team/
+    /about/ (content/about.md): /team/
+  warning: broken link to /blog/spring/ (a draft), from 1 page
+    /about/ (content/about.md): /blog/spring/
+  ```
+
+  - **What's checked:** the addresses in `<a>`, `<img>`, `<source>`, `<link>` and `<script>`, `srcset` included. They can be paths, relative links, or full links that start with the site's `baseURL`. Links to other sites and to a `#section` aren't checked.
+  - **What counts as there:** everything the build writes or copies: pages, aliases, tag pages, other formats, and files such as images and stylesheets. For a file that a plugin writes by itself, return its path as `addOutputs` from `onBeforeValidation`, or add it to `links.ignore`. `alloy dev` now keeps the paths from `addOutputs` after a rebuild too, so a page or a file that takes one shows as a conflict there, as in `alloy build`.
+  - **Drafts:** `alloy build` leaves them out, so a link to one is broken, and the warning says why. `alloy dev` builds them, so there the link works.
+
+  If the host serves some paths itself, such as an API or uploaded media, list how they start under `links.ignore`. Paths there are within the site, without the path of a `baseURL` such as `https://example.com/docs`. To make a broken link fail `alloy build` and `alloy serve`, set `links.failOnBroken`. For a single build, such as in CI, use `alloy build --fail-on-broken-links`. `alloy dev` only ever warns.
+
+  ```yaml
+  links:
+    ignore: ["/api/", "/media/"]
+    failOnBroken: true
+  ```
+
+  For editors and other tools:
+
+  - `.alloy/build-errors.json` has a `warnings` list next to `errors`, with an entry for each broken link: `{"stage": "links", "page": "content/about.md", "url": "/about/", "link": "/team/", "target": "/team/", "draft": false}`. `link` is as the page has it, and `target` is where it leads within the site. When broken links fail the build, `errors` has an entry with the stage `links` too.
+  - `.alloy/page-manifest.json` gives each page `linkedFrom`, the URLs of the other pages that link to it. A page that no other page links to doesn't have it.
+- A build error now names the file and line that failed, the page being built and the failing markup, under the same message as before:
+
+  ```text
+  Error: template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0
+    file:   content/blog/hello.md:9
+    page:   content/blog/hello.md
+    markup: Views per day: {{ page.views | divided_by: 0 }}
+  ```
+
+  This covers Liquid, filter and shortcode errors in layouts, partials and content, errors in the config, front matter and data files, and errors in plugin hooks. A line in a content file counts from the top of the file, front matter included. `alloy build`, `alloy serve` and `alloy dev` all print these details, each where it's known, and `alloy dev` shows them in the browser too. As before, a broken `_data.yaml` gives only a warning, which isn't listed as an error.
+
+  For editors, CI and other tools, every build and every `alloy dev` rebuild now writes `.alloy/build-errors.json`, so they don't have to parse the terminal output:
+
+  ```json
+  {
+    "version": 1,
+    "errors": [
+      {
+        "stage": "render",
+        "message": "template rendering: liquid render error in blog/hello.md: Liquid error: divided by 0",
+        "file": "content/blog/hello.md",
+        "line": 9,
+        "page": "content/blog/hello.md",
+        "markup": "Views per day: {{ page.views | divided_by: 0 }}"
+      }
+    ]
+  }
+  ```
+
+  - `errors` is empty when the build passed. A build still stops at its first error. A rebuild in `alloy dev` can also list a problem that doesn't stop it, such as a broken data file, which stays listed until it's fixed.
+  - `stage` is `config`, `content`, `data`, `hook` or `render`. A hook error also has `hook`, such as `onPagesReady`, and its `file` is the plugin's.
+  - Paths are from the project root, with forward slashes. A field that isn't known is left out.
+- `alloy dev --datetime` shows the site as it will be, or was, at a given moment, so you can check a page before its `publishDate` or after its `expiryDate`:
+
+  ```
+  $ alloy dev --datetime 2027-03-01
+  Showing the site as of 2027-03-01T00:00:00Z
+  Serving at http://localhost:3000
+  ```
+
+  Pages are filtered against that moment, and collections, taxonomies and pagination follow. `"now"` in templates is that moment too. It stays fixed while `alloy dev` runs. Drafts are shown as before, whatever their dates. Plugins keep the real time.
+
+  | Format | Example |
+  |---|---|
+  | Date | `2027-03-01` |
+  | Date and time | `"2027-03-01 09:00:00"` |
+  | Date, time and offset | `2027-03-01T09:00:00-07:00` or `2027-03-01T16:00:00Z` |
+
+  A value without an offset is read in the site's `timezone`, or UTC without one.
+
+  **A page now expires at its `expiryDate`, not just after it.** This applies to `alloy build` and `alloy serve` too. An old page that expires at the moment its replacement publishes is no longer live with it for that one instant, so the two can share a URL.
+- A new command, `alloy schema`, prints a [JSON Schema](https://json-schema.org/) for the config file or for front matter, for the version you have installed:
+
+  ```sh
+  alloy schema config
+  alloy schema front-matter
+  ```
+
+  Code editors use a schema to complete keys, show what each one does, and flag mistakes before you build. With the config schema, VS Code's YAML extension says this about a misspelled `plugins.timout`:
+
+  ```text
+  Property timout is not allowed.
+  ```
+
+  Each release also has both schemas online, at `https://alloyssg.dev/schema/v<version>/config.json` and `front-matter.json`. To use one, name it in the config file. In `alloy.config.yaml`, that's the first line:
+
+  ```yaml
+  # yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json
+  ```
+
+  In `alloy.config.toml`, with the Taplo extension:
+
+  ```toml
+  #:schema https://alloyssg.dev/schema/v0.13.0/config.json
+  ```
+
+  In `alloy.config.json`, it's a key that Alloy ignores:
+
+  ```json
+  "$schema": "https://alloyssg.dev/schema/v0.13.0/config.json"
+  ```
+
+  - The config schema has every key, with its type, its default and a description. It flags keys that Alloy doesn't know, and marks experimental ones with `x-alloy-experimental`.
+  - The front matter schema describes the built-in fields. Your own fields are always allowed.
+
+  Builds don't use the schemas, so a site that builds today still does.
+- On a site with `languages`, pages made one per item (`perPage: 1` with a `permalink` template) now get their language's prefix, as every other page does. `pagination.first`, `last`, `previousPage` and `nextPage` get it too.
+
+  Take this page in `content/fr/team.md`:
+
+  ```yaml
+  pagination:
+    data: site.data.team
+    perPage: 1
+    as: member
+  permalink: "/team/{{ member.slug }}/"
+  ```
+
+  | | Before | Now |
+  |---|---|---|
+  | `content/fr/team.md` | `/team/ana/` | `/fr/team/ana/` |
+
+  Before, the same page in two languages stopped the build:
+
+  ```text
+  Error: output path conflicts detected (2):
+    team/ana/index.html is claimed by:
+      1. content/en/team.md
+      2. content/fr/team.md
+  ```
+
+  The URLs of a language with `root: true` stay the same.
+
+  **Migration:** the URLs of these pages change in every language without `root: true`, so update links to them, or add redirects. If a permalink has the prefix written in it, such as `/fr/team/{{ member.slug }}/`, remove it there. Otherwise the page gets it twice.
+- A new flag, `--no-update-check`, turns off the update check for one run, whatever `updateCheck` says in the config. Use it where a request to GitHub at startup isn't wanted, or where you can't edit the site's config: hosted previews, CI, and scripts that start `alloy dev` or `alloy serve`.
+
+  With `updateCheck: true` in `alloy.config.yaml`:
+
+  ```
+  $ alloy dev
+  Serving at http://localhost:3000
+  Update available: 0.11.0 → v0.12.1 — https://alloyssg.dev/upgrade/
+
+  $ alloy dev --no-update-check
+  Serving at http://localhost:3000
+  ```
+
+  With the flag, Alloy makes no request to GitHub and doesn't read or write its update cache. Every command takes the flag, so a script can pass it to any of them, but only `alloy dev` and `alloy serve` have a check for it to turn off. `alloy version --check` still checks, and the config is still the only way to turn the check on.
+- A site whose only language has `root: true` now builds that language at the site's root, as a site with several languages does. With this config, and pages in `content/en/`:
+
+  ```yaml
+  languages:
+    en:
+      root: true
+  ```
+
+  | | Before | Now |
+  |---|---|---|
+  | `content/en/index.md` | `/en/`, and no home page at `/` | `/` |
+  | `content/en/about.md` | `/en/about/` | `/about/` |
+  | `page.lang` and `site.language.code` | empty | `en` |
+  | `site.language.strings` | empty | the strings from the config |
+  | `collections.blog`, for `content/en/blog/` | empty | its posts |
+
+  So you can add a second language later without moving a page.
+
+  **Migration:** the site's URLs change as shown. To keep the old ones, remove `languages` from the config: the site was built as if it wasn't there. Otherwise, move what's outside `content/en/` into it, since only that folder is built now.
+
+  Nothing changes for a site that has its pages in `content/` itself, with no `content/en/` folder, or for a language without `root: true`.
+- Every build, and every rebuild in `alloy dev`, now writes `.alloy/page-manifest.json`. It lists each page the build made, with its URL and the file to edit to change it. An editor or other tool can read it to open a page's source from its URL, or find a page's URL from its file, without repeating Alloy's permalink rules.
+
+  For a site with a post that has an alias and a JSON output, a `tags` taxonomy, and a team page paginated into two pages (one page per line here):
+
+  ```json
+  {
+    "version": 1,
+    "pages": [
+      {"url": "/post/", "source": "content/post.md", "aliases": ["/old/"], "outputs": ["/post/index.json"]},
+      {"url": "/tags/", "source": "layouts/tags.liquid"},
+      {"url": "/tags/news/", "source": "layouts/tags.liquid"},
+      {"url": "/team/", "source": "content/team.md"},
+      {"url": "/team/page/2/", "source": "content/team.md"}
+    ]
+  }
+  ```
+
+  - `source` is always a file, from the project root with forward slashes: the content file, for each page pagination makes from it too; the layout that renders a taxonomy's pages; or the plugin file for a page a plugin adds in `onPagesReady`.
+  - `aliases` and `outputs` appear only when a page has them. On a multilingual site, each page also has `lang`, except a page a plugin adds without `lang` in its front matter.
+  - Pages are sorted by URL, so the same site gives the same file. A page with `permalink: false` isn't listed. Drafts are listed in `alloy dev`, which builds them, and not in `alloy build`.
+  - A failed build leaves the last good file in place, and the file is never copied to the output.
+
+  There's no option to set: the file is written every time.
+- A filter that Alloy doesn't know now fails the build in a partial used with `{% render %}` too, as it already did in layouts, in content, and in partials used with `{% include %}`. Before, the build passed, and the page showed the value without the filter.
+
+  `layouts/partials/card.liquid`, with a typo in `upcase`:
+
+  ```liquid
+  <h2>{{ title | upcse }}</h2>
+  ```
+
+  A layout with `{% render "partials/card", title: page.title %}` used to print `<h2>Hello</h2>`. Now the build stops:
+
+  ```text
+  Error: rendering layout /site/layouts/default.liquid: liquid render error in /site/layouts/default.liquid: Liquid error: undefined filter upcse
+    file:   layouts/partials/card.liquid:1
+    page:   content/index.md
+    markup: <h2>{{ title | upcse }}</h2>
+  ```
+
+  Every other filter error in a rendered partial, such as a division by zero, now names the line in the partial too, not only the file.
+
+  **Migration:** a build that passed with an unknown filter in a rendered partial now fails. Correct the filter's name, or remove the filter if the page is right without it. If the filter comes from a plugin, check that the plugin is in the `plugins` folder and that it registers the filter under that name.
+- A new top-level config key, `timezone`, sets the site's time zone, with an IANA name such as `America/Los_Angeles`. Nothing changes for a site that doesn't set it: a date with an offset keeps that offset, a date without one is UTC, and an unquoted TOML date without one and `"now"` use the offset that the build machine has at the time of the build.
+
+  ```yaml
+  timezone: America/Los_Angeles
+  ```
+
+  With it, a date written without an offset, such as `2026-05-01` or `2026-05-01 09:00:00`, means that time in the site's zone. That holds for front matter (YAML, TOML or JSON, built-in and custom fields), data files in `data/` and `_data.yaml`, and a date string given to the `date` filter. A date with an offset, such as `2026-05-02T05:00:00Z`, keeps its exact moment. Every date is shown in the site's zone: the `date` filter, `"now"`, and the `:year`, `:month` and `:day` permalink tokens.
+
+  A page with `date: 2026-05-01` and `{{ page.date | date: "%B %-d, %Y %H:%M %Z" }}`:
+
+  | | Without `timezone` | With `timezone: America/Los_Angeles` |
+  |---|---|---|
+  | `date: 2026-05-01` | May 1, 2026 00:00 UTC | May 1, 2026 00:00 PDT |
+  | `date: 2026-05-02T05:00:00Z` | May 2, 2026 05:00 UTC | May 1, 2026 22:00 PDT |
+
+  If you add `timezone` to an existing site, its dates without an offset move from UTC to your zone. An unquoted TOML date moves from the build machine's offset instead. A `publishDate` or `expiryDate` then takes effect at that time in your zone, and a date near midnight can move to another day, in the page and in a URL built from `:year`, `:month` and `:day`.
+
+  An unknown zone stops the build:
+
+  ```
+  Error: validation error: timezone: unknown time zone "America/Las_Angeles"
+  ```
+
+  Alloy now carries its own time zone database, so a zone works on a machine without one.
+- A `rest` or `graphql` source that fails to fetch now fails the build, as a `plugin` source already did. Before, the build printed a warning and went on, and pages that read the source rendered with nothing there.
+
+  ```text
+  Error: source "weather": fetch HTTP 503 from http://localhost:4000/weather.json
+  ```
+
+  A GraphQL response with an `errors` array fails the build too, even when it also has some of the data. The error includes the server's messages. Before, Alloy used whatever data came back, without a warning. A failed response is never cached, so the next build fetches the source again.
+
+  A source whose `type` isn't `rest`, `graphql` or `plugin`, such as a typo, also fails the build. Before, it printed a warning and was skipped:
+
+  ```text
+  Error: source "weather": unknown type "rset": use rest, graphql or plugin
+  ```
+
+  **Migration:** a build that passed with a failing source, or one with an unknown `type`, now fails. The error names the source to fix. While a source is down:
+
+  - `alloy serve` doesn't start. A running `alloy serve` fetches its sources again on each rebuild, so it exits with status 1 the next time you change a content, layout, data, component or plugin file. Start it again once the source is back. A source with `cache` isn't fetched again until its saved copy is too old, so it doesn't stop the server before then.
+  - `alloy dev` starts, but shows the error instead of the site. Once the source is back, the next file change builds the site.
+
+  If your site should still build without the data, fetch it in a [plugin source](https://alloyssg.dev/plugins/node/#data-source-plugins) that catches the error:
+
+  ```javascript
+  // plugins/weather.js
+  export const runtime = "node";
+
+  export default function(alloy) {
+    alloy.source("weather", async () => {
+      try {
+        const response = await fetch("http://localhost:4000/weather.json", {
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return await response.json();
+      } catch (err) {
+        console.warn(`weather: ${err.message}, building without it`);
+        return {};
+      }
+    });
+  }
+  ```
+
+  ```yaml
+  sources:
+    weather:
+      type: plugin
+      plugin: weather
+  ```
+- `rest` and `graphql` sources can send request headers, with secret values read from environment variables. An API that needs only a key in a header no longer takes a Node plugin.
+
+  ```yaml
+  sources:
+    weather:
+      type: "rest"
+      url: "https://api.example.com/forecast"
+      headers:
+        Authorization: "Bearer ${WEATHER_KEY}"
+      as: "weather"
+  ```
+
+  ```sh
+  WEATHER_KEY=abc123-demo-key alloy build
+  ```
+
+  - `${NAME}` in a header's value is replaced with that environment variable. Write `$${` for a literal `${`. Alloy doesn't read a `.env` file.
+  - A variable that isn't set, or is empty, stops `alloy build` and `alloy serve` before any request is sent. `alloy dev` prints a warning instead and leaves that source's data empty, so you can work on the rest of the site:
+
+    ```text
+    Error: source "weather": header "Authorization" needs the environment variable WEATHER_KEY, which isn't set or is empty
+    ```
+
+  - A header with a variable is only sent over `https://`, or to `localhost`. A redirect to another host drops all of the source's headers.
+  - Errors, warnings, `--verbose` output and the fetch cache never show the value. The one exception is a value shorter than 8 characters that the service repeats in its own error message. A reply that has the value isn't cached. Plugins see `${WEATHER_KEY}` in the config, not the value.
+  - After you change a key, a source with `cache` still uses its saved copy until that's too old. Run `alloy build --refetch` to fetch with the new key now.
+  - After each build and rebuild, Alloy looks for the values in every file of the output, in case a service sends a key back and a page prints it. If it finds one of 8 characters or more, the build fails:
+
+    ```text
+    Error: the output has the value of the environment variable WEATHER_KEY, which a source sends in its headers, in index.html
+    ```
+
+    A key that has to be in the page, such as a browser key for a map, doesn't belong in `headers`. Put it in a data file or in front matter.
+
+    The check can't tell a key from an ordinary word. Write a value that isn't secret, such as `production`, straight in the config instead of in a variable.
+
+  **Upgrading:** you don't need to do anything, except in two cases:
+
+  - A `headers` block that's already on a `rest` or `graphql` source did nothing before. It's sent now, so remove it if the service shouldn't get it.
+  - A `rest` request can now take at most 30 seconds, as a `graphql` one already could. A slower one fails the build.
+- When a template fails on a line that uses your site's data, the build error now also names where each value on that line came from, so you don't have to search front matter, `_data.yaml` and data files for the one to fix:
+
+  ```text
+    file:   layouts/post.liquid:2
+    page:   content/blog/hello.md
+    markup: <p>{{ page.words | divided_by: page.wordsPerMinute }} minute read</p>
+    page.words came from content/blog/hello.md, line 3
+    page.wordsPerMinute came from content/blog/_data.yaml, line 2
+  ```
+
+  - It covers `page.…`, `site.data.…` and the variable that pagination's `as` names. Only the source the page used is named: a value in both `_data.yaml` and front matter names the front matter. An object that several files add to names each of them.
+  - YAML files give the line. TOML, JSON and CSV give only the file.
+  - For a value a plugin sets, the error names the plugin and the hook: `page.updated was set by plugins/dates.js in onContentLoaded`.
+  - A value that isn't set anywhere isn't listed.
+  - When none of the values can be traced, the error says `Alloy couldn't trace where the values on this line came from.` That's the case for a value Alloy works out itself, such as `page.url`, for data from `sources`, and for a hook that gives another result each time it runs.
+
+  The lines show in the terminal and in the browser with `alloy dev`. In `.alloy/build-errors.json`, the error has a new `values` list:
+
+  ```json
+  "values": [
+    {"name": "page.words", "file": "content/blog/hello.md", "line": 3},
+    {"name": "page.wordsPerMinute", "file": "content/blog/_data.yaml", "line": 2}
+  ]
+  ```
+
+  A value a plugin sets has `plugin` and `hook` in place of `file` and `line`. To find that hook, Alloy runs the site's data and content hooks once more after the failure, so what they log can show twice. A build that passes isn't affected.
+
+### Patch Changes
+
+- `alloy dev` now runs `onAfterValidation` again after a data file changes, as a full build does. Before, what the hook had added to `site.data` was gone until the next full rebuild. With this plugin:
+
+  ```js
+  export default function (alloy) {
+    alloy.hook("onAfterValidation", {}, ({ cascade }) => ({
+      cascade: { stamp: { v: "S " + cascade.team.name } },
+    }));
+  }
+  ```
+
+  `{{ site.data.stamp.v }}` is `S one` when `data/team.yaml` has `name: one`, and `S two` on the next page built after you change it to `name: two`. Before, it was empty then.
+
+  - **Only templates get the hook's changes in `alloy dev` now,** as in a full build. Before, `page` values, pagination and `alloy.data` got them too, until a data file changed. So an item that the hook added to a paginated list got a page in `alloy dev` that `alloy build` didn't make.
+  - **If you delete the data folder,** `onDataFetched` and `onAfterValidation` run on the data that's left.
+- `{{ page.slug }}` now ignores a `slug` set in a `_data.yaml`, and gives the page's own slug: its front matter `slug`, else its title, else its file name. Before, a folder's `slug` showed on every page in it, though their URLs never used it, so a link built from `page.slug` could point at a page that doesn't exist.
+
+  For example, with this `content/blog/_data.yaml`, and a `content/blog/post.md` titled "Post":
+
+  ```yaml
+  slug: foo
+  permalink: "/blog/:slug/"
+  ```
+
+  The page builds to `/blog/post/`, as before. `{{ page.slug }}` on it was `foo`, and is now `post`.
+
+  The build also warns about each `_data.yaml` that sets `slug`:
+
+  ```text
+  warning: slug in content/blog/_data.yaml has no effect: a page's slug comes from its own front matter, its title or its file name
+  ```
+
+  URLs don't change. If you see the warning, remove `slug` from that file. If a template read the folder's value from `page.slug`, give it another name, such as `section_slug`, and read `{{ page.section_slug }}` instead.
+- When a data file breaks while `alloy dev` runs, the browser now shows the error, with the file and the line. Before, only the terminal had a warning, the rebuild reported `rebuild complete`, and the browser showed nothing.
+
+  The pages still show the last good data, as before. The error stays until the data loads again, because the file is fixed or deleted, whatever else you edit in the meantime. On a site with `languages`, where every rebuild is a full one, the rebuild fails instead: no page changes until the file is fixed. It's in `.alloy/build-errors.json` too:
+
+  ```json
+  {
+    "version": 1,
+    "errors": [
+      {
+        "stage": "data",
+        "message": "data directory /site/data: parsing YAML /site/data/team.yaml: yaml: line 1: did not find expected ',' or ']'",
+        "file": "data/team.yaml",
+        "line": 2,
+        "markup": "role: [editor"
+      }
+    ]
+  }
+  ```
+
+  The same goes for other errors in the data files, such as two files with the same name and different extensions.
+- After an edit in `alloy dev`, a multi-language site is now what `alloy build` makes from the same files. Before, a rebuild ignored the languages. With `en` as the root language, `fr`, and `permalink: "/news/:slug/"` in each language's `blog/_data.yaml`:
+
+  | Edited page | Before, written to | Now, written to |
+  |---|---|---|
+  | `content/en/about.md` | `/en/about/`, and `/about/` kept the old text | `/about/` |
+  | `content/fr/blog/post.md` | `/news/post/`, over the English post | `/fr/news/post/` |
+
+  `page.lang` was also empty on every page that a rebuild rendered.
+
+  On a site with `languages` in its config, every rebuild in `alloy dev` is now a full one. So after each edit, Alloy loads the plugins again and fetches every source without `cache` again. To keep a source from being fetched each time, give it a `cache` time. Changing only a static, asset or passthrough file still just copies it.
+- A language with no settings no longer crashes the build. `fr:` with nothing after it now means the same as `fr: {}`:
+
+  ```yaml
+  languages:
+    en:
+      root: true
+    fr:
+  ```
+
+  The French pages are built under `/fr/`, with the site's title.
+- On a site with `languages`, a file next to a page, such as an image, no longer stops the build. Before, Alloy looked for `content/en/blog/pic.png` in `content/blog/`:
+
+  ```text
+  Error: copying content passthrough blog/pic.png: stat /site/content/blog/pic.png: no such file or directory
+  ```
+
+  Each file now goes where its language's pages go. With `en` as the root language:
+
+  | File | Copied to |
+  |---|---|
+  | `content/en/blog/pic.png` | `/blog/pic.png` |
+  | `content/fr/blog/pic.png` | `/fr/blog/pic.png` |
+
+  As with pages, when each language has its own folder, only files in those folders count. A file in `content/` itself isn't copied.
+- Live reload in `alloy dev` now works when you open the site over HTTPS, such as through a reverse proxy, a tunnel or a hosted development environment. Before, the page loaded but never refreshed after a rebuild, and the browser logged:
+
+  ```
+  Mixed Content: The page at 'https://alloy.test:8443/' was loaded over HTTPS, but attempted to connect to the insecure WebSocket endpoint 'ws://alloy.test:8443/_alloy/ws'. This request has been blocked; this endpoint must be available over WSS.
+  ```
+
+  `alloy dev` still serves plain HTTP. Your proxy needs to pass WebSocket connections to `/_alloy/ws` through to it. On `http://localhost`, nothing changes.
+- An `onConfig` hook now starts from the site's own config on every rebuild in `alloy serve` and `alloy dev`. Before, it got the config it had already changed, so its changes added up. A plugin that adds a passthrough added it twice:
+
+  ```javascript
+  // plugins/copy.js
+  export default function(alloy) {
+    alloy.hook("onConfig", {}, (config) => {
+      config.passthrough = [...(config.passthrough || []), { from: "vendor", to: "vendor" }];
+      return config;
+    });
+  }
+  ```
+
+  `alloy serve` then stopped at the first edit, and `alloy dev` showed the same error after a plugin edit:
+
+  ```text
+  Error: rebuild failed: output path conflict detected:
+    vendor/v.txt is claimed by:
+      1. passthrough "vendor" → "vendor"
+      2. passthrough "vendor" → "vendor"
+  ```
+
+  A change that an edited or deleted plugin no longer makes is now undone too, without a restart. For example, a folder it no longer adds leaves the site. If the plugin changes `build.output`, or stops setting it, the browser shows the site from the new folder.
+- `{{ page.slug }}` now gives the page's slug wherever it's read: in a template permalink, in a layout and in a list of pages. It's the same value as the `:slug` token: the front matter `slug`, else the slugified title, else the file name. Before, it was empty unless the page set `slug:` in its front matter.
+
+  `content/my-post.md`:
+
+  ```yaml
+  ---
+  title: My Post
+  layout: default
+  date: 2026-04-10
+  permalink: "/blog/{{ page.date | date: '%Y/%m' }}/{{ page.slug }}/"
+  ---
+  ```
+
+  Before, this page built to `/blog/2026/04/`. Now it builds to `/blog/2026/04/my-post/`.
+
+  If a template permalink uses `{{ page.slug }}` on pages without `slug:`, their URLs change to include the slug. A layout that checks `{% if page.slug %}` now always sees a value.
+
+  A number `slug`, such as `slug: 2024`, now counts as its text everywhere, including the `:slug` token, which used to skip it and use the title. With `permalink: "/blog/:year/:slug/"` in `content/blog/_data.yaml`:
+
+  ```yaml
+  ---
+  title: Hello There
+  slug: 2024
+  date: 2026-01-02
+  ---
+  ```
+
+  Before, this page built to `/blog/2026/hello-there/`. Now it builds to `/blog/2026/2024/`. If you set a number `slug` on pages under a `:slug` pattern, their URLs change to use it.
+- On a site with `languages`, `page.translations` on a paginated page now matches pages by their number: page 2 with page 2. Before, each page listed the other pages of its own language, and every page of the other languages.
+
+  For `content/en/news.md` and `content/fr/news.md`, with three pages each, `/news/page/2/` lists:
+
+  | Before | Now |
+  |---|---|
+  | `/news/`, `/news/page/3/`, `/fr/news/`, `/fr/news/page/2/`, `/fr/news/page/3/` | `/fr/news/page/2/` |
+
+  - A language that has no page with that number is left out.
+  - A page without pagination counts as page 1.
+  - Pages made one per item (`perPage: 1` with a `permalink` template) are matched by number as well, so keep the items in the same order in each language.
+- On a multi-language site, `site.pages` is now the same list in every language: the content pages of every language, and no taxonomy pages, as on a single-language site. Before, the pages of a later language also listed the taxonomy pages of the languages before it.
+
+  With `en` as the root language, then `fr`, a `tags` taxonomy, one post tagged `news` in each language, and this layout:
+
+  ```liquid
+  {% for p in site.pages %}{{ p.url }} {% endfor %}
+  ```
+
+  | Page | Before | Now |
+  |---|---|---|
+  | `/post/` | `/post/ /fr/post/` | `/post/ /fr/post/` |
+  | `/fr/post/` | `/post/ /fr/post/ /tags/ /tags/news/` | `/post/ /fr/post/` |
+
+  If a layout links to tag pages it finds in `site.pages`, build the links from `taxonomies.tags` instead. It has the tags of the page's own language, each with its content pages:
+
+  ```liquid
+  {% for tag in taxonomies.tags %}
+  <a href="{% if site.language.code != "en" %}/{{ site.language.code }}{% endif %}/tags/{{ tag[0] | slugify }}/">{{ tag[0] }}</a>
+  {% endfor %}
+  ```
+
+  On `/fr/post/`, this gives `<a href="/fr/tags/news/">news</a>`. It fits a taxonomy without its own `permalink`, and tags with only plain letters, digits, spaces and hyphens. For other tags, such as `Node.js`, `slugify` can give a different address than the tag page has.
+- `cache` now works for `rest` and `graphql` sources. A source with `cache: N` is fetched once, then read from `.alloy/fetch-cache/` until the saved copy is N seconds old. Before, these sources were fetched on every build, whatever `cache` said, and `graphql` sources were never cached.
+
+  ```yaml
+  sources:
+    weather:
+      type: rest
+      url: http://127.0.0.1:8765/weather.json
+      cache: 3600
+  ```
+
+  With this config, two `alloy build` runs in a row make one request to the URL; the second build uses the saved copy.
+
+  - A source without `cache` is still fetched on every build.
+  - Changing a source's URL, endpoint or query fetches it fresh, so a saved copy is never served for a different address or query.
+  - `alloy build` now takes `--refetch`, as `alloy dev` and `alloy serve` do: it skips the saved copies, fetches every source and saves the results.
+  - If a copy can't be saved, the build goes on, with a warning naming the source.
+
+  **Upgrading:** if your site already sets `cache` on a `rest` or `graphql` source, builds now use the saved copy, so a change to the remote data shows up only once the copy is older than `cache` seconds. Run `alloy build --refetch` to get the latest data now. Copies saved by earlier versions aren't used, so the first build after upgrading fetches each source once.
+- A site can now have two tags where one starts with the other, such as `java` and `javascript`, `go` and `golang`, or `CSS` and `CSS Grid`. Each tag gets its own page. Before, the build stopped with an error:
+
+  ```text
+  Error: taxonomy "tags" has duplicate term slugs: [java]
+  ```
+
+  The same goes for every other taxonomy. Two tags that would get the same page, such as `C++` and `C` (both `/tags/c/`), still stop the build.
+- The update notice now links to `https://alloyssg.dev/upgrade/`. Before, `alloy version --check`, and `alloy dev` and `alloy serve` with `updateCheck: true`, linked to `alloyproject.org`, a domain that isn't Alloy's. Earlier versions keep the old link: don't follow it, and use the new one to upgrade.
+
 ## v0.12.1 (2026-12-19)
 
 - In a heading, blockquote or table render hook, `markup.inner` now keeps the HTML you wrote inside the element, the same as the page shows without the hook. Before, the hook showed that HTML as text.
