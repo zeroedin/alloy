@@ -60,4 +60,7 @@ Commit messages and PR titles follow [Conventional Commits](https://www.conventi
     (`patch`, `minor` or `major`) and a one-line `description`; then the version's
     `CHANGELOG.md` section, and migration notes for any change that can fail a build that
     passed before.
+  - In the same PR, add the release's schemas, made with the released binary:
+    `alloy schema config > docs/static/schema/vX.Y.Z/config.json` and
+    `alloy schema front-matter > docs/static/schema/vX.Y.Z/front-matter.json`.
   - Check that the built docs site lists the new version first, marked "Latest".
