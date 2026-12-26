@@ -124,7 +124,7 @@ func PaginateWithTemplatePermalink(data []interface{}, permalinkTemplate string,
 		ctx := map[string]interface{}{as: item}
 		rendered, err := renderer(permalinkTemplate, ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("template permalink render for item %d: %w", i, err)
+			return nil, nil, fmt.Errorf("item %d: %w", i+1, err)
 		}
 		paths[i] = strings.TrimSpace(rendered)
 		contexts[i] = PaginationContext{
