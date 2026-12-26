@@ -562,6 +562,25 @@ Three developer steps, each its own PR into `feature/remove-gotemplate`. D3 can 
 
 - `CopyFile(src, dst string) error`: Copies a file from `src` to `dst`, preserving the source file's permissions. Creates parent directories of `dst` via `os.MkdirAll`. Propagates `os.ErrNotExist` from `os.Stat` when the source file does not exist — callers must check `os.IsNotExist(err)` if a missing source is expected (e.g., transient files in the dev server watcher).
 
+### 4B-1: Where a failing value came from (issue #1543)
+
+A failed build names the source of each `page.…`, `site.…` and pagination value on the failing line: the file and line, or the plugin and hook. Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/value_sources_test.go` (all 9 fail before the change). They run the real binary and read `values` from `.alloy/build-errors.json`, which #1542 added. They cover:
+- a `_data.yaml` value with its line, and front matter winning over `_data.yaml`;
+- a global data file, and a list item by index;
+- a TOML data file, named by file only;
+- two values on one line;
+- a plugin hook;
+- a pagination variable;
+- the `alloy dev` overlay.
+
+Each fixture fails the build with `divided by 0` today. One trap: a number a JavaScript hook sets arrives as a float, and `divided_by` a float 0 gives `Infinity`, not an error. So the hook spec sets the string `'none'`.
+
+No throwaway was tried. Where to look:
+- **The failing line:** #1542's `markup`. Find the `page.…`, `site.…` and pagination-variable paths on it (a small scanner over Liquid's `{{ }}` and `{% %}` expressions, splitting on filters).
+- **The layers:** `cascade.DeepMerge` (`internal/cascade/merge.go`) lays each layer over the last. Re-run the failing page's cascade with each layer tagged: global data from `internal/data/loader.go`, the `_data.yaml` chain, front matter, and the hooks, by comparing the page before and after each plugin's hook.
+- **Lines:** YAML goes through `yaml.Node` (`internal/data/keyorder.go`), which has line numbers. BurntSushi/toml's `MetaData` and `ordered.UnmarshalJSONValue` may not give key positions, so naming only the file is fine for them.
+- A `minor` changeset.
+
 ### 4C: `internal/static` — 10 tests + 12 passthrough filtering tests (issue #547)
 **File**: `internal/static/copy.go`
 
