@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -339,7 +340,7 @@ func applyRecopy(ev server.ChangeEvent, srcPath, destPath, destRel string, cfg *
 		if isBlocked {
 			return claims
 		}
-		if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+		if err := removeCopy(destPath, claimPath); err != nil {
 			log.Printf("warning: recopy remove %s: %v", ev.Path, err)
 		}
 		if origin, owned := origins[claimPath]; owned && origin == source {
@@ -400,4 +401,20 @@ func copyFileToPath(src, dest string, cfg *config.Config) bool {
 		return false
 	}
 	return true
+}
+
+// removeCopy removes the file at destPath, and each folder that this leaves
+// empty, so that a file can take the name of a folder that's gone. claimPath
+// is where destPath is in the output folder.
+func removeCopy(destPath, claimPath string) error {
+	if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for folder := path.Dir(claimPath); folder != "."; folder = path.Dir(folder) {
+		destPath = filepath.Dir(destPath)
+		if os.Remove(destPath) != nil {
+			break // it has other files
+		}
+	}
+	return nil
 }
