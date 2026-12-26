@@ -98,6 +98,11 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				Layout:      page.Layout,
 				Kind:        "page",
 				Origin:      page.Origin,
+				Outputs:     page.Outputs,
+			}
+			// An alias is one URL, so only the first page has it (issue #1669).
+			if i == 0 {
+				vp.Aliases = page.Aliases
 			}
 			vp.PaginatedFrom = page.SourcePath
 			vp.PageNumber = pctx.PageNumber
