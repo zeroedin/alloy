@@ -415,7 +415,7 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 			for _, file := range files {
 				switch file {
 				case "":
-					siteValue, _ := valueAt(t.rc.SiteData, keys)
+					siteValue, _ := valueAt(t.rc.State.SiteData, keys)
 					sources = append(sources, t.data(keys, siteValue, true)...)
 				case pageFile(page):
 					sources = append(sources, builderr.Value{File: file, Line: t.frontMatterLine(keys)})
@@ -512,7 +512,7 @@ func (t *valueTracer) cascaded(keys []interface{}) (interface{}, []string) {
 			folder = cascade.DeepMerge(folder, layer(f.Path, f.Data))
 		}
 	}
-	merged := cascade.BuildContext(layer("", t.rc.SiteData), folder, layer(pageFile(t.page), t.own.FrontMatter)).Get(key)
+	merged := cascade.BuildContext(layer("", ps.SiteData), folder, layer(pageFile(t.page), t.own.FrontMatter)).Get(key)
 
 	for i, key := range keys[1:] {
 		if set, ok := merged.(layerValue); ok {
@@ -638,7 +638,7 @@ func (t *valueTracer) beforeHooks(key interface{}) map[string]interface{} {
 	}
 	ps := t.rc.State
 	folder := cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, t.page.RelPath)
-	fm := cascade.BuildContext(t.rc.SiteData, folder, t.own.FrontMatter).ToMap()
+	fm := cascade.BuildContext(ps.SiteData, folder, t.own.FrontMatter).ToMap()
 	for k, v := range t.page.FrontMatter {
 		if k == "lang" || strings.HasPrefix(k, "_pagination") {
 			fm[k] = v
