@@ -82,7 +82,7 @@ func (rc *RenderContext) withValues(page *content.Page, src string, hooksRan boo
 		case path.Root == "page":
 			sources = t.pageValue(v.keys, v.value)
 		case len(v.keys) > 1: // site.data and a key
-			sources = t.data(v.keys[1:], v.value)
+			sources = t.data(v.keys[1:], v.value, false)
 		}
 		be.Untraced = be.Untraced || len(sources) == 0
 		for _, source := range sources {
@@ -248,8 +248,10 @@ func sameValue(a, b interface{}) bool {
 
 // ── site.data ─────────────────────────────────────────────────────────
 
-// data returns where value, at keys in site.data, came from.
-func (t *valueTracer) data(keys []interface{}, value interface{}) []builderr.Value {
+// data returns where value, at keys in site.data, came from. inPage says that
+// it's in a page's own data, which a build merges before onAfterValidation
+// runs.
+func (t *valueTracer) data(keys []interface{}, value interface{}, inPage bool) []builderr.Value {
 	key, ok := keys[0].(string)
 	if !ok {
 		return nil
@@ -282,11 +284,14 @@ func (t *valueTracer) data(keys []interface{}, value interface{}) []builderr.Val
 	for k, v := range ps.SourceData {
 		siteData[k] = v
 	}
-	var by *builderr.Value
-	found := func() bool {
-		v, ok := valueAt(siteData, keys)
-		return by != nil && ok && sameValue(v, value)
+	var by *builderr.Value // the last hook that changed the value
+	found := func() []builderr.Value {
+		if v, ok := valueAt(siteData, keys); by != nil && ok && sameValue(v, value) {
+			return []builderr.Value{*by}
+		}
+		return nil
 	}
+	var fetched []builderr.Value // found after onDataFetched
 	if ps.Hooks.HasHooks(plugin.OnDataFetched) {
 		before, _ := valueAt(siteData, keys)
 		result, file, ok := t.replay(plugin.OnDataFetched, siteData, before, func(result interface{}) (interface{}, bool) {
@@ -299,8 +304,9 @@ func (t *valueTracer) data(keys []interface{}, value interface{}) []builderr.Val
 		if file != "" {
 			by = &builderr.Value{Plugin: file, Hook: string(plugin.OnDataFetched)}
 		}
-		if found() {
-			return []builderr.Value{*by}
+		fetched = found()
+		if fetched != nil && inPage {
+			return fetched
 		}
 	}
 	if ps.Hooks.HasHooks(plugin.OnAfterValidation) {
@@ -318,11 +324,11 @@ func (t *valueTracer) data(keys []interface{}, value interface{}) []builderr.Val
 				}
 				return nil
 			})
-		if err == nil && ran == len(files) && found() {
-			return []builderr.Value{*by}
+		if sources := found(); err == nil && ran == len(files) && sources != nil {
+			return sources
 		}
 	}
-	return nil
+	return fetched
 }
 
 // yamlFileLine returns the line of keys' value in the YAML file at path, or
@@ -401,7 +407,7 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 		v, files := t.cascaded(keys)
 		if len(files) == 1 && files[0] == "" {
 			// onAfterValidation can change site.data after the page got it.
-			if sources := t.data(keys, value); sources != nil {
+			if sources := t.data(keys, value, true); sources != nil {
 				return sources
 			}
 		} else if len(files) > 0 && sameValue(v, value) {
@@ -410,7 +416,7 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 				switch file {
 				case "":
 					siteValue, _ := valueAt(t.rc.SiteData, keys)
-					sources = append(sources, t.data(keys, siteValue)...)
+					sources = append(sources, t.data(keys, siteValue, true)...)
 				case pageFile(page):
 					sources = append(sources, builderr.Value{File: file, Line: t.frontMatterLine(keys)})
 				default:
@@ -684,7 +690,7 @@ func (t *valueTracer) paginated(keys []interface{}, value interface{}) []builder
 	var sources []builderr.Value
 	switch {
 	case len(parts) > 2 && parts[0] == "site" && parts[1] == "data":
-		sources = t.data(append([]interface{}{parts[2], item}, keys...), value)
+		sources = t.data(append([]interface{}{parts[2], item}, keys...), value, true)
 	case len(parts) > 1 && parts[0] == "collections":
 		listed, _ := valueAt(t.rc.CollectionsCtx, []interface{}{parts[1], item})
 		for _, page := range t.rc.Pages {
