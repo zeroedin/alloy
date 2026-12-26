@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"errors"
+	"fmt"
 	"log"
 	"strings"
 
@@ -65,6 +67,9 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			baseRenderer := newPermalinkRenderer(engine)
 			var renderer pagination.TemplateRenderer = func(source string, ctx map[string]interface{}) (string, error) {
 				url, err := baseRenderer(source, convertOrderedMaps(ctx))
+				if err == nil {
+					err = permalink.CheckPath(url)
+				}
 				// A page a plugin adds has its URLs as the plugin wrote them.
 				if err != nil || langPrefix == "" || page.Origin != "" {
 					return url, err
@@ -79,6 +84,9 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			}
 			pathSegment := cfg.Pagination.Path
 			contexts, paths, err = pagination.Paginate(resolved, perPage, basePath, pathSegment)
+		}
+		if errors.Is(err, permalink.ErrNotPath) {
+			return nil, permalinkError(page, fmt.Errorf("pagination for %s: %w", page.RelPath, err))
 		}
 		if err != nil {
 			log.Printf("warning: pagination for %s: %v", page.RelPath, err)

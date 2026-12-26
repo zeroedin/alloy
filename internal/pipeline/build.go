@@ -1407,13 +1407,17 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 	if page.Slug == "" {
 		page.Slug = permalink.ResolveSlug(page)
 	}
-	return permalink.ResolveFromCascade(page, pageCascade, renderer)
+	url, err := permalink.ResolveFromCascade(page, pageCascade, renderer)
+	if err != nil {
+		return "", err
+	}
+	return url, permalink.CheckPath(url)
 }
 
 // withLanguagePrefix puts prefix, a language's OutputPrefix, in front of a
-// page's URL. An empty URL and one on another site stay as they are.
+// page's URL. An empty URL stays as it is.
 func withLanguagePrefix(url, prefix string) string {
-	if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
+	if url == "" {
 		return url
 	}
 	return "/" + prefix + strings.TrimPrefix(url, "/")
