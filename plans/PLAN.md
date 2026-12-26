@@ -3618,6 +3618,17 @@ validation error: passthrough[0].to: path "../../STOLEN" writes outside the outp
 validation error: build.output: path "../../ESCAPED" writes outside the project root
 ```
 
+**A passthrough entry can't copy the site into itself (issue #1690).** Two entries fail at config validation, before anything is written:
+- **No `from`,** or an empty one, such as an entry with a typo in the key.
+- **A `from` folder that contains the output directory,** such as `"."` or `".."`. It's fine when `exclude` leaves the output directory out, since the copy never enters it.
+
+```text
+validation error: passthrough[1].from: missing
+validation error: passthrough[0].from: "." contains the output directory
+```
+
+Before #1690, the copy went on copying its own output until the path was too long, and left hundreds of nested folders in `_site`. A `patch` changeset: such a build always failed.
+
 **Migration.** A site whose config writes outside the project builds today and will start failing. That is intended: such a build is placing files somewhere the author is unlikely to have meant, and the files it writes there cannot participate in output path conflict detection (§Pre-Build Validation), because nothing else claims paths outside the output directory. Closing this is what lets the claim set be treated as covering every file a build writes.
 
 
