@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/cascade"
 	"github.com/zeroedin/alloy/internal/collection"
@@ -39,8 +40,11 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 	if contentMap == nil && cfg.ProjectRoot != "" {
 		errs := []error{err}
 		if result != nil {
-			// Output path conflicts, which don't stop a rebuild.
+			// Errors that don't stop a rebuild: a broken data file and
+			// output path conflicts.
 			errs = append(errs, result.Errors...)
+		} else if len(opts) == 1 {
+			errs = append(errs, opts[0].PipelineState.RecheckData(cfg))
 		}
 		WriteBuildErrors(cfg.ProjectRoot, errs...)
 	}
@@ -321,7 +325,9 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		dataDir = "data"
 	}
 	dataPrefix := filepath.ToSlash(dataDir) + "/"
-	hasDataChange := false
+	// After a failed reload, every rebuild tries again: the error can be about
+	// a file outside the data directory, which isn't watched (issue #1608).
+	hasDataChange := ps.dataPending
 	for _, f := range changedFiles {
 		if strings.HasPrefix(filepath.ToSlash(f), dataPrefix) {
 			hasDataChange = true
@@ -339,8 +345,9 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				dataDirGone = true
 			}
 		}
+		ps.dataErr, ps.dataPending = err, err != nil
 		if err != nil {
-			log.Printf("warning: reloading site data: %v", err)
+			log.Printf("warning: reloading site data: %v%s", err, builderr.Describe(err, cfg.ProjectRoot).Details())
 		} else if dataDirGone && len(ps.SourceData) == 0 {
 			ps.SiteData = nil
 		} else if freshData != nil || dataDirGone {
@@ -439,10 +446,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 	// Taxonomies per language, as Build groups them (issue #1320). They
 	// come from the same pages as bc.Taxonomies, before pagination.
-	langTaxonomies, err := taxonomiesByLanguage(cfg, allPages, bc.Taxonomies)
+	siteLangs, err := siteLanguages(cfg, resolveDir(cfg.ProjectRoot, cfg.Structure.Content))
 	if err != nil {
 		return nil, err
 	}
+	langTaxonomies := taxonomiesByLanguage(cfg, siteLangs, allPages, bc.Taxonomies)
 
 	// Track which RelPaths need rendering before pagination expands them
 	renderRelPaths := make(map[string]bool, len(pagesToRender))
@@ -508,7 +516,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
-	allPages, err = processPagination(allPages, cfg, ps.SiteData, bc.Collections, ps.Engine)
+	allPages, err = processPagination(allPages, cfg, ps.SiteData, bc.Collections, ps.Engine, "")
 	if err != nil {
 		return nil, err
 	}
@@ -959,6 +967,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		claimConflicts = append(claimConflicts, formatConflicts(conflicts))
 	}
 
+	var errs []error
+	if ps.dataErr != nil {
+		errs = append(errs, ps.dataErr)
+	}
+
 	result := &BuildResult{
 		OutputDir:        cfg.Build.Output,
 		PageCount:        len(pagesToRender),
@@ -973,7 +986,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		SiteData:         ps.SiteData,
 		OutputClaims:     claimEntries,
 		CopyOrigins:      claimOrigins,
-		Errors:           claimConflicts,
+		Errors:           append(errs, claimConflicts...),
 	}
 
 	reportSummary(reporter, result.PageCount, result.Duration, result.PagesSkipped)
@@ -983,7 +996,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// it and an unchanged one stays (issue #1557). A rebuild with a claim
 	// conflict keeps the last good manifest.
 	if fsMode && len(claimConflicts) == 0 {
-		manifest := manifestPages(cfg, allPages, manifestLangCodes(cfg), layoutsDir, permalinkCfg)
+		manifest := manifestPages(cfg, allPages, languageCodes(siteLangs), layoutsDir, permalinkCfg)
 		if bc.Taxonomies != nil && ps.Engine != nil {
 			for _, lt := range langTaxonomies {
 				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
@@ -1065,7 +1078,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
 		ManagedDirs:         managedPassthroughDirs(cfg),
-		ContentPassthroughs: contentPassthroughs,
+		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("collecting output paths: %w", err)
@@ -1218,26 +1231,19 @@ type languageTaxonomies struct {
 
 // taxonomiesByLanguage splits the taxonomies by language, as Build's
 // per-language batches do (issue #1320): one batch per language whose content
-// directory exists. A site with one root language keeps the combined set, with
-// no language context, as Build does.
-func taxonomiesByLanguage(cfg *config.Config, pages []*content.Page, combined map[string]*collection.TaxonomyCollection) ([]languageTaxonomies, error) {
+// directory exists. With no langs, from siteLanguages, it keeps the combined
+// set, with no language context, as Build does.
+func taxonomiesByLanguage(cfg *config.Config, langs []i18n.LanguageContext, pages []*content.Page, combined map[string]*collection.TaxonomyCollection) []languageTaxonomies {
 	if combined == nil {
-		return nil, nil
+		return nil
 	}
-	if len(cfg.Languages) == 0 {
-		return []languageTaxonomies{{taxonomies: combined}}, nil
-	}
-	langContexts, err := i18n.BuildLanguageContexts(cfg.Languages)
-	if err != nil {
-		return nil, fmt.Errorf("i18n setup: %w", err)
-	}
-	if len(langContexts) == 1 && langContexts[0].Root {
-		return []languageTaxonomies{{taxonomies: combined}}, nil
+	if langs == nil {
+		return []languageTaxonomies{{taxonomies: combined}}
 	}
 	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
-	result := make([]languageTaxonomies, 0, len(langContexts))
-	for i := range langContexts {
-		lc := &langContexts[i]
+	result := make([]languageTaxonomies, 0, len(langs))
+	for i := range langs {
+		lc := &langs[i]
 		// Build skips a language with no content directory, so it gets no
 		// taxonomy pages or claims. An existing empty directory still does.
 		if _, statErr := os.Stat(filepath.Join(contentDir, lc.Code)); errors.Is(statErr, fs.ErrNotExist) {
@@ -1256,7 +1262,7 @@ func taxonomiesByLanguage(cfg *config.Config, pages []*content.Page, combined ma
 			taxonomies: collection.BuildTaxonomies(langPages, cfg.Taxonomies),
 		})
 	}
-	return result, nil
+	return result
 }
 
 // staleTaxonomyOutputs returns the taxonomy output paths the previous build

@@ -26,9 +26,10 @@ type CopySources struct {
 	Passthrough []config.PassthroughMapping
 	ManagedDirs []string
 
-	// ContentPassthroughs are output-relative paths of non-content files found
-	// under ContentDir by content discovery and copied verbatim.
-	ContentPassthroughs []string
+	// ContentPassthroughs are the non-content files found under ContentDir by
+	// content discovery and copied verbatim. A language's file goes where its
+	// pages go, so its two paths differ (issue #1655).
+	ContentPassthroughs []static.PlannedCopy
 }
 
 // CopyClaim is one output path a copy source will write. Label is the
@@ -99,11 +100,14 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 	}
 
 	contentLabel := SourceDirLabel(src.ProjectRoot, src.ContentDir)
-	for _, rel := range src.ContentPassthroughs {
-		rel = filepath.ToSlash(rel)
-		origin := joinLabel(contentLabel, rel)
+	for _, f := range src.ContentPassthroughs {
+		rel, err := filepath.Rel(src.ContentDir, f.Src)
+		if err != nil {
+			return nil, err
+		}
+		origin := joinLabel(contentLabel, filepath.ToSlash(rel))
 		claims = append(claims, CopyClaim{
-			Path:   rel,
+			Path:   f.Rel,
 			Label:  origin + " (colocated)",
 			Origin: origin,
 		})
