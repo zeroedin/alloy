@@ -1936,6 +1936,33 @@ Simplified from 11ty's model. **3 levels, last wins:**
 
 Plugin hooks change page data imperatively through hook chaining — each plugin sees cumulative state from prior hooks: `onContentTransformed` and `onContentLoaded` change pages, and `onPagesReady` only adds them (issue #1430). They are not cascade levels.
 
+### Where a failing value came from (issue #1543)
+
+A page's data is merged from global data files, each folder's `_data.yaml`, its front matter, pagination's `as:` variable and plugin hooks. After the merge nothing records which layer a value came from, so when a template fails on a value, the author has to search the cascade for the file to fix. Now a failed build names it.
+
+- **Which values:** Alloy reads the failing line (`markup` from #1542) and names the source of each `page.…` and `site.…` path on it, and of the pagination variable (`member.…` for `as: member`). A line with two or three such values names two or three sources. No change to Liquid is needed.
+- **Which source:** only the layer whose value the page used. A value in front matter that's also in `_data.yaml` names the front matter.
+- **What it names:**
+  - a data file, `_data.yaml` or front matter: the file, from the project root, and the line, where it's known. YAML files carry lines (`yaml.Node`). TOML and JSON data files name only the file.
+  - a value a plugin hook set or changed: the plugin's file and the hook, such as `plugins/zero.js` and `onContentLoaded`.
+  - a pagination variable: the data it came from, such as `data/team.yaml`, line 2.
+- **Names** use dots and list indexes: `page.count`, `site.data.settings.count`, `site.data.team[1].count`, `member.count`.
+- **Where it shows:** in `.alloy/build-errors.json` as `values`, a list of `{name, file, line}` or `{name, plugin, hook}`; in the terminal and the `alloy dev` overlay as one line per value:
+
+  ```
+  Error: …: Liquid error: divided by 0
+    file:   layouts/default.liquid:3
+    page:   content/blog/post.md
+    markup: {{ 10 | divided_by: page.count }}
+    page.count came from content/blog/_data.yaml, line 2
+  ```
+
+  A value a hook set reads `page.count was set by plugins/zero.js in onContentLoaded`.
+- **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
+- **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
+
+Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
+
 ### Directory Data Cascading
 
 `_data.yaml` cascades down into **all descendant directories**, not just those with their own `_data.yaml`. A child directory's `_data.yaml` can override parent values:
@@ -4979,7 +5006,57 @@ v1 plugin hooks are synchronous barriers — all pages batch through each hook b
 
 ### `alloy check` Command
 
-A validation-only command that reuses Phase 0 logic without running a full build. Useful in CI to catch errors early. Could validate: front matter schemas, broken internal links, missing layouts, unused data files, output path conflicts, and taxonomy/collection integrity.
+A validation-only command that reuses Phase 0 logic without running a full build. Useful in CI to catch errors early. Could validate: front matter schemas, missing layouts, unused data files, output path conflicts, and taxonomy/collection integrity.
+
+Broken internal links are checked on every build instead (issue #1561, below): links that come from templates and plugins only exist once pages are rendered, which a validation-only command never does.
+
+### Broken internal links (issue #1561)
+
+A link to a page that doesn't exist used to build without a word, usually after a page was deleted, moved or renamed. Now every `alloy build`, `alloy serve` build and `alloy dev` rebuild checks the links in the finished pages, after `onPageRendered`, so links from layouts, partials, shortcodes, data files and plugins count as well as those in Markdown.
+
+**What's checked:** `<a href>`, `<img src>` and `srcset`, `<source src>` and `srcset`, `<link href>` and `<script src>` in HTML output. Other formats, such as RSS, and `#section` links checked against the `id`s on a page, come later.
+
+**Which links are the site's:**
+- a path (`/about/`) or a relative link (`about/`, `../about/`), resolved against the page's URL as a browser would;
+- a full link that starts with the site's `baseURL` (with `--base-url`, the option's value, issue #1555).
+
+Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` links, `//host` links, and a link that's only `#fragment`.
+
+**With a `baseURL` path,** such as `https://example.com/docs`, a site link starts with `/docs/`, which is removed before checking. A root link outside it, such as `/elsewhere/`, belongs to something else on the host and isn't checked.
+
+**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`, with or without a trailing slash on the link.
+
+**Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
+
+**`links.ignore`** lists path prefixes the host serves itself, such as uploaded media or an API, which are never warned about:
+
+```yaml
+links:
+  ignore: ["/api/", "/media/"]
+  failOnBroken: true
+```
+
+**A broken link is a warning;** the build succeeds and the site is written. The terminal shows one warning per broken target, with how many pages link to it and each page by URL and source file:
+
+```
+warning: broken link to /team/, from 2 pages
+  / (content/index.md): /team/
+  /about/ (content/about.md): /team/
+```
+
+A target that is a draft, so it exists in `alloy dev` but not in `alloy build`, says `(a draft)`. In `alloy dev`, which builds drafts, such a link works and isn't warned about.
+
+**Failing on broken links:** `alloy build --fail-on-broken-links`, for CI, or `links.failOnBroken: true` for every build of the site. Either one makes broken links fail the build with exit code 1, naming them as above. Without both, they stay warnings.
+
+**For tools:**
+- `.alloy/build-errors.json` (issue #1542) has a `warnings` list next to `errors`, with one entry per broken link: `{"stage": "links", "page": "content/about.md", "url": "/about/", "link": "/team/", "target": "/team/", "draft": false}`. `link` is as written; `target` is the resolved path within the site, `baseURL` path removed.
+- `.alloy/page-manifest.json` (issue #1557) gives each page `linkedFrom`: the URLs of the pages that link to it, each once, sorted, left out when none. An editor can say "2 pages link to this one" before someone deletes it.
+
+**In `alloy dev`,** an incremental rebuild checks every page's links, not only those it rendered again: deleting a page breaks links on pages that didn't change. Alloy keeps each page's links from its last render.
+
+**Cost:** a rough check of Alloy's own docs site (2,529 links on 55 pages) took 0.42 seconds in a script. The check runs in parallel with the page set and reads each output file once.
+
+Depends on #1542 and #1557. Docs: the check, `links.ignore`, `links.failOnBroken` and `--fail-on-broken-links`, on the configuration and CLI pages. A `minor` changeset.
 
 
 ### ~~`alloy serve --preview` Flag Naming~~ (Resolved)
