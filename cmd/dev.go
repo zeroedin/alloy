@@ -294,7 +294,7 @@ func newDevCommand() *cobra.Command {
 						if clash {
 							continue
 						}
-						if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+						if err := removeCopy(destPath, claimPath); err != nil {
 							log.Printf("warning: recopy remove %s: %v", ev.Path, err)
 						}
 						outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
