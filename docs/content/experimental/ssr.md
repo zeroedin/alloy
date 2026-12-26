@@ -14,9 +14,9 @@ Alloy supports an `ssr:` config block that pipes rendered HTML through an extern
 ```yaml
 # alloy.config.yaml
 ssr:
-  command: "node ssr-worker.js"
+  command: "node ssr-worker.mjs"
   mode: "exec"
-  timeout: 10000
+  timeout: "10s"
 ```
 
 With this config, every page containing custom element tags is sent through the configured command for server-side rendering.
@@ -36,28 +36,51 @@ During `alloy serve`, Alloy watches this directory and re-renders pages that use
 
 | Mode | Behavior | Best for |
 |---|---|---|
-| `exec` | Spawns a new process for each page | Stateless workers, maximum isolation |
+| `exec` (default) | Spawns a new process for each page | Stateless workers, maximum isolation |
 | `stream` | Starts one persistent subprocess, pages piped sequentially | Faster builds, shared state between pages |
 
 In `exec` mode, the command starts and stops for every page that contains custom elements. In `stream` mode, Alloy starts the command once and pipes pages through it one at a time. Stream mode avoids repeated startup costs but requires the worker to handle sequential input correctly.
 
 ## Timeout
 
-The `ssr.timeout` value is in milliseconds. If the SSR command does not return output within the timeout, the build fails with an error identifying the page that timed out.
+`ssr.timeout` is how long the command can take for one page. It needs a unit, such as `10s` or `500ms`. The default is `30s`.
+
+When the command takes longer, or fails, the build still passes. The page is written without server-side rendering, and a warning names it:
+
+```text
+warning: SSR failed for index.md: signal: killed
+```
 
 ## SSR worker example
 
-The SSR command can be any executable that reads HTML from stdin and writes transformed HTML to stdout:
+The SSR command can be any executable that reads HTML from stdin and writes the rendered HTML to stdout. It gets what's inside the page's `<body>`. This one renders Lit components in `exec` mode:
 
 ```js
-// ssr-worker.js
+// ssr-worker.mjs
 import { render } from '@lit-labs/ssr';
+import { collectResult } from '@lit-labs/ssr/lib/render-result.js';
 import { html } from 'lit';
+import './components/my-greeting.js';
 
 let input = '';
-process.stdin.on('data', (chunk) => { input += chunk; });
-process.stdin.on('end', async () => {
-  const result = await render(input);
-  process.stdout.write(result);
-});
+for await (const chunk of process.stdin) input += chunk;
+
+// Lit renders templates, so the HTML goes in as a template without values.
+const strings = Object.assign([input], { raw: [input] });
+process.stdout.write(await collectResult(render(html(strings))));
 ```
+
+It needs `lit` and `@lit-labs/ssr` from npm, and your component definitions:
+
+```js
+// components/my-greeting.js
+import { LitElement, html } from 'lit';
+
+class MyGreeting extends LitElement {
+  static properties = { name: {} };
+  render() { return html`<p>Hello, ${this.name}!</p>`; }
+}
+customElements.define('my-greeting', MyGreeting);
+```
+
+In `stream` mode, the command keeps running. Each page comes in with a NUL character (`\0`) after it, and each reply has to end with one too.
