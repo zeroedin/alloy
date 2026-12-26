@@ -402,6 +402,13 @@ func ApplyDefaults(cfg *Config) {
 			cfg.Taxonomies[name] = &TaxonomyConfig{}
 		}
 	}
+
+	// "posts:" with nothing after it is the same as "posts: {}" (issue #1670).
+	for name, src := range cfg.Sources {
+		if src == nil {
+			cfg.Sources[name] = &SourceConfig{}
+		}
+	}
 }
 
 // DetectConfigFile finds the config file in the given directory.
