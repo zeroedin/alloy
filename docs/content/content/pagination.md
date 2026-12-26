@@ -67,6 +67,40 @@ pagination:
 
 Change the segment word to match your locale or preference: `path: "p"` produces `/articles/p/2/`, `path: "seite"` produces `/articles/seite/2/`. The first page always outputs at the base permalink with no segment.
 
+### Other formats and aliases
+
+[`outputs`](/content/front-matter/#outputs) applies to every page of the list, and [`aliases`](/content/front-matter/#aliases) to the first page only, since an alias is one URL:
+
+```yaml
+# content/articles.md
+---
+layout: article-list
+pagination:
+  data: collections.articles
+  perPage: 2
+  as: articles
+permalink: "/articles/"
+outputs: ["html", "json"]
+aliases: ["/posts/"]
+---
+```
+
+With three articles, Alloy writes:
+
+```
+_site/articles/index.html
+_site/articles/index.json
+_site/articles/page/2/index.html
+_site/articles/page/2/index.json
+_site/posts/index.html              # the same as /articles/
+```
+
+Each format needs a layout, here `layouts/article-list.json.liquid`. It can use the same variables as the HTML layout:
+
+```liquid
+{"page": {{ pagination.pageNumber }}, "titles": {{ articles | map: "title" | json }}}
+```
+
 ## Virtual pages from data
 
 When `perPage` is omitted or set to `1`, Alloy creates one output page per item. This turns a single template and a data source into many pages:

@@ -236,7 +236,7 @@ aliases:
   - /team/
 ```
 
-Aliases participate in the pre-build conflict detection. If an alias collides with another page's output path, the build fails. See [Permalinks](/content/permalinks/) for details.
+Aliases participate in the pre-build conflict detection. If an alias collides with another page's output path, the build fails. See [Permalinks](/content/permalinks/) for details. On a page with [`pagination`](/content/pagination/#other-formats-and-aliases), an alias is a copy of the first page.
 
 ### outputs
 
