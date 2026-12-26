@@ -36,6 +36,7 @@ type Config struct {
 	Watch         []WatchMapping               `yaml:"watch" toml:"watch" json:"watch"`
 	Sources       map[string]*SourceConfig     `yaml:"sources" toml:"sources" json:"sources"`
 	Sitemap       SitemapConfig                `yaml:"sitemap" toml:"sitemap" json:"sitemap"`
+	Links         LinksConfig                  `yaml:"links" toml:"links" json:"links"`
 	Structure     StructureConfig              `yaml:"structure" toml:"structure" json:"structure"`
 	Languages     map[string]*LanguageConfig   `yaml:"languages" toml:"languages" json:"languages"`
 	Collections   map[string]*CollectionConfig `yaml:"collections" toml:"collections" json:"collections"`
@@ -237,6 +238,16 @@ type SitemapConfig struct {
 	Priority   float64 `yaml:"priority" toml:"priority" json:"priority"`
 }
 
+// LinksConfig controls the check for broken links within the site
+// (issue #1561).
+type LinksConfig struct {
+	// Ignore lists the start of paths that the host serves itself, such as
+	// "/api/". Links to them aren't checked.
+	Ignore []string `yaml:"ignore" toml:"ignore" json:"ignore"`
+	// FailOnBroken makes a broken link fail alloy build and alloy serve.
+	FailOnBroken bool `yaml:"failOnBroken" toml:"failOnBroken" json:"failOnBroken"`
+}
+
 // UnmarshalYAML accepts both `sitemap: false` (boolean) and
 // `sitemap: {changefreq: ..., priority: ...}` (object) forms.
 func (s *SitemapConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
@@ -434,6 +445,11 @@ func MergeFlags(cfg *Config, flags map[string]interface{}) {
 			cfg.Refetch = b
 		}
 	}
+	if v, ok := flags["fail-on-broken-links"]; ok {
+		if b, ok := v.(bool); ok {
+			cfg.Links.FailOnBroken = b
+		}
+	}
 	if v, ok := flags["root"]; ok {
 		if s, ok := v.(string); ok && s != "" {
 			abs, err := filepath.Abs(s)
@@ -462,6 +478,11 @@ func Validate(cfg *Config) error {
 	}
 	if _, err := cfg.TimezoneLocation(); err != nil {
 		return fmt.Errorf("validation error: %w", err)
+	}
+	for i, prefix := range cfg.Links.Ignore {
+		if !strings.HasPrefix(prefix, "/") {
+			return fmt.Errorf("validation error: links.ignore[%d] must be a path that starts with / (got %q)", i, prefix)
+		}
 	}
 	// A collection's order is "asc" or "desc"; empty means "desc"
 	// (issue #1418). Names in order, so the same config fails the same way.
