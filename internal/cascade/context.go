@@ -10,7 +10,7 @@ type PageContext struct {
 
 // Get looks up a key through the cascade levels.
 // Priority order (highest first): FrontMatter > Directory > Global.
-// When multiple levels have maps for the same key, they are deep-merged with
+// When multiple levels have objects for the same key, they are deep-merged with
 // higher priority levels winning on conflicts.
 func (pc *PageContext) Get(key string) interface{} {
 	// Collect values from all levels (lowest to highest priority)
@@ -36,26 +36,11 @@ func (pc *PageContext) Get(key string) interface{} {
 		return nil
 	}
 
-	// If only one level has the key, return it directly
-	if len(values) == 1 {
-		return values[0]
-	}
-
-	// If the highest priority value is not a map, return it directly
-	highest := values[len(values)-1]
-	if _, isMap := highest.(map[string]interface{}); !isMap {
-		return highest
-	}
-
-	// Multiple levels have maps for this key - deep merge from lowest to highest
-	merged := make(map[string]interface{})
-	for _, v := range values {
-		if m, ok := v.(map[string]interface{}); ok {
-			merged = DeepMerge(merged, m)
-		} else {
-			// Non-map value at a higher level overrides everything
-			return v
-		}
+	// Merge objects from the lowest level up. Anything else replaces what the
+	// levels below it have (issue #1680).
+	merged := values[0]
+	for _, v := range values[1:] {
+		merged = mergeValue(merged, v)
 	}
 	return merged
 }
