@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
 	"github.com/zeroedin/alloy/internal/builderr"
+	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/pipeline"
 	"github.com/zeroedin/alloy/internal/server"
@@ -93,6 +95,7 @@ func newServeCommand() *cobra.Command {
 			// destination before writing it (issue #1238).
 			var outputClaims []validation.OutputPathEntry
 			var broken []builderr.Warning
+			var lastBuild *cache.Cache // has each page's links
 			copyOrigins := map[string]string{}
 			buildResult, err := pipeline.Build(cfg, pipeline.BuildOptions{Reporter: reporter})
 			if err != nil {
@@ -100,6 +103,7 @@ func newServeCommand() *cobra.Command {
 			}
 			if buildResult != nil {
 				outputClaims, broken = buildResult.OutputClaims, buildResult.BrokenLinks
+				lastBuild = buildResult.Cache
 				if buildResult.CopyOrigins != nil {
 					copyOrigins = buildResult.CopyOrigins
 				}
@@ -221,6 +225,7 @@ func newServeCommand() *cobra.Command {
 						}
 						if rebuilt != nil {
 							outputClaims, broken = rebuilt.OutputClaims, rebuilt.BrokenLinks
+							lastBuild = rebuilt.Cache
 							copyOrigins = map[string]string{}
 							if rebuilt.CopyOrigins != nil {
 								copyOrigins = rebuilt.CopyOrigins
@@ -230,12 +235,28 @@ func newServeCommand() *cobra.Command {
 							log.Printf("rebuild complete")
 						}
 					}
-				} else if err := pipeline.CheckOutput(cfg); err != nil {
-					// A copied file can have a value that a source sends in
-					// its headers. A build checks that itself (issue #1559).
-					pipeline.WriteBuildErrors(cfg.ProjectRoot, broken, err)
-					fail(err)
-					return
+				} else {
+					// A build checks both of these itself. A copied file can
+					// have a value that a source sends in its headers (issue
+					// #1559), and a link can go to a file that's gone or new
+					// now (issue #1684).
+					links := pipeline.CheckLinks(cfg, lastBuild, outputClaims)
+					changed := !slices.Equal(links, broken)
+					broken = links
+					err := pipeline.CheckOutput(cfg)
+					if err == nil {
+						err = pipeline.FailOnBrokenLinks(cfg, broken)
+					}
+					if changed || err != nil {
+						pipeline.WriteBuildErrors(cfg.ProjectRoot, broken, err)
+					}
+					if err != nil {
+						fail(err)
+						return
+					}
+					if changed {
+						pipeline.LogBrokenLinks(broken)
+					}
 				}
 
 				srv.BroadcastReload()

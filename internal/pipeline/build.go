@@ -1215,9 +1215,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	buildCache.SetLinks(linked, drafts, unwrittenFormats(pages, layoutsDir, permalinkCfg))
 	buildCache.SetPluginOutputs(pluginOutputs)
 	broken := CheckLinks(cfg, buildCache, outputEntries)
-	// alloy dev goes on, so a page can link to one that isn't written yet.
-	if len(broken) > 0 && cfg.Links.FailOnBroken && !cfg.Dev {
-		return nil, &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+	if err := FailOnBrokenLinks(cfg, broken); err != nil {
+		return nil, err
 	}
 
 	timer.Stop()
