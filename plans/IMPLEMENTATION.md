@@ -599,6 +599,8 @@ Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/
 
 **A value that isn't set (issue #1686).** `withValues` skips a path that `readPath` returns with `set: false`. Add a `builderr.Value` with `Unset` for it instead, and give `Value.String` the wording. A path that can't be read (`ok` false) still counts as untraced. Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/unset_values_test.go` (3 fail before the change, 1 guards an empty field). A throwaway that did this passed them, and the specs of #1543. No new changeset: `.changeset/value-sources.md` isn't released yet, so change its line "A value that isn't set anywhere isn't listed." there.
 
+**A slug that is a number (issue #1736)** — in `internal/pipeline/values.go`. A page's slug is text (`content.SlugText`, #1571), but `contentHook` has the number that the hook returned. Make it text in the same way before its last comparison with the value the template got. Tests: `test/integration/number_slug_source_test.go` (2 fail before the change; the one for front matter is a guard). A throwaway that did this passed them. A `patch` changeset.
+
 ### 4C: `internal/static` — 10 tests + 12 passthrough filtering tests (issue #547)
 **File**: `internal/static/copy.go`
 
@@ -1710,6 +1712,8 @@ A ninth spec compiles both schemas with `santhosh-tekuri/jsonschema/v6` (v6.0.3,
 - **Several forms:** `PluginsConfig.Workers` is `interface{}`; `SitemapConfig` and `TaxonomyConfig` have custom unmarshalers. Their entries need `oneOf`. The test looks for properties inside `oneOf`/`anyOf` branches.
 - **The docs check:** if a key from #1553, #1559 or #1561 isn't on the configuration page yet when this is built, the test names it. I'll have written those docs once each of them merges.
 - A `minor` changeset.
+
+**Empty values (issue #1733)** — in `internal/config/schema.go`, give `title`, `watch[].from` and `passthrough[].from` a pattern that needs a character. Spec: PLAN.md → "JSON Schema for the config and front matter (issue #1548)". Tests: "rejects an empty value that stops the build" in `cmd/schema_test.go` (all 3 fail before the change). A throwaway of the change passed them. No changeset: `alloy schema` is new in v0.13.0.
 
 ### 5D-0: `internal/update` — 30 tests (issue #1071)
 **File**: `internal/update/update.go`
