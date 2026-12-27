@@ -64,6 +64,20 @@ func sendsHeaders(src *config.SourceConfig) bool {
 	return src != nil && len(src.Headers) > 0 && (src.Type == "rest" || src.Type == "graphql")
 }
 
+// headerVariables returns the environment variables that sources send in their
+// headers, with their values as they are now.
+func headerVariables(cfg *config.Config) []fetch.Variable {
+	var variables []fetch.Variable
+	for _, src := range cfg.Sources {
+		if !sendsHeaders(src) {
+			continue
+		}
+		_, used, _ := fetch.ExpandHeaders(src.Headers, os.LookupEnv)
+		variables = append(variables, used...)
+	}
+	return variables
+}
+
 // secretForm is one way the value of a variable can be written in a file.
 type secretForm struct {
 	variable string
@@ -76,15 +90,8 @@ type secretForm struct {
 // path counts too. The error names the files and the variables, and never
 // shows a value. Without such a variable, no file is read.
 func CheckOutput(cfg *config.Config) error {
-	var variables []fetch.Variable
+	variables := headerVariables(cfg)
 	var forms []secretForm
-	for _, src := range cfg.Sources {
-		if !sendsHeaders(src) {
-			continue
-		}
-		_, used, _ := fetch.ExpandHeaders(src.Headers, os.LookupEnv)
-		variables = append(variables, used...)
-	}
 	for _, v := range variables {
 		for _, form := range v.Forms() {
 			forms = append(forms, secretForm{v.Name, []byte(form)})
