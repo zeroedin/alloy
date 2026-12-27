@@ -1664,6 +1664,24 @@ Key points:
 - Collections and taxonomies are per-language: `collections.blog` for English only contains English posts
 - Languages can build in parallel (independent content trees) but initial implementation should be sequential
 
+### 5C-1: `alloy schema` (issue #1548)
+
+`alloy schema config` and `alloy schema front-matter` print JSON Schemas (draft 2020-12) for the installed version. Spec: PLAN.md → "JSON Schema for the config and front matter (issue #1548)". Tests: `cmd/schema_test.go` (8 fail before the change). They cover:
+- `$schema`, `$id` and the title;
+- every config key with an entry and a description (a reflection walk over `config.Config`, by `yaml` tag);
+- `plugins.timeout` and `plugins.workers`;
+- `additionalProperties: false` at the top level and on `plugins`;
+- `x-alloy-experimental` on `ssr` and `structure.components`;
+- every top-level key named in the configuration docs;
+- the front matter fields;
+- an unknown argument.
+
+A ninth spec compiles both schemas with `santhosh-tekuri/jsonschema/v6` (v6.0.3, a test-only dependency already in `go.mod`) and validates the docs site's own config, a typo, and front matter samples. It runs in every `go test`, with no Node. I ran the same steps against a small hand-written schema, and they gave the expected results. No throwaway was tried. Where to look:
+- **Generating:** walk `config.Config` by its `yaml` tags, as the test does. Keep the descriptions, defaults and forms in one Go table keyed by path (or in struct tags), so a new field without a description fails the test. Defaults come from `ApplyDefaults`.
+- **Several forms:** `PluginsConfig.Workers` is `interface{}`; `SitemapConfig` and `TaxonomyConfig` have custom unmarshalers. Their entries need `oneOf`. The test looks for properties inside `oneOf`/`anyOf` branches.
+- **The docs check:** if a key from #1553, #1559 or #1561 isn't on the configuration page yet when this is built, the test names it. I'll have written those docs once each of them merges.
+- A `minor` changeset.
+
 ### 5D-0: `internal/update` — 30 tests (issue #1071)
 **File**: `internal/update/update.go`
 
@@ -1790,6 +1808,8 @@ Production server command (`alloy serve`). Uses `ModePreview` — same pipeline 
    - **A failed build stops the server (PLAN.md → "Error Handling → `alloy serve`")**: when the watcher's `pipeline.Build` returns an error, or a recopy finds an output path conflict, don't set the overlay. Hand the error to the command's main goroutine (for example, over a buffered channel it selects on alongside `sigCh`). Then remove the lockfile (`server.RemoveLockfileIfOwned`), call `srv.Stop()`, and return the error from `RunE`, so `alloy serve` prints it and exits 1. Tests: "alloy serve fails like alloy build" in `test/integration/serve_fails_test.go` (3 red, 2 green guards; it runs the real binary). Docs: in `docs/content/cli/index.md` under `alloy serve`, say a build error stops the server with exit code 1, like `alloy build`. The docs don't mention a custom 404 page, so nothing to remove there. Changeset: `minor`, because a failed rebuild now stops the server.
 9. Block until interrupt.
 10. **Remove server lockfile (issue #1094)**: In the shutdown path (after `<-sigCh`), read the lockfile and only remove if the PID matches the current process: `if info, _ := server.ReadLockfile(cfg.ProjectRoot); info != nil && info.PID == os.Getpid() { server.RemoveLockfile(cfg.ProjectRoot) }`. This PID guard prevents Process A from deleting a lockfile that Process B has since overwritten (cascade scenario, issue #1124).
+
+**Folders added while the server runs (issue #1673)** — do it in `startWatcher` (`cmd/watcher.go`), so `alloy dev` and `alloy serve` get the same events. For a new folder, add its watches first, then send a change for each file in it, and none for the folder itself. A removed or renamed folder can't be read anymore, so the watcher has to remember the files it has seen, and send a removal for each. Spec: PLAN.md → "Folders added while the server runs (issue #1673)". Tests: `test/integration/new_folders_test.go` (all 6 fail before the change). A throwaway that did this passed them. A `patch` changeset.
 
 **Site folders that appear while the server runs (issue #1691)** — do it in `startWatcher` (`cmd/watcher.go`), after #1673: both turn a folder that appears into a change for each file in it. The system reports a new folder only to a watch on its parent. So also watch the parent of each folder in `WatchDirs`, not its subfolders, or the nearest folder above it that exists. Drop the events from there that aren't about a watched folder: `ClassifyChange` calls every other path a content change, so a write to `_site/` or the config file would start a rebuild. The missing-`content/` branch in `BuildIncremental` (`os.IsNotExist` on a wrapped error) never runs: remove it, since the error in the browser is right. Spec: PLAN.md → "Site folders that appear while the server runs (issue #1691)". Tests: `test/integration/watch_created_folders_test.go` (all 5 fail before the change). A throwaway that did this passed them.
 

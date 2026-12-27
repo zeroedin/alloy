@@ -268,8 +268,7 @@ func newDevCommand() *cobra.Command {
 					case server.PassthroughChange:
 						dest, err := server.RecopyPassthroughFile(ev.Path, cfg)
 						if err != nil {
-							log.Printf("warning: passthrough recopy: %v", err)
-							continue
+							continue // passthrough leaves this file out
 						}
 						destPath = filepath.Join(cfg.ProjectRoot, dest)
 					}
@@ -295,7 +294,7 @@ func newDevCommand() *cobra.Command {
 						if clash {
 							continue
 						}
-						if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+						if err := removeCopy(destPath, claimPath); err != nil {
 							log.Printf("warning: recopy remove %s: %v", ev.Path, err)
 						}
 						outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
