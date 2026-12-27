@@ -587,6 +587,15 @@ No throwaway was tried. Where to look:
 - **Lines:** YAML goes through `yaml.Node` (`internal/data/keyorder.go`), which has line numbers. BurntSushi/toml's `MetaData` and `ordered.UnmarshalJSONValue` may not give key positions, so naming only the file is fine for them.
 - A `minor` changeset.
 
+**Never the wrong source (issue #1720)** — mostly in `internal/template/value_paths.go`:
+- `increment` and `decrement` set a variable, like `assign`;
+- `card` and `./card` are the same partial. By itself, `./card` is never traced today;
+- the variable that `with … as` sets wins over an argument with its name. `include` sets a variable named after the partial, also without `with`; `render` doesn't;
+- comments can be nested;
+- `FolderFiles` in `internal/cascade/merge.go` skips a folder named like a data file.
+
+Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/wrong_value_source_test.go` (all 8 fail before the change). A throwaway of these changes passed them and the #1543 specs. A `patch` changeset.
+
 ### 4C: `internal/static` — 10 tests + 12 passthrough filtering tests (issue #547)
 **File**: `internal/static/copy.go`
 

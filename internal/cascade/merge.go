@@ -112,7 +112,8 @@ type FolderFile struct {
 
 // FolderFiles returns each _data.yaml that the page at relPath gets data
 // from, from the content directory down to the page's own folder: the order
-// LoadDirectoryCascade merges them in (issue #1543).
+// LoadDirectoryCascade merges them in (issue #1543). Like it, this skips a
+// folder with that name.
 func FolderFiles(contentDir, relPath string) ([]FolderFile, error) {
 	dirs := []string{contentDir}
 	if parent := filepath.Dir(filepath.FromSlash(relPath)); parent != "." {
@@ -126,6 +127,9 @@ func FolderFiles(contentDir, relPath string) ([]FolderFile, error) {
 	for _, dir := range dirs {
 		for _, name := range slices.Backward(folderDataNames) {
 			path := filepath.Join(dir, name)
+			if info, err := os.Stat(path); err == nil && info.IsDir() {
+				continue
+			}
 			data, _, err := readFolderData(path)
 			if os.IsNotExist(err) {
 				continue
