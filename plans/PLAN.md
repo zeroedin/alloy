@@ -1315,6 +1315,7 @@ Before #1715, the line came first, and a change in between was missed. A `patch`
 - **A new folder:** its files are copied, and those in its folders. The watcher watches them from then on.
 - **A folder moved out or renamed:** the files it had are removed from the output.
 - **Conflicts:** each file is checked as if it was added alone. Only a file with a conflict is left out.
+- **Excluded folders:** a file is left out when `exclude` names a folder it is in, as in a build. This also goes for an edit to a file in a folder that was there at startup. With a glob in `from`, `exclude` is checked against each file's own path only, in a build too, so that does not change.
 
 The system reports only the folder, not the files that were in it already. Before #1673, Alloy tried to copy the folder as a file. That left an empty file with its name in the output, and none of its files.
 

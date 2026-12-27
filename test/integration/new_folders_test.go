@@ -139,8 +139,27 @@ var _ = Describe("A folder added while the server runs (issue #1673)", func() {
 
 			Expect(os.Rename(filepath.Join(root, "static/icons"), filepath.Join(root, "static/images"))).To(Succeed())
 			Eventually(output, 10*time.Second).WithArguments("images/a.txt").Should(Equal("A"))
-			Eventually(output, 10*time.Second).WithArguments("icons/a.txt").Should(BeEmpty(),
+			Eventually(filepath.Join(root, "_site/icons/a.txt"), 10*time.Second).ShouldNot(BeAnExistingFile(),
 				"a build of these files doesn't make /icons/a.txt")
+		})
+
+		// A build leaves out a folder that exclude names, with everything in it.
+		It("leaves out a folder that exclude names ("+command+")", func() {
+			site()
+			write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\npassthrough:\n  - from: vendor\n    to: lib\n    exclude: [private]\n")
+			write("vendor/private/key.txt", "key")
+			start(command)
+			secret := []string{"lib/private/key.txt", "lib/js/private/key.txt", "lib/js/private/deep/key.txt"}
+			Expect(filepath.Join(root, "_site", secret[0])).NotTo(BeAnExistingFile())
+
+			write("vendor/private/key.txt", "edited")
+			add("vendor/js", map[string]string{"a.txt": "A", "private/key.txt": "key", "private/deep/key.txt": "key"})
+			Eventually(output, 10*time.Second).WithArguments("lib/js/a.txt").Should(Equal("A"))
+			write("vendor/last.txt", "last")
+			Eventually(output, 10*time.Second).WithArguments("lib/last.txt").Should(Equal("last"))
+			for _, rel := range secret {
+				Expect(filepath.Join(root, "_site", rel)).NotTo(BeAnExistingFile(), "a build of these files doesn't make /"+rel)
+			}
 		})
 	}
 
