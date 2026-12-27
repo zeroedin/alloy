@@ -34,11 +34,10 @@ func FailingPaths(src, includesDir string, err *Error, vars map[string]interface
 	if err.Line == 0 || errors.As(err, &syntax) {
 		return nil
 	}
-	s := &pathScan{includesDir: includesDir, known: map[string]map[string]bool{}, assigned: map[string]bool{}, lists: map[string]bool{}}
+	s := &pathScan{includesDir: includesDir, known: map[string]map[string]bool{}, assigned: map[string]bool{}, vars: vars}
 	known := make(map[string]bool, len(vars))
-	for root, value := range vars {
+	for root := range vars {
 		known[root] = true
-		_, s.lists[root] = liquid.SliceItems(value)
 	}
 	s.visit("", src, known)
 
@@ -82,7 +81,7 @@ type pathScan struct {
 	includesDir string
 	known       map[string]map[string]bool // by the partial's file; "" is the template itself
 	assigned    map[string]bool            // set by an assign, capture, increment or decrement in any of them
-	lists       map[string]bool            // the variables that hold a list
+	vars        map[string]interface{}     // the variables the build gave
 	dynamic     bool                       // a partial's name isn't in the template
 }
 
@@ -127,7 +126,7 @@ var (
 	// what comes after it.
 	partialUse = regexp.MustCompile(`(?s)^\s*(?:'([^']*)'|"([^"]*)")(.*)$`)
 	// partialObject is the with x as y, or for x as y, after the name.
-	partialObject = regexp.MustCompile(`^(?:\s+(?:with|for)\s+(` + liquid.QuotedFragment.String() + `))?(?:\s+as\s+([\w-]+))?`)
+	partialObject = regexp.MustCompile(`^(?:\s+(with|for)\s+(` + liquid.QuotedFragment.String() + `))?(?:\s+as\s+([\w-]+))?`)
 	// partialArgument is one name: value.
 	partialArgument = regexp.MustCompile(`([\w-]+)\s*:\s*("[^"]*"|'[^']*'|[^\s,]+)`)
 )
@@ -136,10 +135,11 @@ var (
 // or include, uses with args where known are. An include sees them all; a
 // render sees only what it's given.
 //
-// The object in {% render 'card' with x as y %} wins over an argument y. An
-// include always sets one: without a with or for, it's the variable named
-// like the partial, which is empty when there's none (issue #1720). It uses
-// a list item by item, so in the partial y isn't the list.
+// The object in {% render 'card' with x as y %} wins over an argument y,
+// unless x is empty. An include always sets one: without a with or for, it's
+// the variable named like the partial, which is empty when there's none (issue
+// #1720). An include, and a render with for, use a list item by item, so in
+// the partial y isn't the list.
 func (s *pathScan) knownIn(partial, tag, args string, known map[string]bool) map[string]bool {
 	in := map[string]bool{}
 	if tag == "include" {
@@ -152,22 +152,25 @@ func (s *pathScan) knownIn(partial, tag, args string, known map[string]bool) map
 			delete(in, name)
 		}
 	}
-	for _, m := range partialArgument.FindAllStringSubmatch(args, -1) {
-		set(m[1], m[2])
-	}
 	m := partialObject.FindStringSubmatch(args)
-	object, name := m[1], m[2]
+	byItem, object, name := m[1] == "for" || tag == "include", m[2], m[3]
 	if name == "" {
 		name = partial[strings.LastIndex(partial, "/")+1:]
 	}
 	if object == "" && tag == "include" {
 		object = partial
 	}
-	if object != "" {
-		set(name, object)
-		if s.lists[object] {
-			delete(in, name)
-		}
+	argument := false // name is an argument too
+	for _, m := range partialArgument.FindAllStringSubmatch(args, -1) {
+		set(m[1], m[2])
+		argument = argument || m[1] == name
+	}
+	if object == "" || argument && tag == "render" && object == name && s.vars[object] == nil {
+		return in
+	}
+	set(name, object)
+	if _, list := liquid.SliceItems(s.vars[object]); list && byItem {
+		delete(in, name)
 	}
 	return in
 }
