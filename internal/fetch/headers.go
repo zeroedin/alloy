@@ -121,13 +121,29 @@ func (v Variable) Forms() []string {
 	return forms
 }
 
+// replyError is the error of a reply that can't be parsed. err quotes a few
+// characters of it, which can be a part of a variable's value (issue #1777).
+type replyError struct {
+	reply []byte
+	err   error
+}
+
+func (e *replyError) Error() string { return e.err.Error() }
+
+func (e *replyError) Unwrap() error { return e.err }
+
 // Redact returns err with ${NAME} for each variable's value in its message,
 // such as in one the service sent. An error without any is returned as is.
 func Redact(err error, variables []Variable) error {
 	if err == nil {
 		return nil
 	}
-	msg := RedactText(err.Error(), variables)
+	msg := err.Error()
+	var bad *replyError
+	if errors.As(err, &bad) && RedactText(string(bad.reply), variables) != string(bad.reply) {
+		msg = strings.Replace(msg, bad.Error(), "the reply has a value from the source's headers, so it isn't quoted here", 1)
+	}
+	msg = RedactText(msg, variables)
 	if msg == err.Error() {
 		return err
 	}
