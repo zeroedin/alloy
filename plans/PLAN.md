@@ -683,6 +683,10 @@ pagination:
 
 The user can change the segment word (`path: "p"` → `/articles/p/2/`, `path: "seite"` → `/articles/seite/2/`). First page always outputs at the base permalink with no segment.
 
+**A permalink from the item alone (issue #1675).** With `perPage: 1`, the whole permalink can come from the item: `permalink: "{{ product.url }}"`. Each page is at its item's URL. An item without one stops the build: `template permalink "{{ product.url }}" rendered to empty string for products.md`. The source page itself isn't written, so its own URL doesn't count.
+
+Before #1675, such a permalink always stopped the build. A `patch` changeset.
+
 **Outputs and aliases (issue #1669).** The pages that pagination makes get these from their source:
 
 - `outputs`: each page is written in every format, next to its HTML: `/articles/index.json`, `/articles/page/2/index.json`.
@@ -1154,6 +1158,8 @@ A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on
 - Cache survives process restarts
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
+
+**A source with no settings (issue #1670).** `posts:` with nothing after it means the same as `posts: {}`. It has no `type`, so the build stops: `source "posts": unknown type "": use rest, graphql or plugin`. Before #1670, it crashed the build. A `patch` changeset.
 
 **Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
 
