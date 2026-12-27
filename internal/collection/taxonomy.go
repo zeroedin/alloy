@@ -8,6 +8,7 @@ import (
 
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/permalink"
 )
 
 // TaxonomyCollection represents a taxonomy with its terms and pages.
@@ -66,6 +67,8 @@ func BuildTaxonomies(pages []*content.Page, taxonomyCfg map[string]*config.Taxon
 }
 
 // GenerateTaxonomyPages creates the virtual index and term pages for a taxonomy.
+// Their URLs are clean, except one that leaves the output directory: that one
+// stops the build before it uses these pages (issue #1773).
 func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyConfig) []*content.Page {
 	if !cfg.ShouldRender() {
 		return nil
@@ -81,7 +84,7 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 	}
 
 	// Index page at /<taxonomy-name>/
-	indexURL := "/" + taxonomy.Name + "/"
+	indexURL, _ := permalink.Clean("/" + taxonomy.Name + "/")
 	// Each taxonomy page has its slug, the one its URL uses, so lists of
 	// pages have it too (issue #1569).
 	indexPage := &content.Page{
@@ -100,7 +103,7 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 	// Per-term pages
 	for term, termPages := range taxonomy.Terms {
 		termSlug := slugify(term)
-		termURL := strings.ReplaceAll(permalinkPattern, ":slug", termSlug)
+		termURL, _ := permalink.Clean(strings.ReplaceAll(permalinkPattern, ":slug", termSlug))
 
 		termPage := &content.Page{
 			URL:  termURL,
@@ -170,10 +173,11 @@ func BuildTaxonomyPageContext(taxonomy *TaxonomyCollection, term string) *Taxono
 		// Index page: provide all terms
 		var terms []TaxonomyTerm
 		for termName, termPages := range taxonomy.Terms {
+			termURL, _ := permalink.Clean("/" + taxonomy.Name + "/" + slugify(termName) + "/")
 			terms = append(terms, TaxonomyTerm{
 				Name:  termName,
 				Slug:  slugify(termName),
-				URL:   "/" + taxonomy.Name + "/" + slugify(termName) + "/",
+				URL:   termURL,
 				Pages: termPages,
 			})
 		}

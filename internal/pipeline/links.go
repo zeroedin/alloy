@@ -244,7 +244,9 @@ func draftOutputs(pages []*content.Page, ps *PipelineState, layoutsDir string, p
 		// source page has no URL (issue #1675).
 		aliases, _ := permalink.ResolveAliases(page)
 		for _, alias := range aliases {
-			outputs[output.ComputeOutputPath(alias)] = true
+			if alias, err := permalink.Clean(alias); err == nil {
+				outputs[output.ComputeOutputPath(alias)] = true
+			}
 		}
 		if url != "" && pageHasNonHTMLOutput(page) {
 			page.URL = url
