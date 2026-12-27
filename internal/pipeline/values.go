@@ -100,6 +100,9 @@ type readValue struct {
 	keys  []interface{} // where the value is: page.tags.first is at tags, 0
 	value interface{}
 	set   bool // false when there's no such value
+	// workedOut is true for something a template works out from value, such as
+	// its size.
+	workedOut bool
 }
 
 // readPath reads path among vars as a template does. ok is false when it
@@ -113,7 +116,7 @@ func readPath(path tmpl.ValuePath, vars map[string]interface{}) (v readValue, ok
 	for _, key := range path.Keys {
 		if nested, isPath := key.(tmpl.ValuePath); isPath {
 			index, ok := readPath(nested, vars)
-			if !ok {
+			if !ok || index.workedOut {
 				return v, false
 			}
 			key = index.value
@@ -134,7 +137,7 @@ func readPath(path tmpl.ValuePath, vars map[string]interface{}) (v readValue, ok
 			return v, true
 		}
 		if childKey == nil {
-			inside = false
+			inside, v.workedOut = false, true
 			continue
 		}
 		v.keys, v.value = append(v.keys, childKey), child
@@ -303,11 +306,9 @@ func (t *valueTracer) data(keys []interface{}, value interface{}, inPage bool) [
 			by = &builderr.Value{Plugin: file, Hook: string(plugin.OnDataFetched)}
 		}
 		fetched = found()
-		if fetched != nil && inPage {
-			return fetched
-		}
 	}
-	if ps.Hooks.HasHooks(plugin.OnAfterValidation) {
+	// The pages get their data before onAfterValidation.
+	if !inPage && ps.Hooks.HasHooks(plugin.OnAfterValidation) {
 		files, ran := ps.Hooks.FilesFor(plugin.OnAfterValidation), 0
 		err := ps.Hooks.RunEachWithTimeout(plugin.OnAfterValidation,
 			func(int, *plugin.HookScope) interface{} { return afterValidationPayload(ps.OutputClaims, siteData) },

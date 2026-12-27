@@ -21,5 +21,6 @@ The same goes for:
 - a partial used by two names, such as `card` and `./card`, with different values
 - a loop over `page` with an `{% endfor %}` inside nested comments
 - `{% include 'cards/page' %}`: Liquid sets a variable named after the partial, so `page` is empty there
+- a key in brackets that Liquid works out from a text, such as `site.data.groups[page.key.first]`: it named the entry for the whole `page.key`
 
-The error also names the right file in more cases: in a partial used only as `./card`, in one used as `{% render 'card' with page as page %}`, and for a value from `_data.yaml` when there's a folder named `_data.yml` next to it.
+The error also names the right file in more cases: in a partial used only as `./card`, in one used as `{% render 'card' with page as page %}`, and for a value from `_data.yaml` when there's a folder named `_data.yml` next to it. For a value in a page's data, it no longer names an `onAfterValidation` hook that sets the same value: pages get their data before that hook runs.
