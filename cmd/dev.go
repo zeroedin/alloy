@@ -498,11 +498,19 @@ func newDevCommand() *cobra.Command {
 						var claimErrs []server.BuildError
 						check.rebuilt(incrResult)
 						if incrResult != nil {
+							claimsBefore := outputClaims
 							if incrResult.OutputClaims != nil {
 								outputClaims = incrResult.OutputClaims
 							}
 							if incrResult.CopyOrigins != nil {
 								copyOrigins = incrResult.CopyOrigins
+							}
+							for claimPath, source := range copiesToRestore(claimsBefore, outputClaims, copyOrigins) {
+								srcPath := filepath.FromSlash(source)
+								if !filepath.IsAbs(srcPath) {
+									srcPath = filepath.Join(cfg.ProjectRoot, srcPath)
+								}
+								copyBlocked(srcPath, filepath.Join(outputDir, filepath.FromSlash(claimPath)))
 							}
 							for _, e := range incrResult.Errors {
 								if e == nil {
@@ -756,6 +764,24 @@ func unreportedConflicts(still []blockedCopy) []server.BuildError {
 // rebuild has no file.
 func isCopyConflict(e server.BuildError) bool {
 	return e.Stage == conflictStage && e.FilePath != ""
+}
+
+// copiesToRestore returns the copied files, by output path, that a rebuild
+// ended a conflict of: more than one claim names the path in before, and only
+// the file's in now. The path still has what the other source wrote there, such
+// as a page (issue #1783).
+func copiesToRestore(before, now []validation.OutputPathEntry, origins map[string]string) map[string]string {
+	claims := make(map[string]int, len(before))
+	for _, c := range before {
+		claims[c.Path]++
+	}
+	restore := map[string]string{}
+	for path, n := range claims {
+		if source, copied := origins[path]; copied && n > 1 && claimCount(now, path) == 1 {
+			restore[path] = source
+		}
+	}
+	return restore
 }
 
 // claimCount returns how many claims name relPath.
