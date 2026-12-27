@@ -24,6 +24,7 @@ type Page struct {
 	URL    string
 	Source string // the file to edit to change it
 	Links  []unique.Handle[Link]
+	Alias  bool // URL is an alias, and Links only those that lead elsewhere from it
 }
 
 // Site is where the site is served, from its baseURL.

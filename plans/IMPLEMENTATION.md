@@ -1040,6 +1040,7 @@ The method must nil `RenderedBody`, clear `renderedStr` (so `HTML()` returns `""
 - Steps 5-9 happen before rendering (step 11) so templates can access `page.url`, `collections.*`, filters, etc.
 - **Early validation (issue #690)**: Steps 9a-9b (permalink/alias validation, conflict detection) run after all permalink data is finalized (step 6) and after `onPagesReady` injects virtual pages, but before any rendering work. This ensures authoring errors fail fast without wasting render time. The validation code is the same — only its position in the pipeline changes.
 
+- **Paths from `addOutputs` (issue #1729)**: clean each path where `build.go` reads `addOutputs`, so `./feed.json` and `/feed.json` become `feed.json`. The conflict check, the broken link check and `onAfterValidation` then all get the same path. Spec: PLAN.md → `onBeforeValidation`. Tests: `test/integration/add_outputs_paths_test.go` (3 fail before the change, 3 guard it). A throwaway of the change passed them. A `patch` changeset.
 - **Copy sources in conflict detection (issue #1238)**: `outputEntries` in `build.go` is built from pages, per-format outputs, aliases, taxonomy pages, and plugin `addOutputs`. Four file-copy sources — `static/`, `assets/`, resolved passthrough, and content-colocated files — never reach it, so collisions between them resolve silently by write order. The spec (PLAN.md §Pre-Build Validation) now lists all eleven sources with their error labels.
 
   **Ordering problem to solve first.** Conflict detection runs at `build.go:574`, before rendering. The copy sources are enumerated much later, at `build.go:994-1020`, during the copy stage. The walks therefore have to move earlier, or — better — be computed once into a shared structure that both detection and the copy stage consume, so the directory trees are walked once per build rather than twice. Whichever shape is chosen, detection must still run before any file is written; a conflicting build must leave no partial output.
@@ -1506,6 +1507,8 @@ No throwaway was tried. Where to look:
 - A `minor` changeset.
 
 **A link to a file with a slash at the end (issue #1719)** — `linkOutput` in `internal/pipeline/links.go` takes a link that ends in `/` only as a folder. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/link_check_gaps_test.go` (1 fails before the change, 1 guards it). A throwaway of the change passed them and the #1561 specs. A `patch` changeset.
+
+**Relative links on an alias (issue #1728)** — in `internal/pipeline/links.go`: `readLinks` also resolves a page's links from each alias's URL, and keeps those with another target than from the page. `linkedPages` lists them under the alias's URL and keeps them through `alloy dev` rebuilds, as it does a page's own. `addLinkedFrom` leaves them out. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/alias_links_test.go` (1 fails before the change, 1 guards it). A throwaway of the change passed them and the #1561 specs. A `patch` changeset.
 
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
