@@ -396,11 +396,7 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 		}
 		return nil
 	}
-	set, ok := valueAt(page.FrontMatter, keys)
-	if keys[0] == "slug" {
-		set = content.SlugText(set)
-	}
-	if !ok || !sameValue(set, value) {
+	if set, ok := pageDataAt(page, keys); !ok || !sameValue(set, value) {
 		return nil // Alloy worked it out, such as page.url
 	}
 	if fromFile {
@@ -430,6 +426,16 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 		return t.contentHook(keys, value)
 	}
 	return nil
+}
+
+// pageDataAt returns the value keys lead to in page's data, as a template gets
+// it: a slug that is a number is text there (issue #1736).
+func pageDataAt(page *content.Page, keys []interface{}) (interface{}, bool) {
+	v, ok := valueAt(page.FrontMatter, keys)
+	if len(keys) == 1 && keys[0] == "slug" {
+		v = content.SlugText(v)
+	}
+	return v, ok
 }
 
 // readFile reads the page's file again into own and raw. It reports whether
@@ -621,7 +627,7 @@ func (t *valueTracer) contentHook(keys []interface{}, value interface{}) []build
 	if by == nil {
 		return added
 	}
-	if v, ok := valueAt(page.FrontMatter, keys); !ok || !sameValue(v, value) {
+	if v, ok := pageDataAt(&page, keys); !ok || !sameValue(v, value) {
 		return nil
 	}
 	return []builderr.Value{*by}
