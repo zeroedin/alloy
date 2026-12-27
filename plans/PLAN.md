@@ -1987,6 +1987,7 @@ A page's data is merged from global data files, each folder's `_data.yaml`, its 
   A value a hook set reads `page.count was set by plugins/zero.js in onContentLoaded`.
 - **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
 - **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
+- **A slug that is a number (issue #1736):** `page.slug` is always text, so the number `123` from a hook counts as the same value as the text that the template gets.
 
 Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
 

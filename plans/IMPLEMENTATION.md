@@ -584,6 +584,8 @@ No throwaway was tried. Where to look:
 - **Lines:** YAML goes through `yaml.Node` (`internal/data/keyorder.go`), which has line numbers. BurntSushi/toml's `MetaData` and `ordered.UnmarshalJSONValue` may not give key positions, so naming only the file is fine for them.
 - A `minor` changeset.
 
+**A slug that is a number (issue #1736)** — in `internal/pipeline/values.go`. A page's slug is text (`content.SlugText`, #1571), but `contentHook` has the number that the hook returned. Make it text in the same way before its last comparison with the value the template got. Tests: `test/integration/number_slug_source_test.go` (2 fail before the change; the one for front matter is a guard). A throwaway that did this passed them. A `patch` changeset.
+
 ### 4C: `internal/static` — 10 tests + 12 passthrough filtering tests (issue #547)
 **File**: `internal/static/copy.go`
 
