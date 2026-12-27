@@ -69,8 +69,11 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 	}
 	staticLabel := SourceDirLabel(src.ProjectRoot, src.StaticDir)
 	for _, f := range staticFiles {
-		label := joinLabel(staticLabel, f.Rel)
-		claims = append(claims, CopyClaim{Path: f.Rel, Label: label, Origin: label})
+		claims = append(claims, CopyClaim{
+			Path:   f.Rel,
+			Label:  joinLabel(staticLabel, f.Rel),
+			Origin: originPath(src.ProjectRoot, f.Src),
+		})
 	}
 
 	assetFiles, err := static.PlanWalk(src.AssetsDir)
@@ -79,8 +82,11 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 	}
 	assetLabel := SourceDirLabel(src.ProjectRoot, src.AssetsDir)
 	for _, f := range assetFiles {
-		label := joinLabel(assetLabel, f.Rel)
-		claims = append(claims, CopyClaim{Path: f.Rel, Label: label, Origin: label})
+		claims = append(claims, CopyClaim{
+			Path:   f.Rel,
+			Label:  joinLabel(assetLabel, f.Rel),
+			Origin: originPath(src.ProjectRoot, f.Src),
+		})
 	}
 
 	mappings := static.FilterManagedMappings(src.Passthrough, src.ProjectRoot, src.ManagedDirs)

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,65 +97,72 @@ func WatchDirs(cfg *config.Config) []string {
 }
 
 // ClassifyChange determines the ChangeType for a modified file path
-// based on which watched directory it falls under.
+// based on which watched directory it falls under. How that directory is
+// written doesn't matter: vendor, vendor/, ./vendor and ../vendor all count
+// (issue #1782).
 func ClassifyChange(path string, cfg *config.Config) ChangeType {
-	contentDir := structureDir(cfg.Structure.Content, "content")
-	layoutsDir := structureDir(cfg.Structure.Layouts, "layouts")
-	dataDir := structureDir(cfg.Structure.Data, "data")
-	assetsDir := structureDir(cfg.Structure.Assets, "assets")
-	staticDir := structureDir(cfg.Structure.Static, "static")
-	pluginsDir := structureDir(cfg.Structure.Plugins, "plugins")
-
-	switch {
-	case hasPathPrefix(path, contentDir):
-		return ContentChange
-	case hasPathPrefix(path, layoutsDir):
-		return LayoutChange
-	case hasPathPrefix(path, dataDir):
-		return DataChange
-	case hasPathPrefix(path, assetsDir):
-		return AssetChange
-	case hasPathPrefix(path, staticDir):
-		return StaticChange
-	case hasPathPrefix(path, structureDir(cfg.Structure.Components, "components")):
-		return ComponentChange
-	case hasPathPrefix(path, pluginsDir):
-		return PluginChange
-	default:
-		for _, w := range cfg.Watch {
-			dir := strings.TrimRight(w.From, "/\\")
-			if static.ContainsGlobChars(dir) {
-				dir = static.GlobRoot(dir)
-			}
-			if hasPathPrefix(path, dir) {
-				switch w.Type {
-				case "content":
-					return ContentChange
-				case "layout":
-					return LayoutChange
-				case "data":
-					return DataChange
-				default:
-					continue
-				}
-			}
-		}
-		for _, pt := range cfg.Passthrough {
-			dir := pt.From
-			if static.ContainsGlobChars(dir) {
-				dir = static.GlobRoot(dir)
-			}
-			if hasPathPrefix(path, dir) {
-				return PassthroughChange
-			}
-		}
-		return ContentChange
+	isIn := func(dir string) bool {
+		_, ok := relIn(path, dir, cfg.ProjectRoot)
+		return ok
 	}
+	// A structure folder can be the project's own. The others are in it, so
+	// it doesn't count.
+	isInStructure := func(configured, fallback string) bool {
+		dir := structureDir(configured, fallback)
+		return isIn(dir) && resolve(dir, cfg.ProjectRoot) != resolve(".", cfg.ProjectRoot)
+	}
+	switch {
+	case isInStructure(cfg.Structure.Content, "content"):
+		return ContentChange
+	case isInStructure(cfg.Structure.Layouts, "layouts"):
+		return LayoutChange
+	case isInStructure(cfg.Structure.Data, "data"):
+		return DataChange
+	case isInStructure(cfg.Structure.Assets, "assets"):
+		return AssetChange
+	case isInStructure(cfg.Structure.Static, "static"):
+		return StaticChange
+	case isInStructure(cfg.Structure.Components, "components"):
+		return ComponentChange
+	case isInStructure(cfg.Structure.Plugins, "plugins"):
+		return PluginChange
+	}
+	for _, w := range cfg.Watch {
+		if !isIn(static.GlobRoot(w.From)) {
+			continue
+		}
+		switch w.Type {
+		case "content":
+			return ContentChange
+		case "layout":
+			return LayoutChange
+		case "data":
+			return DataChange
+		}
+	}
+	for _, pt := range cfg.Passthrough {
+		if isIn(static.GlobRoot(pt.From)) {
+			return PassthroughChange
+		}
+	}
+	return ContentChange
 }
 
-// hasPathPrefix checks if a file path is under the given directory.
-func hasPathPrefix(path, dir string) bool {
-	return strings.HasPrefix(path, dir+"/") || strings.HasPrefix(path, dir+"\\")
+// relIn returns path as seen from dir, "." for dir itself, and whether it's in
+// there. Both are from the project's folder, unless they're absolute.
+func relIn(path, dir, projectRoot string) (string, bool) {
+	rel, err := filepath.Rel(resolve(dir, projectRoot), resolve(path, projectRoot))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
+func resolve(path, projectRoot string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(projectRoot, path)
 }
 
 // RebuildScopeForChangeType returns the rebuild scope for a given change type.
@@ -169,51 +175,62 @@ func RebuildScopeForChangeType(ct ChangeType) RebuildScope {
 	}
 }
 
-// RecopyPassthroughFile computes the output path for a changed passthrough
-// file, from the first entry that takes it.
-func RecopyPassthroughFile(path string, cfg *config.Config) (string, error) {
-	outputs := PassthroughOutputs(path, cfg)
-	if len(outputs) == 0 {
-		return "", fmt.Errorf("no passthrough entry takes %q", path)
+// CopyOutputs returns each output path that a build copies the file at path to:
+// one for a file in static/ or assets/, and those of PassthroughOutputs.
+func CopyOutputs(path string, cfg *config.Config) []string {
+	var outputs []string
+	for _, dir := range []string{
+		structureDir(cfg.Structure.Assets, "assets"),
+		structureDir(cfg.Structure.Static, "static"),
+	} {
+		if rel, ok := relIn(path, dir, cfg.ProjectRoot); ok && rel != "." {
+			outputs = append(outputs, filepath.Join(OutputDir(cfg), rel))
+		}
 	}
-	return outputs[0], nil
+	return append(outputs, PassthroughOutputs(path, cfg)...)
 }
 
 // PassthroughOutputs returns the output path of a changed passthrough file for
 // each entry that takes it, as in a build (issue #1761). Two entries can give
 // the same path: it's there once.
 func PassthroughOutputs(path string, cfg *config.Config) []string {
-	outputDir := cfg.Build.Output
-	if outputDir == "" {
-		outputDir = "_site"
-	}
 	var outputs []string
-	for _, pt := range cfg.Passthrough {
+	for _, pt := range static.FilterManagedMappings(cfg.Passthrough, cfg.ProjectRoot, static.ManagedDirs(cfg)) {
 		rel, ok := passthroughRel(path, pt, cfg.ProjectRoot)
 		if !ok {
 			continue
 		}
-		if output := filepath.Join(outputDir, pt.To, rel); !slices.Contains(outputs, output) {
+		if output := filepath.Join(OutputDir(cfg), pt.To, rel); !slices.Contains(outputs, output) {
 			outputs = append(outputs, output)
 		}
 	}
 	return outputs
 }
 
+// OutputDir returns the output directory as the config has it.
+func OutputDir(cfg *config.Config) string {
+	if cfg.Build.Output == "" {
+		return "_site"
+	}
+	return cfg.Build.Output
+}
+
+// UnwatchedDirs returns the folders that Alloy writes to: the output directory
+// and .alloy. A passthrough entry can have them in its "from", such as "." or
+// "*.txt". A change in them would start a rebuild, which writes them again
+// (issue #1782).
+func UnwatchedDirs(cfg *config.Config) []string {
+	return []string{OutputDir(cfg), ".alloy"}
+}
+
 // passthroughRel returns where the file at path goes in the "to" of a
 // passthrough entry, and whether the entry takes it. A build stops on a
 // pattern that isn't valid; here, its entry takes no file.
 func passthroughRel(path string, pt config.PassthroughMapping, projectRoot string) (string, bool) {
-	resolve := func(p string) string {
-		if filepath.IsAbs(p) {
-			return filepath.Clean(p)
-		}
-		return filepath.Join(projectRoot, p)
-	}
 	// Without a pattern in "from", its root is all of it.
-	from, root := resolve(pt.From), resolve(static.GlobRoot(pt.From))
-	rel, err := filepath.Rel(root, resolve(path))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	from, root := resolve(pt.From, projectRoot), resolve(static.GlobRoot(pt.From), projectRoot)
+	rel, ok := relIn(path, root, projectRoot)
+	if !ok {
 		return "", false
 	}
 

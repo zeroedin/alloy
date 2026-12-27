@@ -163,28 +163,8 @@ func newServeCommand() *cobra.Command {
 					switch ev.ChangeType {
 					case server.ContentChange, server.LayoutChange, server.DataChange, server.ComponentChange, server.PluginChange:
 						needsRebuild = true
-					case server.AssetChange, server.StaticChange:
+					case server.AssetChange, server.StaticChange, server.PassthroughChange:
 						outputClaims = copyChangedFileToOutput(ev, cfg, outputClaims, copyOrigins, &blocked)
-					case server.PassthroughChange:
-						for _, dest := range server.PassthroughOutputs(ev.Path, cfg) {
-							srcPath := ev.Path
-							// Claims are keyed by the path inside the output
-							// folder, but dest starts with that folder.
-							outputDir := cfg.Build.Output
-							if outputDir == "" {
-								outputDir = "_site"
-							}
-							destRel, relErr := filepath.Rel(outputDir, dest)
-							if relErr != nil {
-								log.Printf("warning: passthrough recopy: %v", relErr)
-								continue
-							}
-							if cfg.ProjectRoot != "" {
-								srcPath = filepath.Join(cfg.ProjectRoot, ev.Path)
-								dest = filepath.Join(cfg.ProjectRoot, dest)
-							}
-							outputClaims = applyRecopy(ev, srcPath, dest, destRel, cfg, outputClaims, copyOrigins, &blocked)
-						}
 					}
 				}
 				// Only the conflicts still there once the whole batch is
@@ -298,45 +278,28 @@ func newServeCommand() *cobra.Command {
 	return cmd
 }
 
+// copyChangedFileToOutput copies or removes a changed file everywhere a build
+// copies it to.
 func copyChangedFileToOutput(ev server.ChangeEvent, cfg *config.Config, claims []validation.OutputPathEntry, origins map[string]string, blocked *[]blockedCopy) []validation.OutputPathEntry {
-	relPath := ev.Path
-	outputDir := cfg.Build.Output
-	if outputDir == "" {
-		outputDir = "_site"
-	}
-
-	changeType := server.ClassifyChange(relPath, cfg)
-	var sourceDir string
-	switch changeType {
-	case server.StaticChange:
-		sourceDir = cfg.Structure.Static
-		if sourceDir == "" {
-			sourceDir = "static"
+	for _, dest := range server.CopyOutputs(ev.Path, cfg) {
+		dest = inProject(cfg, dest)
+		// Claims are keyed by the path inside the output folder.
+		destRel, err := filepath.Rel(inProject(cfg, server.OutputDir(cfg)), dest)
+		if err != nil {
+			log.Printf("warning: recopy %s: %v", ev.Path, err)
+			continue
 		}
-	case server.AssetChange:
-		sourceDir = cfg.Structure.Assets
-		if sourceDir == "" {
-			sourceDir = "assets"
-		}
-	default:
-		return claims
+		claims = applyRecopy(ev, inProject(cfg, ev.Path), dest, destRel, cfg, claims, origins, blocked)
 	}
+	return claims
+}
 
-	destRel, err := filepath.Rel(sourceDir, relPath)
-	if err != nil {
-		log.Printf("warning: computing relative path for %s: %v", relPath, err)
-		return claims
+// inProject returns path in the project's folder, and an absolute one as it is.
+func inProject(cfg *config.Config, path string) string {
+	if filepath.IsAbs(path) {
+		return path
 	}
-
-	srcPath := relPath
-	if cfg.ProjectRoot != "" {
-		srcPath = filepath.Join(cfg.ProjectRoot, relPath)
-	}
-	destPath := filepath.Join(outputDir, destRel)
-	if cfg.ProjectRoot != "" {
-		destPath = filepath.Join(cfg.ProjectRoot, destPath)
-	}
-	return applyRecopy(ev, srcPath, destPath, destRel, cfg, claims, origins, blocked)
+	return filepath.Join(cfg.ProjectRoot, path)
 }
 
 // applyRecopy performs one watcher-driven copy or removal, subject to output

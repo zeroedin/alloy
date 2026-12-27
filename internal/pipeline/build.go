@@ -691,7 +691,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		AssetsDir:           assetsDir,
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
-		ManagedDirs:         managedPassthroughDirs(cfg),
+		ManagedDirs:         static.ManagedDirs(cfg),
 		ContentPassthroughs: contentPassthroughs,
 	})
 	if err != nil {
@@ -802,16 +802,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			return nil, fmt.Errorf("processing asset files: %w", err)
 		}
 		if len(cfg.Passthrough) > 0 {
-			managedDirs := []string{
-				cfg.Structure.Content,
-				cfg.Structure.Layouts,
-				cfg.Structure.Assets,
-				cfg.Structure.Static,
-				cfg.Structure.Data,
-				cfg.Structure.Plugins,
-				".alloy",
-			}
-			if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, managedDirs); err != nil {
+			if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, static.ManagedDirs(cfg)); err != nil {
 				return nil, fmt.Errorf("copying passthrough files: %w", err)
 			}
 		}
@@ -1139,7 +1130,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		return nil, fmt.Errorf("processing asset files: %w", err)
 	}
 	if len(cfg.Passthrough) > 0 {
-		if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, managedPassthroughDirs(cfg)); err != nil {
+		if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, static.ManagedDirs(cfg)); err != nil {
 			reportEndStage(reporter)
 			return nil, fmt.Errorf("copying passthrough files: %w", err)
 		}
@@ -1663,22 +1654,6 @@ func extractAssetContent(result interface{}) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// managedPassthroughDirs lists the directories Alloy manages itself. A
-// passthrough whose source resolves inside one of these is skipped rather than
-// copied, so both the copy stage and output path claim collection must apply
-// the same list or a skipped mapping gets reported as conflicting.
-func managedPassthroughDirs(cfg *config.Config) []string {
-	return []string{
-		cfg.Structure.Content,
-		cfg.Structure.Layouts,
-		cfg.Structure.Assets,
-		cfg.Structure.Static,
-		cfg.Structure.Data,
-		cfg.Structure.Plugins,
-		".alloy",
-	}
 }
 
 // formatConflicts renders every output path conflict with every source that
