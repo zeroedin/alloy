@@ -121,6 +121,37 @@ permalink: "/team/{{ member.slug }}/"
 
 Given `data/team.yaml` with 20 entries, this produces 20 pages at `/team/alice/`, `/team/bob/`, and so on. No individual content files needed.
 
+### URLs from the data
+
+The whole `permalink` can come from the item, for example when your data already has a URL for each product:
+
+```yaml
+# data/products.yaml
+- name: Shoes
+  url: /shoes/
+- name: Red hats
+  url: /hats/red/
+```
+
+```yaml
+# content/products.md
+---
+pagination:
+  data: site.data.products
+  as: product
+title: "{{ product.name }}"
+permalink: "{{ product.url }}"
+---
+```
+
+Alloy writes `_site/shoes/index.html` and `_site/hats/red/index.html`. An item without a URL stops the build:
+
+```text
+Error: pagination for products.md: item 3: template permalink "{{ product.url }}" rendered to empty string for products.md
+  file:   content/products.md
+  page:   content/products.md
+```
+
 ### Data sources
 
 The `data` field accepts a dot-path reference to any available data:
