@@ -38,6 +38,46 @@ var _ = Describe("Output Writer", func() {
 		})
 	})
 
+	// ── The last guard (issue #1773) ──────────────────────────────────
+
+	// The build checks every URL before it writes. These two write the files,
+	// so they refuse what a check missed.
+	Describe("Paths outside the output directory (issue #1773)", func() {
+		writers := map[string]func(dir, rel string) error{
+			"WriteFile": func(dir, rel string) error { return output.WriteFile(dir, rel, []byte("x")) },
+			"WriteFileCached": func(dir, rel string) error {
+				return output.WriteFileCached(dir, rel, []byte("x"), output.NewDirectoryCache())
+			},
+		}
+
+		DescribeTable("are refused", func(rel string) {
+			for name, write := range writers {
+				top := GinkgoT().TempDir()
+				dir := filepath.Join(top, "a", "_site")
+				Expect(write(dir, rel)).To(HaveOccurred(), name)
+				Expect(os.ReadDir(top)).To(BeEmpty(), "%s may not even make a folder", name)
+			}
+		},
+			Entry("one folder up", "../out/index.html"),
+			Entry("with a slash first", "/../out/index.html"),
+			Entry("with a folder first", "x/../../out/index.html"),
+			Entry("a folder that starts like the output directory", "../_site-old/index.html"),
+		)
+
+		// Guard: an alias such as //old/ gives a path with a slash first.
+		DescribeTable("aren't mixed up with paths inside", func(rel, file string) {
+			for name, write := range writers {
+				dir := GinkgoT().TempDir()
+				Expect(write(dir, rel)).To(Succeed(), name)
+				Expect(filepath.Join(dir, file)).To(BeAnExistingFile(), name)
+			}
+		},
+			Entry("with a slash first", "/old/index.html", "old/index.html"),
+			Entry("with .. that stays inside", "x/../old/index.html", "old/index.html"),
+			Entry("with dots in a name", "v1..v2/index.html", "v1..v2/index.html"),
+		)
+	})
+
 	// ── Pretty URL generation ─────────────────────────────────────────
 
 	Describe("Pretty URL generation", func() {
