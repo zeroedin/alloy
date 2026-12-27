@@ -313,11 +313,11 @@ func Load(path string) (*Config, error) {
 			return nil, parseError("YAML", err)
 		}
 	case ".toml":
-		if err := toml.Unmarshal(b, cfg); err != nil {
+		if err := unmarshalConfig(toml.Unmarshal, b, cfg); err != nil {
 			return nil, parseError("TOML", err)
 		}
 	case ".json":
-		if err := jsonCodec.Unmarshal(b, cfg); err != nil {
+		if err := unmarshalConfig(jsonCodec.Unmarshal, b, cfg); err != nil {
 			return nil, parseError("JSON", err)
 		}
 	default:
@@ -331,6 +331,32 @@ func Load(path string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// unmarshalConfig reads a TOML or JSON config into cfg. sitemap can be a
+// boolean there too, which SitemapConfig.UnmarshalYAML does for YAML. Methods
+// like it for these formats would lose the line of a wrong value in the object
+// (issue #1688).
+func unmarshalConfig(unmarshal func([]byte, interface{}) error, b []byte, cfg *Config) error {
+	var form struct {
+		Sitemap interface{} `toml:"sitemap" json:"sitemap"`
+	}
+	if err := unmarshal(b, &form); err != nil {
+		return err
+	}
+	enabled, isBool := form.Sitemap.(bool)
+	if !isBool {
+		return unmarshal(b, cfg)
+	}
+	file := struct {
+		*Config
+		Sitemap bool `toml:"sitemap" json:"sitemap"` // in place of Config's
+	}{Config: cfg}
+	if err := unmarshal(b, &file); err != nil {
+		return err
+	}
+	cfg.Sitemap.Enabled, cfg.Sitemap.enabledSet = enabled, true
+	return nil
 }
 
 // LoadWithDefaults loads a config file and applies default values.
