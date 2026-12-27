@@ -5070,7 +5070,7 @@ Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` 
 
 **With a `baseURL` path,** such as `https://example.com/docs`, a site link starts with `/docs/`, which is removed before checking. A root link outside it, such as `/elsewhere/`, belongs to something else on the host and isn't checked.
 
-**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`, with or without a trailing slash on the link.
+**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`. A link to a folder works with or without a trailing slash. A link to a file with one, such as `/logo.svg/`, goes nowhere: servers give 404 for it (issue #1719).
 
 **Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
 

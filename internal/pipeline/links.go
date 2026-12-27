@@ -79,10 +79,11 @@ func linkedPages(manifest []manifestPage, read pageLinks, previous []links.Page)
 }
 
 // linkOutput returns the output file that a link to target opens: the file
-// itself or the index.html in the folder, with or without a slash at the end.
+// itself or the index.html in the folder. A slash at the end is only for a
+// folder: servers give 404 for /logo.svg/ (issue #1719).
 func linkOutput(target string, outputs map[string]bool) (string, bool) {
 	path := strings.Trim(target, "/")
-	if path != "" && outputs[path] {
+	if !strings.HasSuffix(target, "/") && outputs[path] {
 		return path, true
 	}
 	path = strings.TrimPrefix(path+"/index.html", "/")
@@ -243,7 +244,8 @@ func LogBrokenLinks(broken []builderr.Warning) {
 }
 
 // brokenLinkMessages describes each target of the broken links, with the pages
-// that link to it. /team and /team/ are the same target.
+// that link to it. /team and /team/ are the same target, except when only one
+// of them is a draft: with a draft's logo.svg, /logo.svg/ is still broken.
 func brokenLinkMessages(broken []builderr.Warning) []string {
 	type target struct {
 		name  string
@@ -252,13 +254,17 @@ func brokenLinkMessages(broken []builderr.Warning) []string {
 		last  string   // the URL of the last one
 	}
 	var targets []*target
-	byPath := make(map[string]*target)
+	type key struct {
+		path  string
+		draft bool
+	}
+	byKey := make(map[key]*target)
 	for _, b := range broken {
-		path := strings.Trim(b.Target, "/")
-		t := byPath[path]
+		k := key{strings.Trim(b.Target, "/"), b.Draft}
+		t := byKey[k]
 		if t == nil {
 			t = &target{name: b.Target, draft: b.Draft}
-			byPath[path] = t
+			byKey[k] = t
 			targets = append(targets, t)
 		}
 		if n := len(t.pages); n > 0 && t.last == b.URL {

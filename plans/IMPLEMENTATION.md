@@ -1486,11 +1486,13 @@ The guards: every kind of output is a valid target, and a link to a draft doesn'
 Builds on #1542 (`warnings` in `.alloy/build-errors.json`) and #1557 (`linkedFrom` in `.alloy/page-manifest.json`), which are both in.
 
 No throwaway was tried. Where to look:
-- **Targets:** `BuildResult.OutputClaims` has every output path the build claimed: pages, aliases, extra formats and taxonomy pages. `CopyOrigins` has copied files. Together they're the set of valid targets.
+- **Targets:** `BuildResult.OutputClaims` has every output path the build claimed: pages, aliases, extra formats and taxonomy pages. `CopyOrigins` has copied files. Together they're the set of valid targets, except the extra formats of a page without a layout: the page claims them, but no build writes them (`unwrittenFormats`).
 - **Links:** read each HTML output once after `onPageRendered` (Go's `golang.org/x/net/html` tokenizer, or a scan for the attributes above), resolve each link against the page's URL with `net/url`, and keep the list per page in the build cache so an incremental rebuild can check pages it didn't render.
 - **Drafts:** in `alloy build`, keep the draft pages' URLs from discovery to say `(a draft)`.
 - **Config:** a `Links` block on `Config` with `Ignore []string` and `FailOnBroken bool`, and a `--fail-on-broken-links` flag on `alloy build`.
 - A `minor` changeset.
+
+**A link to a file with a slash at the end (issue #1719)** — `linkOutput` in `internal/pipeline/links.go` takes a link that ends in `/` only as a folder. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/link_check_gaps_test.go` (1 fails before the change, 1 guards it). A throwaway of the change passed them and the #1561 specs. A `patch` changeset.
 
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
