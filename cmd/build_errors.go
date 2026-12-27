@@ -51,7 +51,7 @@ func configError(root, file string, err error) error {
 		file = abs
 	}
 	err = &builderr.Error{Stage: builderr.StageConfig, File: file, Err: err}
-	pipeline.WriteBuildErrors(root, err)
+	pipeline.WriteBuildErrors(root, nil, err)
 	return withDetailsFrom(root, err)
 }
 

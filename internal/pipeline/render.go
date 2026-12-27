@@ -14,6 +14,7 @@ import (
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/i18n"
+	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/pagination"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 )
@@ -289,6 +290,23 @@ func combinedSiteDataForPage(cfg *config.Config, siteData map[string]interface{}
 // the .html extension with the format extension (e.g., "blog/post/index.json").
 func formatOutputPath(htmlPath string, format string) string {
 	return strings.TrimSuffix(htmlPath, ".html") + "." + format
+}
+
+// otherFormats returns the output paths of a page's formats besides HTML, and
+// whether a build writes them. A page without a layout, such as layout: false,
+// gets none: both builds skip them with the layout.
+func otherFormats(page *content.Page, layoutsDir string, permalinkCfg map[string]string) (paths []string, written bool) {
+	if !pageHasNonHTMLOutput(page) {
+		return nil, false
+	}
+	outPath := output.ComputeOutputPath(page.URL)
+	for _, format := range page.Outputs {
+		if format != "html" {
+			paths = append(paths, formatOutputPath(outPath, format))
+		}
+	}
+	layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg)
+	return paths, err == nil && layoutPath != ""
 }
 
 // renderPageFormats renders additional output formats for a page (spec §1e).

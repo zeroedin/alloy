@@ -62,6 +62,10 @@ func newBuildCommand() *cobra.Command {
 				v, _ := cmd.Flags().GetBool("refetch")
 				flags["refetch"] = v
 			}
+			if cmd.Flags().Changed("fail-on-broken-links") {
+				v, _ := cmd.Flags().GetBool("fail-on-broken-links")
+				flags["fail-on-broken-links"] = v
+			}
 			if len(flags) > 0 {
 				config.MergeFlags(cfg, flags)
 			}
@@ -132,5 +136,6 @@ func newBuildCommand() *cobra.Command {
 	cmd.Flags().Bool("profile", false, "Enable pprof profiling and print per-stage timing breakdown")
 	cmd.Flags().String("profile-dir", ".alloy/profiles", "Directory for profile output files")
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
+	cmd.Flags().Bool("fail-on-broken-links", false, "Fail the build when a link within the site goes nowhere")
 	return cmd
 }
