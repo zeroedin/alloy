@@ -1514,6 +1514,8 @@ No throwaway was tried. Where to look:
 
 **A key in a broken link (issue #1757)** — in `CheckLinks` (`internal/pipeline/links.go`), replace the values in each warning's `URL`, `Link` and `Target`, with what `fetch.Redact` does. `alloy dev` and `alloy serve` both get their warnings there, so the terminal and `.alloy/build-errors.json` are covered, also when a copied file changes. Without a header with a variable, nothing changes. Spec: PLAN.md → "A key in a broken link (issue #1757)". Tests: "hides the value in a broken link warning in alloy dev" in `test/integration/source_headers_test.go` (fails before the change). A throwaway in that function passed it. No changeset.
 
+**A file in more than one passthrough entry (issue #1761)** — `RecopyPassthroughFile` (`internal/server/watcher.go`) returns the path for the first entry that matches, and an error when that one excludes the file. Look at every entry, and have `cmd/dev.go` and `cmd/serve.go` copy or remove the file for each path. Two entries can give the same path: use it once. Spec: PLAN.md → "A file in more than one passthrough entry (issue #1761)". Tests: `test/integration/passthrough_every_entry_test.go` (all 4 fail before the change). A throwaway that tried each entry by itself passed them. A `patch` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
