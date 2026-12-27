@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -649,9 +650,11 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				if !ok {
 					return fmt.Errorf("onBeforeValidation addOutputs must be a map, got %T", addOutputsVal)
 				}
-				for path, source := range addOutputsMap {
+				for file, source := range addOutputsMap {
+					// ./feed.json and /feed.json are feed.json (issue #1729).
+					file = strings.TrimPrefix(path.Clean(filepath.ToSlash(file)), "/")
 					pluginOutputs = append(pluginOutputs, validation.OutputPathEntry{
-						Path:   path,
+						Path:   file,
 						Source: fmt.Sprintf("%v", source),
 					})
 				}
