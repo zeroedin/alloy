@@ -2308,6 +2308,8 @@ The template receives a `taxonomy` object that indicates whether it's rendering 
 {% endif %}
 ```
 
+**A term's URL (issue #1778).** `term.url` in `taxonomy.terms` is the URL of the term's page, the same as `page.url` there: with the taxonomy's `permalink`, and with the prefix of the language that the index page is in. Before #1778, it was always `/<taxonomy>/<term>/`, so those links were broken. A `patch` changeset.
+
 The content pages themselves are unaffected — they render with their own layouts as usual. Having `tags: ["javascript"]` in front matter doesn't change how that page renders. It only determines which taxonomy collections the page appears in.
 
 **Undeclared taxonomy keys are ignored.** If a post has `mood: ["happy"]` in front matter but `mood` is not in the `taxonomies` config, no collection is created for it. This prevents noisy collections from arbitrary front matter arrays (image lists, related links, etc.).

@@ -2090,3 +2090,5 @@ Cross-package integration paths that should mostly pass once pipeline works:
 2. **Template tag preservation in Markdown** — goldmark must preserve `{{ }}`/`{% %}`. Requires custom extension or placeholder substitution.
 3. **WASM/QuickJS runtime** — May need `wazero` dependency. Most infrastructure-heavy feature. Defer if needed.
 4. **Pipeline test expectations** — `pipeline.Build` tests call `Build(cfg)` without specifying content directory. Need to handle defaults or infer from config.
+
+**A term's URL in `taxonomy.terms` (issue #1778)** — `BuildTaxonomyPageContext` works out `term.url` by itself. `GenerateTaxonomyPages` already has each term's URL, and `internal/pipeline/taxonomy.go` adds the language's prefix, so pass those URLs on instead of making them twice. Merge #1773 first: it changes the same lines. Spec: PLAN.md → "A term's URL (issue #1778)". Tests: `test/integration/term_urls_test.go` (3 fail before the change, 1 guards it). A throwaway that did this passed them and the whole suite. A `patch` changeset.
