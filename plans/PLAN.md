@@ -757,10 +757,14 @@ sitemap:
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
 
+A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
+
 Disable sitemap generation entirely at the site level:
 ```yaml
 sitemap: false
 ```
+
+`false`, `true` and the object work the same in YAML, TOML and JSON configs. Before #1688, only YAML took `false` and `true`: the other two stopped the build with a type error. A `patch` changeset.
 
 **RSS/Atom Feed**:
 Feeds are **not auto-generated** and have no dedicated feed system. They use the standard multi-format output mechanism — a content page declares `outputs: ["html", "xml"]` and a matching format layout (e.g., `layouts/blog.xml.liquid`) renders the feed XML. The template has access to the same `collections.*`, `taxonomy.*`, and `site.*` context as any other template. No `feed:` config block exists.
@@ -1450,6 +1454,8 @@ languages:
 
 `strings` is optional. You can declare languages for content routing and output paths without using the strings map at all. If your layouts are language-neutral or you handle translations another way, omit it.
 
+**Languages with the same weight (issue #1671).** They come in the order of their codes: `de`, `en`, `fr`. A language without `weight` has weight 0. So `page.translations` has the same order in every build. Before #1671, the order was random. A `patch` changeset.
+
 **A language with no settings (issue #1656).** Every setting is optional, so `fr:` with nothing after it means the same as `fr: {}`: the language's pages build under `/fr/`, with the site's title. Before #1656, it crashed the build. A `patch` changeset.
 
 ### Content Structure
@@ -2021,6 +2027,7 @@ A page at `content/blog/2024/march/post.md` inherits from the nearest ancestor `
   # To include both, list all values in the front matter array.
   ```
 - Front matter always wins over directory data, which wins over global data
+- **Both rules hold at every level (issue #1680).** An object in front matter or `_data.yaml` merges with an object from a data file, a source or a data hook, at every depth, and the higher level's keys win. It replaces a list or a single value at a lower level. The merge makes a new object for the page: `site.data` and the other pages keep theirs. Before #1680, the lower level won in all these cases: with `name: Data` in `data/author.yaml` and `author: {name: Ana}` in front matter, `page.author.name` was `Data`. A build error names the file each value of a merged object came from (issue #1543). A `minor` changeset with a migration note, since a page can show other values than before.
 
 ### Performance: Layered Lookup, Not Deep Copy
 
@@ -3649,6 +3656,17 @@ validation error: passthrough[0].to: path "../../STOLEN" writes outside the outp
 validation error: build.output: path "../../ESCAPED" writes outside the project root
 ```
 
+**A passthrough entry can't copy the site into itself (issue #1690).** Two entries fail at config validation, before anything is written:
+- **No `from`,** or an empty one, such as an entry with a typo in the key.
+- **A `from` folder that contains the output directory,** such as `"."` or `".."`. It's fine when `exclude` leaves the output directory out, since the copy never enters it.
+
+```text
+validation error: passthrough[1].from: missing
+validation error: passthrough[0].from: "." contains the output directory
+```
+
+Before #1690, the copy went on copying its own output until the path was too long, and left hundreds of nested folders in `_site`. A `patch` changeset: such a build always failed.
+
 **Migration.** A site whose config writes outside the project builds today and will start failing. That is intended: such a build is placing files somewhere the author is unlikely to have meant, and the files it writes there cannot participate in output path conflict detection (§Pre-Build Validation), because nothing else claims paths outside the output directory. Closing this is what lets the claim set be treated as covering every file a build writes.
 
 
@@ -5055,7 +5073,7 @@ Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` 
 
 **With a `baseURL` path,** such as `https://example.com/docs`, a site link starts with `/docs/`, which is removed before checking. A root link outside it, such as `/elsewhere/`, belongs to something else on the host and isn't checked.
 
-**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`, with or without a trailing slash on the link.
+**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`. A link to a folder works with or without a trailing slash. A link to a file with one, such as `/logo.svg/`, goes nowhere: servers give 404 for it (issue #1719).
 
 **Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
 
@@ -5084,6 +5102,8 @@ A target that is a draft, so it exists in `alloy dev` but not in `alloy build`, 
 - `.alloy/page-manifest.json` (issue #1557) gives each page `linkedFrom`: the URLs of the pages that link to it, each once, sorted, left out when none. An editor can say "2 pages link to this one" before someone deletes it.
 
 **In `alloy dev`,** an incremental rebuild checks every page's links, not only those it rendered again: deleting a page breaks links on pages that didn't change. Alloy keeps each page's links from its last render.
+
+**In `alloy serve`,** a change to a static, asset or passthrough file only copies or removes it, and the links are checked after that too, as in `alloy dev` (issue #1684). A link that's broken now is a warning, or with `links.failOnBroken` an error that stops the server, as after a rebuild. A link that works again leaves `.alloy/build-errors.json`. Before #1684, only a build and a rebuild checked them.
 
 **Cost:** a rough check of Alloy's own docs site (2,529 links on 55 pages) took 0.42 seconds in a script. The check runs in parallel with the page set and reads each output file once.
 
