@@ -216,6 +216,22 @@ This writes the same HTML to `_site/about/index.html`, `_site/about-us/index.htm
 
 Aliases are validated during the pre-build conflict detection pass. If an alias collides with another page's output path, the build fails with a clear error.
 
+## URLs stay in the site
+
+A page's URL can't lead outside the output directory. A `permalink` or an alias that goes above the site's root stops the build before anything is deleted or written. With `permalink: /../out/` in `content/about.md`:
+
+```text
+Error: permalink resolution: about.md: permalink "/../out/" writes outside the output directory
+  file:   content/about.md
+  page:   content/about.md
+```
+
+To put files somewhere else, copy them from `_site` after the build.
+
+A URL with `.` or `..` in it that stays inside is cleaned up: `permalink: /blog/../about/` gives the page `/about/`.
+
+On a site with [languages](/advanced/i18n/), a permalink stays in its language's folder too: `/../about/` in `content/fr/` is an error.
+
 ## Trailing slashes
 
 All permalinks should end with a trailing slash. Alloy writes pages as `path/index.html`, so `/about/` becomes `_site/about/index.html`. This produces clean URLs that work with any static file server.
