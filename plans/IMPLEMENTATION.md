@@ -1510,6 +1510,8 @@ No throwaway was tried. Where to look:
 
 **Relative links on an alias (issue #1728)** — in `internal/pipeline/links.go`: `readLinks` also resolves a page's links from each alias's URL, and keeps those with another target than from the page. `linkedPages` lists them under the alias's URL and keeps them through `alloy dev` rebuilds, as it does a page's own. `addLinkedFrom` leaves them out. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/alias_links_test.go` (1 fails before the change, 1 guards it). A throwaway of the change passed them and the #1561 specs. A `patch` changeset.
 
+**A key in a broken link (issue #1757)** — in `CheckLinks` (`internal/pipeline/links.go`), replace the values in each warning's `URL`, `Link` and `Target`, with what `fetch.Redact` does. `alloy dev` and `alloy serve` both get their warnings there, so the terminal and `.alloy/build-errors.json` are covered, also when a copied file changes. Without a header with a variable, nothing changes. Spec: PLAN.md → "A key in a broken link (issue #1757)". Tests: "hides the value in a broken link warning in alloy dev" in `test/integration/source_headers_test.go` (fails before the change). A throwaway in that function passed it. No changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
