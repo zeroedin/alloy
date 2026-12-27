@@ -5078,6 +5078,8 @@ Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` 
 
 **Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`. A link to a folder works with or without a trailing slash. A link to a file with one, such as `/logo.svg/`, goes nowhere: servers give 404 for it (issue #1719).
 
+**Aliases (issue #1728):** an alias has its page's HTML at another URL, so a relative link can go nowhere from the alias only. That is a warning with the alias's URL and the page's file. A link with the same target from both counts once, for the page. `linkedFrom` in the page manifest doesn't list aliases.
+
 **Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
 
 **`links.ignore`** lists path prefixes the host serves itself, such as uploaded media or an API, which are never warned about:
