@@ -3657,6 +3657,8 @@ Validation normalizes paths via `filepath.Clean` before the traversal check and 
 | `build.output` | writes | Must resolve inside the project root |
 | `structure.*` | reads | Unchanged |
 
+**An absolute `build.output` (issue #1784).** An absolute path inside the project means the same as the relative one: `alloy build` writes there, `alloy dev` and `alloy serve` serve the pages from there and copy changed files there. Before #1784, the two servers put the project's path in front of it a second time, so every page was a 404. A `patch` changeset.
+
 **The write half of this rule is source-independent; the read half is not.** A path Alloy writes to is bounded whether the value came from a config file or a plugin — the plugin path already enforced that via `validateOnConfigPath`, and the config-file path now enforces the same thing, so the two stop disagreeing about which writes are legal.
 
 Reads are the opposite, and the distinction is trust, not direction alone. A config file is authored by the person running the build, so `from` pointing outside the project is a deliberate choice about their own machine. A plugin is untrusted code: PLAN.md's existing rule that plugin-sourced `from` rejects absolute paths and traversal **stays exactly as it is**, because a plugin setting `from: "/etc/shadow"` would copy that file into the published output. Nothing in this section relaxes the plugin-side `from` check.
