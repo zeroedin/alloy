@@ -15,7 +15,7 @@ When a template fails on a line that uses your site's data, the build error now 
 - It covers `page.…`, `site.data.…` and the variable that pagination's `as` names. Only the source the page used is named: a value in both `_data.yaml` and front matter names the front matter. An object that several files add to names each of them.
 - YAML files give the line. TOML, JSON and CSV give only the file.
 - For a value a plugin sets, the error names the plugin and the hook: `page.updated was set by plugins/dates.js in onContentLoaded`.
-- A value that isn't set anywhere isn't listed.
+- A value that isn't set anywhere, such as a field with a typo in its name, is listed too: `page.perMinute isn't set`.
 - When none of the values can be traced, the error says `Alloy couldn't trace where the values on this line came from.` That's the case for a value Alloy works out itself, such as `page.url`, for data from `sources`, and for a hook that gives another result each time it runs.
 
 The lines show in the terminal and in the browser with `alloy dev`. In `.alloy/build-errors.json`, the error has a new `values` list:
@@ -27,4 +27,4 @@ The lines show in the terminal and in the browser with `alloy dev`. In `.alloy/b
 ]
 ```
 
-A value a plugin sets has `plugin` and `hook` in place of `file` and `line`. To find that hook, Alloy runs the site's data and content hooks once more after the failure, so what they log can show twice. A build that passes isn't affected.
+A value a plugin sets has `plugin` and `hook` in place of `file` and `line`, and one that isn't set has `"unset": true`. To find that hook, Alloy runs the site's data and content hooks once more after the failure, so what they log can show twice. A build that passes isn't affected.

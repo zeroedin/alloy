@@ -8,6 +8,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/zeroedin/alloy/internal/config"
+	"github.com/zeroedin/alloy/internal/fileutil"
 )
 
 // PlannedCopy is one file the copy stage will write into the output directory.
@@ -27,7 +28,7 @@ type PlannedCopy struct {
 // same skip-directory behavior — and reports the files it would copy plus the
 // directories it would create. dstRel prefixes every reported Rel.
 func planDir(src, dstRel string, excludes []string) (files []PlannedCopy, dirs []string, err error) {
-	normalized := NormalizeExcludePatterns(excludes)
+	normalized := fileutil.NormalizeExcludePatterns(excludes)
 
 	walkErr := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -38,7 +39,7 @@ func planDir(src, dstRel string, excludes []string) (files []PlannedCopy, dirs [
 			return err
 		}
 		if rel != "." && len(normalized) > 0 {
-			excluded, matchErr := MatchExcludeNormalized(normalized, rel)
+			excluded, matchErr := fileutil.MatchExcludeNormalized(normalized, rel)
 			if matchErr != nil {
 				return matchErr
 			}
@@ -169,7 +170,7 @@ func PlanPassthrough(mappings []config.PassthroughMapping, projectRoot string) (
 
 		// A file source writes to m.To exactly, not m.To/<basename>.
 		if len(m.Exclude) > 0 {
-			excluded, err := MatchExclude(m.Exclude, filepath.Base(fromPath))
+			excluded, err := fileutil.MatchExclude(m.Exclude, filepath.Base(fromPath))
 			if err != nil {
 				return nil, err
 			}
@@ -206,11 +207,11 @@ func planGlob(m config.PassthroughMapping, projectRoot string) ([]PlannedCopy, e
 		return nil, fmt.Errorf("passthrough glob %q: %w", m.From, err)
 	}
 
-	normalized := NormalizeExcludePatterns(m.Exclude)
+	normalized := fileutil.NormalizeExcludePatterns(m.Exclude)
 	var files []PlannedCopy
 	for _, match := range matches {
 		if len(normalized) > 0 {
-			excluded, err := MatchExcludeNormalized(normalized, match)
+			excluded, err := fileutil.MatchExcludeNormalized(normalized, match)
 			if err != nil {
 				return nil, err
 			}

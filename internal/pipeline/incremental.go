@@ -347,8 +347,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		ps.dataErr, ps.dataPending = err, err != nil
 		if err != nil {
 			log.Printf("warning: reloading site data: %v%s", err, builderr.Describe(err, cfg.ProjectRoot).Details())
-		} else if dataDirGone && len(ps.SourceData) == 0 {
-			ps.SiteData = nil
 		} else if freshData != nil || dataDirGone {
 			if freshData == nil {
 				freshData = make(map[string]interface{})
@@ -379,6 +377,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 						log.Printf("warning: updating plugin site data after reload: %v", err)
 					}
 				}
+			}
+			var hookErr error
+			ps.TemplateData, hookErr = runAfterValidation(ps.Hooks, ps.OutputClaims, ps.SiteData, ps.dataFileKeys)
+			if hookErr != nil {
+				log.Printf("warning: plugin hook onAfterValidation after data reload: %v", hookErr)
 			}
 		}
 		// Otherwise the directory exists but holds no recognized data
@@ -530,10 +533,14 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
+	templateData := ps.TemplateData
+	if templateData == nil {
+		templateData = ps.SiteData
+	}
 	templateUsage := make(map[string][]string)
 	rc := &RenderContext{
 		Cfg:            cfg,
-		SiteData:       ps.SiteData,
+		SiteData:       templateData,
 		CollectionsCtx: bc.Collections,
 		TaxonomiesCtx:  bc.TaxonomiesCtx,
 		Pages:          allPages,
@@ -1011,7 +1018,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		RenderedContent:  capturedContent,
 		FormatContent:    formatContent,
 		Cache:            buildCache,
-		SiteData:         ps.SiteData,
+		SiteData:         templateData,
 		OutputClaims:     claimEntries,
 		CopyOrigins:      claimOrigins,
 		Errors:           append(errs, claimConflicts...),
