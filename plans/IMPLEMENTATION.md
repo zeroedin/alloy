@@ -1510,6 +1510,8 @@ No throwaway was tried. Where to look:
 
 **Relative links on an alias (issue #1728)** — in `internal/pipeline/links.go`: `readLinks` also resolves a page's links from each alias's URL, and keeps those with another target than from the page. `linkedPages` lists them under the alias's URL and keeps them through `alloy dev` rebuilds, as it does a page's own. `addLinkedFrom` leaves them out. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/alias_links_test.go` (1 fails before the change, 1 guards it). A throwaway of the change passed them and the #1561 specs. A `patch` changeset.
 
+**A file in more than one passthrough entry (issue #1761)** — `RecopyPassthroughFile` (`internal/server/watcher.go`) returns the path for the first entry that matches, and an error when that one excludes the file. Look at every entry, and have `cmd/dev.go` and `cmd/serve.go` copy or remove the file for each path. Two entries can give the same path: use it once. Spec: PLAN.md → "A file in more than one passthrough entry (issue #1761)". Tests: `test/integration/passthrough_every_entry_test.go` (both fail before the change). A throwaway that tried each entry by itself passed them. A `patch` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
