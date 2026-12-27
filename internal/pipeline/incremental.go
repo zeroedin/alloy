@@ -934,14 +934,17 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// not fatal — the dev server surfaces it in the overlay and keeps serving,
 	// per PLAN.md's dev-mode rules.
 	claimEntries, claimOrigins, claimErr := incrementalClaims(cfg, allPages, incrementalPassthroughs)
-	// Taxonomy pages claim their paths too, as in Build: a content page on a
-	// term's URL is a conflict, whether or not this rebuild wrote the term.
-	for _, lt := range langTaxonomies {
-		claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
-	}
-	// So do the paths that plugins added in the last full build: a rebuild
-	// doesn't run onBeforeValidation (issue #1561).
+	// Without the claims of every folder, there are none: alloy dev would take
+	// a path that's missing for a free one (issue #1769).
 	if claimErr == nil {
+		// Taxonomy pages claim their paths too, as in Build: a content page on
+		// a term's URL is a conflict, whether or not this rebuild wrote the
+		// term.
+		for _, lt := range langTaxonomies {
+			claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
+		}
+		// So do the paths that plugins added in the last full build: a rebuild
+		// doesn't run onBeforeValidation (issue #1561).
 		claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
 	}
 	var claimConflicts []error
