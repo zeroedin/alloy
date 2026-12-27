@@ -18,7 +18,6 @@ import (
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/i18n"
-	"github.com/zeroedin/alloy/internal/ordered"
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
@@ -46,7 +45,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 		} else if len(opts) == 1 {
 			errs = append(errs, opts[0].PipelineState.RecheckData(cfg))
 		}
-		WriteBuildErrors(cfg.ProjectRoot, errs...)
+		WriteBuildErrors(cfg.ProjectRoot, brokenLinks(result, err), errs...)
 	}
 	return result, err
 }
@@ -348,8 +347,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		ps.dataErr, ps.dataPending = err, err != nil
 		if err != nil {
 			log.Printf("warning: reloading site data: %v%s", err, builderr.Describe(err, cfg.ProjectRoot).Details())
-		} else if dataDirGone && len(ps.SourceData) == 0 {
-			ps.SiteData = nil
 		} else if freshData != nil || dataDirGone {
 			if freshData == nil {
 				freshData = make(map[string]interface{})
@@ -370,16 +367,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				if hookErr != nil {
 					log.Printf("warning: plugin hook onDataFetched after data reload: %v", hookErr)
 				} else {
-					switch modified := dataResult.(type) {
-					case map[string]interface{}:
-						for k, v := range modified {
-							ps.SiteData[k] = v
-						}
-					case *ordered.Map:
-						for _, entry := range modified.Entries() {
-							ps.SiteData[entry.Key] = entry.Value
-						}
-					}
+					applyDataFetched(ps.SiteData, dataResult)
 					markDataOrigins(ps.SiteData, ps.dataFileKeys)
 				}
 			}
@@ -389,6 +377,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 						log.Printf("warning: updating plugin site data after reload: %v", err)
 					}
 				}
+			}
+			var hookErr error
+			ps.TemplateData, hookErr = runAfterValidation(ps.Hooks, ps.OutputClaims, ps.SiteData, ps.dataFileKeys)
+			if hookErr != nil {
+				log.Printf("warning: plugin hook onAfterValidation after data reload: %v", hookErr)
 			}
 		}
 		// Otherwise the directory exists but holds no recognized data
@@ -406,6 +399,18 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
+	plRenderer := newPermalinkRenderer(ps.Engine)
+	permalinkCfg := buildPermalinkCfg(ps)
+	layoutsDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Layouts)
+
+	// The output paths of the drafts that alloy dev --no-drafts leaves out
+	// (issue #1561).
+	var drafts map[string]bool
+	if !cfg.IncludeDrafts {
+		drafts = draftOutputs(allPages, ps, layoutsDir, permalinkCfg, func(page *content.Page) (string, error) {
+			return resolvePagePermalink(page, ps, plRenderer)
+		})
+	}
 	allPages = content.FilterByLifecycle(allPages, lifecycleNow, cfg.IncludeDrafts)
 
 	// Re-filter pagesToRender against lifecycle-filtered allPages
@@ -420,10 +425,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 	pagesToRender = filteredToRender
-
-	permalinkCfg := buildPermalinkCfg(ps)
-
-	plRenderer := newPermalinkRenderer(ps.Engine)
 
 	for _, page := range allPages {
 		url, err := resolvePagePermalink(page, ps, plRenderer)
@@ -532,10 +533,14 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
+	templateData := ps.TemplateData
+	if templateData == nil {
+		templateData = ps.SiteData
+	}
 	templateUsage := make(map[string][]string)
 	rc := &RenderContext{
 		Cfg:            cfg,
-		SiteData:       ps.SiteData,
+		SiteData:       templateData,
 		CollectionsCtx: bc.Collections,
 		TaxonomiesCtx:  bc.TaxonomiesCtx,
 		Pages:          allPages,
@@ -544,6 +549,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		LayoutCache:    make(map[string]tmpl.Template),
 		PermalinkCfg:   permalinkCfg,
 		Registry:       ps.Registry,
+		State:          ps,
 		SitePages:      tmpl.NewSitePages(),
 	}
 	rendered, renderErr := renderPages(pagesToRender, rc, nil)
@@ -670,7 +676,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// list for this pass: the hooks above may have changed pages
 	// (issue #1360).
 	rc.SitePages = tmpl.NewSitePages()
-	layoutsDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Layouts)
 	for _, page := range pagesToRender {
 		layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg)
 		if err != nil {
@@ -875,6 +880,8 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	if taxonomiesRegenerated {
 		taxOutputs = taxonomyOutputPaths(regeneratedTaxonomies)
 	}
+	// Taken before writing too: writing releases the pages (issue #1561).
+	read := readLinks(cfg, pagesToRender)
 	dirCache := output.NewDirectoryCache()
 	for _, page := range pagesToRender {
 		if !output.ShouldWrite(page.URL) {
@@ -941,6 +948,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	for _, lt := range langTaxonomies {
 		claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
 	}
+	// So do the paths that plugins added in the last full build: a rebuild
+	// doesn't run onBeforeValidation (issue #1561).
+	if claimErr == nil {
+		claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
+	}
 	var claimConflicts []error
 	// A term that lost its last page gets no page from the regeneration,
 	// but its old output is still there, listing the page that left. A full
@@ -967,6 +979,29 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		claimConflicts = append(claimConflicts, formatConflicts(conflicts))
 	}
 
+	// The page manifest lists the whole site, not only the pages this
+	// rebuild rendered: allPages holds every page, so a deleted page leaves
+	// it and an unchanged one stays (issue #1557). So do the links: a deleted
+	// page breaks them on pages this rebuild didn't render (issue #1561).
+	var manifest []manifestPage
+	var broken []builderr.Warning
+	if fsMode {
+		manifest = manifestPages(cfg, allPages, languageCodes(siteLangs), layoutsDir, permalinkCfg)
+		if bc.Taxonomies != nil && ps.Engine != nil {
+			for _, lt := range langTaxonomies {
+				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
+				manifest = append(manifest, writtenPages(taxPages, buildCache.TaxonomyOutputs())...)
+			}
+		}
+		previous, _, _ := buildCache.Links()
+		linked := linkedPages(manifest, read, previous)
+		addLinkedFrom(manifest, linked)
+		buildCache.SetLinks(linked, drafts, unwrittenFormats(allPages, layoutsDir, permalinkCfg))
+		if claimErr == nil { // or the site's output paths aren't known
+			broken = CheckLinks(cfg, buildCache, claimEntries)
+		}
+	}
+
 	var errs []error
 	if ps.dataErr != nil {
 		errs = append(errs, ps.dataErr)
@@ -983,26 +1018,17 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		RenderedContent:  capturedContent,
 		FormatContent:    formatContent,
 		Cache:            buildCache,
-		SiteData:         ps.SiteData,
+		SiteData:         templateData,
 		OutputClaims:     claimEntries,
 		CopyOrigins:      claimOrigins,
 		Errors:           append(errs, claimConflicts...),
+		BrokenLinks:      broken,
 	}
 
 	reportSummary(reporter, result.PageCount, result.Duration, result.PagesSkipped)
 
-	// The page manifest lists the whole site, not only the pages this
-	// rebuild rendered: allPages holds every page, so a deleted page leaves
-	// it and an unchanged one stays (issue #1557). A rebuild with a claim
-	// conflict keeps the last good manifest.
+	// A rebuild with a claim conflict keeps the last good manifest.
 	if fsMode && len(claimConflicts) == 0 {
-		manifest := manifestPages(cfg, allPages, languageCodes(siteLangs), layoutsDir, permalinkCfg)
-		if bc.Taxonomies != nil && ps.Engine != nil {
-			for _, lt := range langTaxonomies {
-				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
-				manifest = append(manifest, writtenPages(taxPages, buildCache.TaxonomyOutputs())...)
-			}
-		}
 		writePageManifest(cfg.ProjectRoot, manifest)
 	}
 
@@ -1016,6 +1042,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 			log.Printf("warning: %s", w)
 		}
 	}
+	LogBrokenLinks(broken)
 
 	if cascadeRecovered {
 		ps.cascadeLoadFailed = false

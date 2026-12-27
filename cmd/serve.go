@@ -17,6 +17,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/cobra"
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/pipeline"
 	"github.com/zeroedin/alloy/internal/server"
@@ -91,13 +92,14 @@ func newServeCommand() *cobra.Command {
 			// Its output path claims are kept so a watcher recopy can check a
 			// destination before writing it (issue #1238).
 			var outputClaims []validation.OutputPathEntry
+			var broken []builderr.Warning
 			copyOrigins := map[string]string{}
 			buildResult, err := pipeline.Build(cfg, pipeline.BuildOptions{Reporter: reporter})
 			if err != nil {
 				return withDetails(cfg, fmt.Errorf("build failed: %w", err))
 			}
 			if buildResult != nil {
-				outputClaims = buildResult.OutputClaims
+				outputClaims, broken = buildResult.OutputClaims, buildResult.BrokenLinks
 				if buildResult.CopyOrigins != nil {
 					copyOrigins = buildResult.CopyOrigins
 				}
@@ -124,16 +126,6 @@ func newServeCommand() *cobra.Command {
 				StartedAt: time.Now().Format(time.RFC3339),
 			}); err != nil {
 				log.Printf("warning: write server lockfile: %v", err)
-			}
-
-			if !cfg.Quiet {
-				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
-				// --no-update-check turns the check off for this run,
-				// whatever updateCheck says (issue #1552).
-				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
-				if cfg.UpdateCheckValue() && !noUpdateCheck {
-					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
-				}
 			}
 
 			// alloy serve fails like alloy build (issue #1318): an error that
@@ -218,7 +210,7 @@ func newServeCommand() *cobra.Command {
 							log.Printf("warning: %v", err)
 						}
 						if rebuilt != nil {
-							outputClaims = rebuilt.OutputClaims
+							outputClaims, broken = rebuilt.OutputClaims, rebuilt.BrokenLinks
 							copyOrigins = map[string]string{}
 							if rebuilt.CopyOrigins != nil {
 								copyOrigins = rebuilt.CopyOrigins
@@ -231,7 +223,7 @@ func newServeCommand() *cobra.Command {
 				} else if err := pipeline.CheckOutput(cfg); err != nil {
 					// A copied file can have a value that a source sends in
 					// its headers. A build checks that itself (issue #1559).
-					pipeline.WriteBuildErrors(cfg.ProjectRoot, err)
+					pipeline.WriteBuildErrors(cfg.ProjectRoot, broken, err)
 					fail(err)
 					return
 				}
@@ -240,6 +232,18 @@ func newServeCommand() *cobra.Command {
 			})
 			if watcher != nil {
 				defer watcher.Close()
+			}
+
+			// Changes are watched now, so every one after this line shows (issue
+			// #1715).
+			if !cfg.Quiet {
+				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
+				// --no-update-check turns the check off for this run,
+				// whatever updateCheck says (issue #1552).
+				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+				if cfg.UpdateCheckValue() && !noUpdateCheck {
+					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
+				}
 			}
 
 			sigCh := make(chan os.Signal, 1)

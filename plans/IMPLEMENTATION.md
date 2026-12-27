@@ -132,6 +132,7 @@ Used by `LoadFile` and `LoadExternalFiles` for `.json` files only. Front matter,
 - **One page per item, by language (issue #1658)**: `processPagination` runs after the language prefix is added to `page.URL`, and `PaginateWithTemplatePermalink` renders new URLs from the template, so they need the prefix too. Add it in the renderer `processPagination` passes in, so `first`, `previousPage` and `nextPage` get it as well. Leave an empty URL and an absolute one (`https://…`, `//…`) as they are, as `Build` does for every other permalink. Spec: PLAN.md → "One page per item (issue #1658)". Tests: `test/integration/language_item_permalinks_test.go` (both fail before the change). A throwaway passed them, and the tests in `internal/` and `cmd`. A `minor` changeset.
 - `PaginateWithTemplatePermalink(data, permalinkTemplate, as, renderer)`: Per-item pages with template URL rendering. Renamed from `PaginateWithLiquidPermalink` (issue #315). Accepts a `renderer func(templateSrc string, ctx map[string]interface{}) (string, error)` callback instead of hardcoding Liquid. The pipeline provides a Liquid callback. The `useLiquidPermalink` check in `build.go` should be renamed to `useTemplatePermalink` — detection still uses `strings.Contains(permalinkStr, "{{")`.
 - **A permalink from the item alone (issue #1675)**: the permalink step renders the template for the source page too, where the `as:` name is empty, and `renderTemplatePermalink` rejects the empty URL. Leave a page out of that step when it makes one page per item with a permalink template. `processPagination` then has to reject an empty URL for an item, with the same message, since `PaginateWithTemplatePermalink` doesn't. Spec: PLAN.md → "A permalink from the item alone (issue #1675)". Tests: `test/integration/item_permalinks_test.go` (1 fails before the change, 1 guards it). A `patch` changeset.
+- **Outputs and aliases of a paginated page (issue #1669)**: `processPagination` builds each page field by field, and leaves out `Outputs` and `Aliases`. Copy `Outputs` to every page, and `Aliases` to the first only, or the pages would claim the same path. Spec: PLAN.md → "Outputs and aliases (issue #1669)". Tests: `test/integration/paginated_outputs_test.go` (all 3 fail before the change). A `patch` changeset.
 - **Front matter interpolation for virtual pages (issue #378)**: After `processPagination` generates virtual pages with `perPage: 1`, interpolate string-valued front matter fields that contain `{{ }}` or `{% %}` markers. In `processPagination`, after the virtual page is created (with permalink already resolved), iterate the virtual page's `FrontMatter` map. For each key-value pair where the value is a `string` containing `{{` or `{%`: render it through the same `TemplateRenderer` callback used for permalink, with `ctx = map[string]interface{}{asVar: item}`. Store the rendered result back in `vp.FrontMatter[key]`. Skip keys: `"permalink"` (already processed), `"layout"`, `"pagination"`, and any key starting with `"_"` (internal transport keys). Only applies when `perPage == 1` — paginated list pages (`perPage > 1`) do not interpolate front matter because the `as:` variable is a slice, not a single item.
   **Errors fail the build (issue #1294).** `interpolateFrontMatter` returns an error instead of logging a warning and keeping the field. Wrap it as `fmt.Errorf("front matter interpolation for %s field %q: %w", vp.RelPath, key, err)`, for both the parse and the render error. `processPagination` returns `([]*content.Page, error)` and passes the first error up. Its two callers (`build.go` in the per-language batch loop, and `incremental.go` before `pagesToRender` is rebuilt) return it. Tests: "a pagination front-matter field that fails (issue #1294)" in `internal/pipeline/build_errors_test.go`. Docs: say in `docs/content/content/pagination.md` that a bad interpolated field fails the build. Changeset: breaking for sites that build today with the warning; one changeset can cover #1294 and #1296.
 
@@ -360,6 +361,7 @@ Implement all 50+ filter functions and `ApplyFilter` dispatch table. **Package-l
 - `ContainsLiquidTags`: Check for `{{` in string
 - `DefaultFromPath`: `blog/my-post.md` -> `/blog/my-post/`. Handles index files: `index.md` → `/`, `blog/index.md` → `/blog/`, `blog/post/index.md` → `/blog/post/` (strips `/index` suffix).
 - `ResolveFromCascade(page, cascadeData, renderer ...PermalinkRenderer)`: The production permalink resolution path. Lookup order: (1) front matter permalink — static string returned verbatim, `permalink: false` returns `("", nil)`, template `{{ }}` rendered through renderer; (2) index file bypass — `isIndexFile(page.RelPath)` skips to `DefaultFromPath`, preventing cascade patterns from turning `index.md` into `/home/` (issue #39); front matter `permalink:` (step 1) still overrides index bypass, enabling subdirectory deployments; (3) cascade `"permalink"` pattern from `_data.yaml` — token patterns resolved via `ResolveTokens`, template `{{ }}` patterns rendered through renderer; (4) `DefaultFromPath` fallback. Accepts nil `cascadeData` (common when `FindCascadeData` finds no ancestor `_data.yaml`). Empty/whitespace render results produce a fatal error, distinct from `permalink: false`. `ResolveForSection` was removed in issue #915 — it used a flat `map[string]string` section→pattern lookup that was superseded by per-page cascade resolution in issue #910.
+- **A permalink is a path (issue #1672)**: check the URL after a template or its tokens are filled in, in `resolvePagePermalink`, and each page's URL in `processPagination`. Report it with `permalinkError`, which names the file. On a site with languages, check before the prefix is added; `withLanguagePrefix` then doesn't need its cases for other sites. Spec: PLAN.md → "A permalink is a path (issue #1672)". Tests: `test/integration/absolute_permalinks_test.go` (6 fail before the change, 1 guards it). A `minor` changeset.
 - `ResolveAliases`: Return page's Aliases slice
 
 - **`page.slug` (issue #1569)**: `page.slug` gives the `:slug` token's value everywhere it's read. Spec: PLAN.md → "`page.slug` (issue #1569)". Tests: `test/integration/page_slug_test.go` (14 fail before the change, 1 guard passes). They run the real binary and cover: a template permalink with no front matter slug (slugified title), with no title (file name), the same URL as `:slug` from `_data.yaml`, a layout, a collection list, and the guard that a front matter slug still wins. Two specs cover a number slug from a plugin (issue #1600): on a page `onPagesReady` adds, and set by `onContentLoaded`. A throwaway that exports `numberText` and uses it where `slug` is read (`Page.ToTemplateMap`, `TemplateContext.ToMap`, `permalink.ResolveSlug`) passed all 17. Two specs cover a number slug (`slug: 2024`), in a template permalink and layout, and in the `:slug` token and a list; a throwaway that turns an `int` slug into its text where front matter is read (`content/frontmatter.go`) passed all 15. Seven more fail before the change: no page in `site.pages` has an empty slug in a multi-language build with a taxonomy; directory data sets the title (`page.slug` still matches `:slug`), a paginated page, the pagination pages (`perPage` 2 and 1) of a page with no title under directory data that sets one, taxonomy pages, and a slug set by an `onContentLoaded` hook in the layout and `site.pages`.
@@ -562,6 +564,25 @@ Three developer steps, each its own PR into `feature/remove-gotemplate`. D3 can 
 **File**: `internal/fileutil/copy.go`
 
 - `CopyFile(src, dst string) error`: Copies a file from `src` to `dst`, preserving the source file's permissions. Creates parent directories of `dst` via `os.MkdirAll`. Propagates `os.ErrNotExist` from `os.Stat` when the source file does not exist — callers must check `os.IsNotExist(err)` if a missing source is expected (e.g., transient files in the dev server watcher).
+
+### 4B-1: Where a failing value came from (issue #1543)
+
+A failed build names the source of each `page.…`, `site.…` and pagination value on the failing line: the file and line, or the plugin and hook. Spec: PLAN.md → "Where a failing value came from (issue #1543)". Tests: `test/integration/value_sources_test.go` (all 9 fail before the change). They run the real binary and read `values` from `.alloy/build-errors.json`, which #1542 added. They cover:
+- a `_data.yaml` value with its line, and front matter winning over `_data.yaml`;
+- a global data file, and a list item by index;
+- a TOML data file, named by file only;
+- two values on one line;
+- a plugin hook;
+- a pagination variable;
+- the `alloy dev` overlay.
+
+Each fixture fails the build with `divided by 0` today. One trap: a number a JavaScript hook sets arrives as a float, and `divided_by` a float 0 gives `Infinity`, not an error. So the hook spec sets the string `'none'`.
+
+No throwaway was tried. Where to look:
+- **The failing line:** #1542's `markup`. Find the `page.…`, `site.…` and pagination-variable paths on it (a small scanner over Liquid's `{{ }}` and `{% %}` expressions, splitting on filters).
+- **The layers:** `cascade.DeepMerge` (`internal/cascade/merge.go`) lays each layer over the last. Re-run the failing page's cascade with each layer tagged: global data from `internal/data/loader.go`, the `_data.yaml` chain, front matter, and the hooks, by comparing the page before and after each plugin's hook.
+- **Lines:** YAML goes through `yaml.Node` (`internal/data/keyorder.go`), which has line numbers. BurntSushi/toml's `MetaData` and `ordered.UnmarshalJSONValue` may not give key positions, so naming only the file is fine for them.
+- A `minor` changeset.
 
 ### 4C: `internal/static` — 10 tests + 12 passthrough filtering tests (issue #547)
 **File**: `internal/static/copy.go`
@@ -1397,6 +1418,7 @@ The method must nil `RenderedBody`, clear `renderedStr` (so `HTML()` returns `""
 - **Incremental build via cache (issue #105, #225)**: This applies to `BuildIncremental` only (dev mode). `Build()` and `BuildWithContent()` always do full rebuilds — they do not read the cache. **Cache ownership is in-memory, caller-side**: the dev-mode watcher loop in `cmd/dev.go` initializes `previousCache` from the initial `Build()` result's `BuildResult.Cache` and updates it from each `BuildIncremental` result's `BuildResult.Cache` after every rebuild — the cache stays in memory across the dev session, never round-tripping through disk. `BuildIncremental` consumes `previousCache` for skip/invalidation decisions and returns an updated cache via `BuildResult.Cache` containing fresh content hashes for rendered pages. After discovering pages, use `previousCache.ShouldSkipFile(relPath, content)` to skip unchanged pages — no re-parse, no re-render. Template changes override content-hash skipping: if a layout file changed, `previousCache.InvalidatedPages(layoutPath)` returns the affected pages, which must be rebuilt even if their content hash is unchanged. Config changes (`previousCache.IsConfigChanged(currentHash)`) trigger a full rebuild. The `BuildResult.PagesSkipped` field reports the skip count (e.g., "Rebuilt 5 pages, 27 skipped (cached)").
 - **Untracked layout partial invalidation (issue #781)**: After collecting `layoutChanges` from `changedFiles` and calling `previousCache.InvalidatedPages()` for each, check whether any layout change returned zero invalidated pages. A zero result means the changed file is not tracked as a direct layout for any page — it's either a partial (`layouts/partials/*.liquid`) or a brand-new layout. In either case, rebuild all pages (`pagesToRender = allPages`). Implementation: add an `untrackedPartial` bool flag that flips to true when `len(pages) == 0` for any layout change; if set, skip the per-page content-hash check and render everything. This is the conservative fallback — precise `{% include %}`/`{% render %}` dependency tracking is a future refinement.
 - **Data file changes must refresh PipelineState.SiteData (issue #717)**: In `cmd/dev.go`, `PipelineState` is created once at server startup via `InitPipelineState()` and reused across all `BuildIncremental` calls. `ps.SiteData` is loaded from `cfg.Structure.Data` at creation time and never refreshed. When data files change on disk during a dev session, `ps.SiteData` becomes stale. This breaks paginated virtual pages that reference `site.data.*` — `processPagination` calls `ResolveDataSource(dataRef, siteData, ...)` with stale data, causing: (1) new data items to be invisible (no virtual pages generated), (2) modified data values to not appear in re-rendered pages, (3) removed data items to persist as ghost virtual pages. Fix: `BuildIncremental` must detect data file changes in `changedFiles` (any path under `cfg.Structure.Data`) and re-load site data from disk via `loadSiteData(cfg)`, updating `ps.SiteData` before `processPagination` runs. Additionally, data file changes must invalidate all paginated pages whose `pagination.data` references `site.data.*` from the changed data source, forcing re-rendering even when the source template's content hash is unchanged.
+- **Run onAfterValidation after a data file edit (issue #1681)**: `BuildIncremental` runs only `onDataFetched` on the data it loads again. Run `onAfterValidation` after it, and after the plugins' `alloy.data` is set, since a full build leaves that hook's changes out of `alloy.data`. Use the same payload and merge as `runBuild`. The state that `alloy dev` reuses has no output paths: `cmd/dev.go` gives it `SiteData` and `SourceData` from the full build, so give it `OutputClaims` in both places too, or the hook gets an empty `outputPaths`. Spec: PLAN.md → "Data from onAfterValidation in alloy dev (issue #1681)". Tests: `test/integration/after_validation_data_test.go` (all 3 fail before the change). A throwaway that did this passed them, and the specs of #1402 and #1608. #1543 moves the merge into `applyAfterValidation` in `hooks.go`: use that once it's on `main`. A `patch` changeset.
 - **Keep sources after a data file edit (issue #1402)**: after a data file edit, `BuildIncremental` must rebuild `site.data` from the reloaded data files plus every source as last fetched, then run `onDataFetched` on that. Spec: PLAN.md → "Sources stay after a data file edit (issue #1402)". Tests: `test/integration/dev_keep_sources_test.go`, which drives the real `alloy dev` binary.
   - Why it fails: the reload sets `ps.SiteData = freshData`, which holds only the data files (`loadSiteData`). Sources are fetched only in `Build`, which builds its own `PipelineState`. `cmd/dev.go` copies `initialResult.SiteData` into its state at startup, and `fullResult.SiteData` after a full rebuild, but the first data reload throws that away.
   - Keep the sources' values from before the hook. `BuildResult.SiteData` holds them after `onDataFetched`, so a rebuild that reuses those runs the hook on its own output: the test's hook adds a tag, and "applies its change once" fails with the tag twice.
@@ -1440,6 +1462,31 @@ The pipeline uses `cascade.PageContext` per spec §3 for proper 3-level cascade:
 2. `cascade.FindCascadeData(cascadeData, contentBase, page.RelPath)` — walks up the directory tree to find the nearest ancestor with cascade data (handles directories without their own `_data.yaml`)
 3. `cascade.BuildContext(siteData, dirData, page.FrontMatter)` — creates a `PageContext` with shared pointers for Global (level 1) and Directory (level 2), per-page FrontMatter (level 3)
 4. `pctx.ToMap()` — flattens via `PageContext.Get()` (lazy deep-merge only for conflicting nested keys) into `page.FrontMatter` so downstream consumers (taxonomy building, collection sorting) see effective values
+
+### 4D-3: Broken internal links (issue #1561)
+
+Every build and `alloy dev` rebuild checks the links in the finished HTML. A broken link is a warning, unless `--fail-on-broken-links` or `links.failOnBroken: true` makes it fail the build. Spec: PLAN.md → "Broken internal links (issue #1561)". Tests: `test/integration/broken_links_test.go` (11 fail before the change, 2 guards pass). They run the real binary and cover:
+- warnings for missing pages, with the build passing;
+- `<img>`, `srcset`, `<source>`, `<link>` and `<script>`;
+- every kind of output accepted as a target, including relative, no-slash, query, fragment, `%`-encoded and own-`baseURL` links, while other sites are ignored;
+- a full link to the site's `baseURL`, and a `baseURL` path;
+- one terminal warning per target with a count;
+- a draft target;
+- `links.ignore`;
+- the flag and the config key;
+- `linkedFrom` in the page manifest;
+- a page deleted in `alloy dev`.
+
+The guards: every kind of output is a valid target, and a link to a draft doesn't warn in `alloy dev`.
+
+Builds on #1542 (`warnings` in `.alloy/build-errors.json`) and #1557 (`linkedFrom` in `.alloy/page-manifest.json`), which are both in.
+
+No throwaway was tried. Where to look:
+- **Targets:** `BuildResult.OutputClaims` has every output path the build claimed: pages, aliases, extra formats and taxonomy pages. `CopyOrigins` has copied files. Together they're the set of valid targets.
+- **Links:** read each HTML output once after `onPageRendered` (Go's `golang.org/x/net/html` tokenizer, or a scan for the attributes above), resolve each link against the page's URL with `net/url`, and keep the list per page in the build cache so an incremental rebuild can check pages it didn't render.
+- **Drafts:** in `alloy build`, keep the draft pages' URLs from discovery to say `(a draft)`.
+- **Config:** a `Links` block on `Config` with `Ignore []string` and `FailOnBroken bool`, and a `--fail-on-broken-links` flag on `alloy build`.
+- A `minor` changeset.
 
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
@@ -1539,6 +1586,7 @@ After `loadSiteData()` loads local data files, the pipeline must iterate `cfg.So
 - `FilterByLanguage(pages []*content.Page, langCode string) []*content.Page`: Filters pages by `lang` front matter field.
 - `LinkTranslations(pages []*content.Page, languages []string) error`: Groups pages by relative path (stripping language prefix), links matching pages as translations.
 - `GetTranslations(page *content.Page) []TranslationInfo`: Returns URL + language code for each linked translation.
+- **Paginated pages (issue #1657)**: in `LinkTranslations`, group by the page number as well as the path. `processPagination` sets it in a field on the page, `PageNumber`; a page without it is number 1. Don't read it from `_paginationCtx`: content hooks send that to the plugin and back, so a plugin could change or drop it. Spec: PLAN.md → "Paginated pages (issue #1657)". Tests: `test/integration/paginated_translations_test.go` (all 3 fail before the change). They check the order of the entries: the languages by weight, as today. A `patch` changeset.
 - `BuildTaxonomiesForLanguage(langCode string, pages []*content.Page) map[string]interface{}`: Generates per-language taxonomy maps from language-scoped pages.
 
 #### i18n pipeline wiring (issue #70)
@@ -1619,6 +1667,24 @@ Key points:
 - `data/` globals are shared, but `site.language` and `site.title` are overridden per-language iteration via a shallow copy
 - Collections and taxonomies are per-language: `collections.blog` for English only contains English posts
 - Languages can build in parallel (independent content trees) but initial implementation should be sequential
+
+### 5C-1: `alloy schema` (issue #1548)
+
+`alloy schema config` and `alloy schema front-matter` print JSON Schemas (draft 2020-12) for the installed version. Spec: PLAN.md → "JSON Schema for the config and front matter (issue #1548)". Tests: `cmd/schema_test.go` (8 fail before the change). They cover:
+- `$schema`, `$id` and the title;
+- every config key with an entry and a description (a reflection walk over `config.Config`, by `yaml` tag);
+- `plugins.timeout` and `plugins.workers`;
+- `additionalProperties: false` at the top level and on `plugins`;
+- `x-alloy-experimental` on `ssr` and `structure.components`;
+- every top-level key named in the configuration docs;
+- the front matter fields;
+- an unknown argument.
+
+A ninth spec compiles both schemas with `santhosh-tekuri/jsonschema/v6` (v6.0.3, a test-only dependency already in `go.mod`) and validates the docs site's own config, a typo, and front matter samples. It runs in every `go test`, with no Node. I ran the same steps against a small hand-written schema, and they gave the expected results. No throwaway was tried. Where to look:
+- **Generating:** walk `config.Config` by its `yaml` tags, as the test does. Keep the descriptions, defaults and forms in one Go table keyed by path (or in struct tags), so a new field without a description fails the test. Defaults come from `ApplyDefaults`.
+- **Several forms:** `PluginsConfig.Workers` is `interface{}`; `SitemapConfig` and `TaxonomyConfig` have custom unmarshalers. Their entries need `oneOf`. The test looks for properties inside `oneOf`/`anyOf` branches.
+- **The docs check:** if a key from #1553, #1559 or #1561 isn't on the configuration page yet when this is built, the test names it. I'll have written those docs once each of them merges.
+- A `minor` changeset.
 
 ### 5D-0: `internal/update` — 30 tests (issue #1071)
 **File**: `internal/update/update.go`
@@ -1746,6 +1812,8 @@ Production server command (`alloy serve`). Uses `ModePreview` — same pipeline 
    - **A failed build stops the server (PLAN.md → "Error Handling → `alloy serve`")**: when the watcher's `pipeline.Build` returns an error, or a recopy finds an output path conflict, don't set the overlay. Hand the error to the command's main goroutine (for example, over a buffered channel it selects on alongside `sigCh`). Then remove the lockfile (`server.RemoveLockfileIfOwned`), call `srv.Stop()`, and return the error from `RunE`, so `alloy serve` prints it and exits 1. Tests: "alloy serve fails like alloy build" in `test/integration/serve_fails_test.go` (3 red, 2 green guards; it runs the real binary). Docs: in `docs/content/cli/index.md` under `alloy serve`, say a build error stops the server with exit code 1, like `alloy build`. The docs don't mention a custom 404 page, so nothing to remove there. Changeset: `minor`, because a failed rebuild now stops the server.
 9. Block until interrupt.
 10. **Remove server lockfile (issue #1094)**: In the shutdown path (after `<-sigCh`), read the lockfile and only remove if the PID matches the current process: `if info, _ := server.ReadLockfile(cfg.ProjectRoot); info != nil && info.PID == os.Getpid() { server.RemoveLockfile(cfg.ProjectRoot) }`. This PID guard prevents Process A from deleting a lockfile that Process B has since overwritten (cascade scenario, issue #1124).
+
+**"Serving at" after the watcher starts (issue #1715)** — in `cmd/dev.go` and `cmd/serve.go`, move the block that prints `Showing the site as of` (dev), `Serving at` and the update notice to after `startWatcher` returns. The server, the lockfile and the port stay where they are. Tests: `test/integration/serving_at_test.go` (both fail before the change, every time). A throwaway that did this passed them.
 
 **Recopy conflicts are judged when the batch settles (issue #1339)** — `cmd/serve.go` (`applyRecopy`, called per event from the watcher callback) and `cmd/dev.go` (the recopy loop using `recopyBlockedBy`) check each event against the claims as they stand at that moment, and append a conflict at once. A remove later in the same batch frees the claim, but the earlier conflict stays and the blocked copy is never retried.
 

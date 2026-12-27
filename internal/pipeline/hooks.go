@@ -14,6 +14,7 @@ import (
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/ordered"
 	"github.com/zeroedin/alloy/internal/plugin"
+	"github.com/zeroedin/alloy/internal/validation"
 )
 
 func computeUnionScope(scopes []*plugin.HookScope) *plugin.HookScope {
@@ -941,6 +942,95 @@ func dispatchPostRenderHooks(
 		}
 	}
 
+	return nil
+}
+
+// applyDataFetched writes what an onDataFetched hook returned back to
+// siteData.
+func applyDataFetched(siteData map[string]interface{}, result interface{}) {
+	switch modified := result.(type) {
+	case map[string]interface{}:
+		for k, v := range modified {
+			siteData[k] = v
+		}
+	case *ordered.Map:
+		for _, entry := range modified.Entries() {
+			siteData[entry.Key] = entry.Value
+		}
+	}
+}
+
+// afterValidationPayload is what an onAfterValidation hook gets.
+func afterValidationPayload(claims []validation.OutputPathEntry, siteData map[string]interface{}) map[string]interface{} {
+	paths := make([]string, len(claims))
+	for i, e := range claims {
+		paths[i] = e.Path
+	}
+	return map[string]interface{}{
+		"outputPaths": paths,
+		"cascade":     siteData,
+	}
+}
+
+// runAfterValidation runs onAfterValidation and returns site.data with what the
+// hooks changed. Only templates read that. siteData stays as it was: pages and
+// pagination have used it by then, and plugins have it as alloy.data. After an
+// error, the result has the changes of the hooks that ran before it.
+func runAfterValidation(hooks *plugin.HookRegistry, claims []validation.OutputPathEntry, siteData map[string]interface{}, dataFileKeys map[string]bool) (map[string]interface{}, error) {
+	if hooks == nil || !hooks.HasHooks(plugin.OnAfterValidation) {
+		return siteData, nil
+	}
+	changed := make(map[string]interface{}, len(siteData))
+	for k, v := range siteData {
+		changed[k] = v
+	}
+	err := hooks.RunEachWithTimeout(plugin.OnAfterValidation,
+		func(_ int, _ *plugin.HookScope) interface{} {
+			return afterValidationPayload(claims, changed)
+		},
+		func(_ int, _ *plugin.HookScope, result interface{}) error {
+			return applyAfterValidation(changed, result)
+		},
+	)
+	// A key onDataFetched added is still not a data file's here.
+	markDataOrigins(changed, dataFileKeys)
+	return changed, err
+}
+
+// applyAfterValidation writes the cascade an onAfterValidation hook returned
+// back to siteData.
+func applyAfterValidation(siteData map[string]interface{}, result interface{}) error {
+	resultMap, ok := toGoMap(result)
+	if !ok {
+		return nil
+	}
+	for key := range resultMap {
+		if key != "cascade" && key != "outputPaths" {
+			return fmt.Errorf("onAfterValidation returned unrecognized key %q — only \"cascade\" and \"outputPaths\" are recognized", key)
+		}
+	}
+	if _, hasCascade := resultMap["cascade"]; !hasCascade {
+		return nil
+	}
+	// Read cascade from the result as it came back, not from resultMap:
+	// toGoMap turns every object in it into a Go map, which has no key order
+	// (issue #1401).
+	cascadeVal := resultMap["cascade"]
+	if om, ok := result.(*ordered.Map); ok {
+		cascadeVal = om.Get("cascade")
+	}
+	switch cascade := cascadeVal.(type) {
+	case *ordered.Map:
+		for _, entry := range cascade.Entries() {
+			siteData[entry.Key] = entry.Value
+		}
+	case map[string]interface{}:
+		for k, v := range cascade {
+			siteData[k] = v
+		}
+	default:
+		return fmt.Errorf("onAfterValidation cascade must be a map, got %T", cascadeVal)
+	}
 	return nil
 }
 
