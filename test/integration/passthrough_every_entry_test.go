@@ -22,8 +22,8 @@ import (
 // See PLAN.md → "A file in more than one passthrough entry (issue #1761)".
 
 var _ = Describe("A file in more than one passthrough entry (issue #1761)", func() {
-	for _, command := range []string{"dev", "serve"} {
-		It("copies a changed file for each entry that takes it ("+command+")", func() {
+	DescribeTable("copies a changed file for each entry that takes it",
+		func(command, exclude string) {
 			binary, err := gexec.Build("github.com/zeroedin/alloy")
 			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(gexec.CleanupBuildArtifacts)
@@ -46,7 +46,7 @@ baseURL: http://localhost
 passthrough:
   - from: vendor
     to: lib
-    exclude: ["fonts/"]
+    exclude: ["`+exclude+`"]
   - from: vendor
     to: copy
   - from: vendor/fonts
@@ -84,6 +84,10 @@ passthrough:
 			Expect(os.Remove(filepath.Join(root, "vendor/a.js"))).To(Succeed())
 			Expect(os.Remove(filepath.Join(root, "vendor/fonts/b.woff2"))).To(Succeed())
 			Eventually(outputs, 10*time.Second, 100*time.Millisecond).Should(Equal([]string{"none", "none", "none", "none", "none"}), "after they're deleted")
-		})
-	}
+		},
+		Entry("in alloy dev, with a folder's name in exclude", "dev", "fonts"),
+		Entry("in alloy dev, with a pattern for its files", "dev", "fonts/**"),
+		Entry("in alloy serve, with a folder's name in exclude", "serve", "fonts"),
+		Entry("in alloy serve, with a pattern for its files", "serve", "fonts/**"),
+	)
 })
