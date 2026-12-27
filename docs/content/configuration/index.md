@@ -16,6 +16,38 @@ language: "en"
 
 Both `title` and `baseURL` are required. Other fields default to sensible values when omitted.
 
+## Check the config in your editor
+
+With the config's [JSON Schema](/cli/#alloy-schema), an editor can complete keys, show what each one does, and flag mistakes before you build. Name the schema in the config file, with your version of Alloy in the URL.
+
+In `alloy.config.yaml`, with an editor that uses the YAML language server, such as VS Code with the YAML extension:
+
+```yaml
+# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json
+title: "My Site"
+baseURL: "https://example.com"
+```
+
+In `alloy.config.toml`, with Taplo:
+
+```toml
+#:schema https://alloyssg.dev/schema/v0.13.0/config.json
+title = "My Site"
+baseURL = "https://example.com"
+```
+
+In `alloy.config.json`:
+
+```json
+{
+  "$schema": "https://alloyssg.dev/schema/v0.13.0/config.json",
+  "title": "My Site",
+  "baseURL": "https://example.com"
+}
+```
+
+Alloy ignores all three. To use a file instead of the URL, save the schema with `alloy schema config > alloy.config.schema.json` and name it as `./alloy.config.schema.json`.
+
 ## Top-level fields
 
 | Field | Type | Default | Description |
