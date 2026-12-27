@@ -212,8 +212,10 @@ func RecopyPassthroughFile(path string, cfg *config.Config) (string, error) {
 		}
 		relPath, _ := filepath.Rel(pt.From, path)
 		normalized := fileutil.NormalizeExcludePatterns(pt.Exclude)
-		if len(normalized) > 0 {
-			excluded, err := fileutil.MatchExcludeNormalized(normalized, relPath)
+		// A build leaves out a folder that matches with all that's in it, so
+		// the folders above the file count too (issue #1673).
+		for p := relPath; len(normalized) > 0 && p != "."; p = filepath.Dir(p) {
+			excluded, err := fileutil.MatchExcludeNormalized(normalized, p)
 			if err != nil {
 				return "", err
 			}

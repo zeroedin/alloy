@@ -1318,6 +1318,17 @@ Before #1715, the line came first, and a change in between was missed. A `patch`
 
 **Waiting for `onDevServerStart` (issue #1721).** `alloy dev` can't go on until that hook ends in a JavaScript plugin, with or without Node, so it prints no address before then. When the hook runs past `plugins.timeout`, `alloy dev` prints a warning right away, at startup and when it loads an edited plugin again. The warning names the plugin's file, the hook and the time limit, and says that `alloy dev` waits for it. A `.wasm` plugin is different: `alloy dev` goes on while its hook still runs, so its warning doesn't say that. Before #1721, nothing showed.
 
+**Folders added while the server runs (issue #1673).** When a folder is copied, moved or renamed in a `static`, `assets` or passthrough folder, the output has what a build of the same files makes, in `alloy dev` and `alloy serve`:
+
+- **A new folder:** its files are copied, and those in its folders. The watcher watches them from then on.
+- **A folder moved out or renamed:** the files it had are removed from the output.
+- **Conflicts:** each file is checked as if it was added alone. Only a file with a conflict is left out.
+- **Excluded folders:** a file is left out when `exclude` names a folder it is in, as in a build. This also goes for an edit to a file in a folder that was there at startup. With a glob in `from`, `exclude` is checked against each file's own path only, in a build too, so that does not change.
+
+The system reports only the folder, not the files that were in it already. Before #1673, Alloy tried to copy the folder as a file. That left an empty file with its name in the output, and none of its files.
+
+A `patch` changeset.
+
 ### Watch Directories (issue #530)
 
 Plugin filters may read files from directories outside the standard content tree (e.g., `elements/rh-*/docs/*.md` for component documentation). These directories are invisible to the file watcher, so changes never trigger rebuilds during `alloy serve`.
