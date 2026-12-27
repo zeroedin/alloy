@@ -589,6 +589,18 @@ Before #1672, such a page was written to `_site/https:/x.example/a/`, and the si
 
 A `minor` changeset with a migration note, since a build that passed can now fail: use a path, or `permalink: false` for a page that shouldn't be written.
 
+### A URL stays in the output directory (issue #1773)
+
+A page's URL and its aliases say where Alloy writes, so they may not leave the output directory (issue #1254). `/../out/` and `/x/../../out/` do, and stop the build before the output is cleaned or anything is written. The error names the page and the URL, and says that it writes outside the output directory.
+
+That goes for each way to get a URL: a `permalink` in front matter or `_data.yaml`, with tokens, a template or neither; a `slug` in a pattern; the pages that pagination makes, `pagination.path` included; `aliases`; a page that a plugin adds in `onPagesReady`; a taxonomy's name and permalink; and a language's code. For the ones that come from the config file, the error shows the value, since no page is at fault. On a site with languages, the URL is checked before the language's prefix is added: `permalink: /../about/` in `content/fr/` is an error, not `/about/`.
+
+A URL with `.` or `..` in it that stays inside is cleaned up: `/x/../about/` is `/about/` in `page.url`, the sitemap, links and conflicts. The same goes for an alias. Only a part of the URL that is `.` or `..` counts, so `/v1..v2/` stays as it is.
+
+In `alloy dev`, a rebuild with such a URL shows the error in the overlay and writes nothing outside, as with other build errors.
+
+Before #1773, the page was written outside the output directory and the build passed. An alias could replace the project's own files. A `minor` changeset with a migration note, since a build that passed can now fail: use a path inside the site. To write files elsewhere, copy them from `_site` after the build.
+
 ### `permalink: false`
 
 Process the page (include it in collections, make its data available) but don't write an output file. Useful for data-only pages that feed into other pages via collections:
@@ -3655,6 +3667,7 @@ Validation normalizes paths via `filepath.Clean` before the traversal check and 
 | `passthrough[N].from` | reads | May leave the project — absolute and `../relative` stay supported for cross-project asset sharing (§1h) |
 | `passthrough[N].to` | writes | Must resolve inside the output directory |
 | `build.output` | writes | Must resolve inside the project root |
+| A page's URL and `aliases` | writes | Must resolve inside the output directory (§1b, issue #1773) |
 | `structure.*` | reads | Unchanged |
 
 **The write half of this rule is source-independent; the read half is not.** A path Alloy writes to is bounded whether the value came from a config file or a plugin — the plugin path already enforced that via `validateOnConfigPath`, and the config-file path now enforces the same thing, so the two stop disagreeing about which writes are legal.
