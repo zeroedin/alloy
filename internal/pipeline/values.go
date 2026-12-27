@@ -53,16 +53,14 @@ func (rc *RenderContext) withValues(page *content.Page, src string, hooksRan boo
 		"page": ctx["page"],
 		"site": siteVar{"data": rc.SiteData},
 	}
-	names := []string{"page", "site"}
 	as, _ := page.FrontMatter["_paginationAs"].(string)
 	if as != "" {
 		vars[as] = ctx[as]
-		names = append(names, as)
 	}
 	t := &valueTracer{rc: rc, page: page, hooksRan: hooksRan}
 	layoutsDir := resolveDir(rc.Cfg.ProjectRoot, rc.Cfg.Structure.Layouts)
 	seen := map[string]bool{}
-	for _, path := range tmpl.FailingPaths(src, layoutsDir, te, names) {
+	for _, path := range tmpl.FailingPaths(src, layoutsDir, te, vars) {
 		if len(path.Keys) == 0 && path.Root != as {
 			continue // page or site itself, given to a partial
 		}
@@ -327,11 +325,9 @@ func (t *valueTracer) data(keys []interface{}, value interface{}, inPage bool) [
 			by = &builderr.Value{Plugin: file, Hook: string(plugin.OnDataFetched)}
 		}
 		fetched = found()
-		if fetched != nil && inPage {
-			return fetched
-		}
 	}
-	if ps.Hooks.HasHooks(plugin.OnAfterValidation) {
+	// The pages get their data before onAfterValidation.
+	if !inPage && ps.Hooks.HasHooks(plugin.OnAfterValidation) {
 		files, ran := ps.Hooks.FilesFor(plugin.OnAfterValidation), 0
 		err := ps.Hooks.RunEachWithTimeout(plugin.OnAfterValidation,
 			func(int, *plugin.HookScope) interface{} { return afterValidationPayload(ps.OutputClaims, siteData) },
@@ -496,15 +492,20 @@ type layerValue struct {
 }
 
 // inLayer returns v with a layerValue for each value in it that merging
-// replaces whole: everything but a map.
+// replaces whole: everything but an object.
 func inLayer(file string, v interface{}) interface{} {
-	m, ok := v.(map[string]interface{})
-	if !ok {
+	out := map[string]interface{}{}
+	switch v := v.(type) {
+	case map[string]interface{}:
+		for k, item := range v {
+			out[k] = inLayer(file, item)
+		}
+	case *ordered.Map:
+		for _, e := range v.Entries() {
+			out[e.Key] = inLayer(file, e.Value)
+		}
+	default:
 		return layerValue{file, v}
-	}
-	out := make(map[string]interface{}, len(m))
-	for k, v := range m {
-		out[k] = inLayer(file, v)
 	}
 	return out
 }
