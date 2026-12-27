@@ -1120,6 +1120,8 @@ WEATHER_KEY=abc123 alloy build
 
 **Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild or recopied file in `alloy dev` and `alloy serve`, Alloy checks every file in the output, pages and copied files alike, on a site with no pages too, for the value of each variable named in `headers`. It looks at the files' names too, and for the value escaped for HTML, JSON or a URL. The check runs before `onBuildComplete`, so a plugin that deploys the site never gets one with a key in it. A match fails the build with a message that names the output file and the variable, never the value: `alloy serve` stops, and `alloy dev` shows a build error. Copying a file there keeps the last rebuild's error on the page. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them. The check can't tell a key from a common word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. A value that isn't secret goes straight in the config.
 
+**A key in a broken link (issue #1757).** A broken link warning prints the link as the page has it, and a partial rebuild in `alloy dev` checks the links before the output. So the warning and `.alloy/build-errors.json` have `${NAME}` in place of the value of each variable named in `headers`, as errors do, in every form the output check looks for. The output check's own error doesn't change. No changeset: both features are new in v0.13.0.
+
 Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
 
 ### Plugin Sources
@@ -2019,6 +2021,7 @@ A page's data is merged from global data files, each folder's `_data.yaml`, its 
 - **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
 - **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
 - **Never the wrong source (issue #1720):** when a template or partial gives `page` another meaning, the value isn't the page's, so Alloy says that it couldn't trace it. That goes for `increment` and `decrement`, a loop, `render … with … as page`, a partial that two callers give different values, and `{% include 'cards/page' %}`, where Liquid sets a variable named after the partial.
+- **A slug that is a number (issue #1736):** `page.slug` is always text, so the number `123` from a hook counts as the same value as the text that the template gets.
 
 Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
 
@@ -4550,6 +4553,8 @@ Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the
 **Checked with a standard validator:** every `go test` compiles both schemas with `santhosh-tekuri/jsonschema` (v6, which passes the official JSON Schema test suite for draft 2020-12), and checks that the docs site's own `alloy.config.yaml` is valid, a typo isn't, and a page with built-in and custom fields is valid. It's a test-only dependency, so no Node is needed anywhere: editors read the schema themselves, and Alloy checks the config in Go as before.
 
 Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
+
+**Empty values (issue #1733):** the config schema rejects an empty value where the build stops for one: `title`, `watch[].from` and `passthrough[].from`. `baseURL` already has a pattern.
 
 ### Build Progress Output
 

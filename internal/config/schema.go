@@ -34,7 +34,7 @@ var schemaForms = map[string]string{
 // list. A new key needs an entry here. Descriptions are plain text on one
 // line, since editors show them as they are.
 var schemaKeys = map[string]schema.Node{
-	"title":       {Description: "Site title. Templates have it as site.title."},
+	"title":       {Description: "Site title. Templates have it as site.title.", Pattern: `[\s\S]`}, // any character, a line break too
 	"baseURL":     {Description: "The site's full URL, with http:// or https://. Used for absolute URLs and the sitemap.", Pattern: "^https?://"},
 	"language":    {Description: "The site's language code. Templates have it as site.language."},
 	"timezone":    {Description: "The time zone dates are read and shown in, as an IANA name such as America/Los_Angeles."},
@@ -108,13 +108,14 @@ var schemaKeys = map[string]schema.Node{
 
 	"passthrough":           {Description: "Files outside the static directory to copy to the output."},
 	"passthrough[]":         {Required: []string{"from"}},
-	"passthrough[].from":    {Description: "File, directory or glob pattern to copy, relative to the project root."},
+	"passthrough[].from":    {Description: "File, directory or glob pattern to copy, relative to the project root.", Pattern: `[\s\S]`},
 	"passthrough[].to":      {Description: "Where to copy it in the output directory. \".\" is the directory itself."},
 	"passthrough[].exclude": {Description: "Glob patterns of files to leave out."},
 
-	"watch":        {Description: "Directories outside the project's own that alloy dev and alloy serve watch."},
-	"watch[]":      {Required: []string{"from", "type"}},
-	"watch[].from": {Description: "Directory or glob pattern to watch. It can't be inside one of the project's own directories."},
+	"watch":   {Description: "Directories outside the project's own that alloy dev and alloy serve watch."},
+	"watch[]": {Required: []string{"from", "type"}},
+	"watch[].from": {Description: "Directory or glob pattern to watch. It can't be inside one of the project's own directories.",
+		Pattern: `[^/\\]`}, // Validate counts slashes alone as empty
 	"watch[].type": {Description: "What a change there counts as.", Enum: []string{"content", "layout", "data"}},
 
 	"sitemap":            {Description: "Options for sitemap.xml, or false for no sitemap.", Default: true},
