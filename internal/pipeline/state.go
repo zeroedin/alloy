@@ -20,7 +20,13 @@ type PipelineState struct {
 	Registry    *plugin.Registry
 	Hooks       *plugin.HookRegistry
 	CascadeData map[string]map[string]interface{}
-	SiteData    map[string]interface{}
+	// SiteData is site.data before onAfterValidation. Pages get their data
+	// from it, pagination its items, and plugins have it as alloy.data.
+	SiteData map[string]interface{}
+	// TemplateData is site.data as templates read it, with what
+	// onAfterValidation changed, or nil when that's SiteData. alloy dev sets
+	// both from the last full build (issue #1681).
+	TemplateData map[string]interface{}
 	// SourceData holds each source's value by its site.data key, as last
 	// fetched and before onDataFetched. A data file edit reloads only the
 	// data files, and puts these back over them (issue #1402).
@@ -55,6 +61,24 @@ type PipelineState struct {
 	// CopyOrigins maps a copied output path to the project-relative source file
 	// that produces it.
 	CopyOrigins map[string]string
+}
+
+// UseBuildData makes the state use the data of result, a full build.
+func (ps *PipelineState) UseBuildData(result *BuildResult) {
+	if ps == nil || result == nil || result.SiteData == nil {
+		return
+	}
+	ps.SiteData = result.PreHookData
+	ps.TemplateData = result.SiteData
+	ps.SourceData = result.SourceData
+	if ps.Registry == nil {
+		return
+	}
+	for _, rt := range ps.Registry.Runtimes() {
+		if err := rt.SetSiteData(ps.SiteData); err != nil {
+			log.Printf("warning: updating plugin site data: %v", err)
+		}
+	}
 }
 
 // DataError returns why the data files didn't load when a rebuild last read
