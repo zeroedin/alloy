@@ -70,6 +70,11 @@ type BuildOptions struct {
 	PipelineState          *PipelineState   // pre-built state to reuse (BuildIncremental only)
 	Profile                bool             // true = record per-stage timing in BuildResult.StageTimings
 	Reporter               ProgressReporter // progress output; nil = silent
+
+	// OutputClaims, when set, gets every output path a full Build found, with
+	// its source, also when the Build fails after that. It stays nil when the
+	// Build fails before it can look for conflicts (issue #1674).
+	OutputClaims *[]validation.OutputPathEntry
 }
 
 // BuildResult holds the outcome of a build.
@@ -696,6 +701,9 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 	ps.OutputClaims = outputEntries
 	ps.CopyOrigins = copyOrigins
+	if options.OutputClaims != nil {
+		*options.OutputClaims = outputEntries
+	}
 
 	if conflicts, _ := validation.DetectConflicts(outputEntries); len(conflicts) > 0 {
 		return nil, formatConflicts(conflicts)
@@ -1209,9 +1217,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	buildCache.SetLinks(linked, drafts, unwrittenFormats(pages, layoutsDir, permalinkCfg))
 	buildCache.SetPluginOutputs(pluginOutputs)
 	broken := CheckLinks(cfg, buildCache, outputEntries)
-	// alloy dev goes on, so a page can link to one that isn't written yet.
-	if len(broken) > 0 && cfg.Links.FailOnBroken && !cfg.Dev {
-		return nil, &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+	if err := FailOnBrokenLinks(cfg, broken); err != nil {
+		return nil, err
 	}
 
 	timer.Stop()
