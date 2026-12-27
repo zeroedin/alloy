@@ -19,7 +19,8 @@ type LanguageContext struct {
 }
 
 // BuildLanguageContexts creates a LanguageContext for each declared language.
-// Returns contexts sorted by weight (lowest first = default language).
+// Returns contexts sorted by weight (lowest first = default language), then
+// by code.
 func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageContext, error) {
 	if cfg == nil || len(cfg) == 0 {
 		return nil, fmt.Errorf("no languages configured: at least one language must be declared")
@@ -39,7 +40,8 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 		})
 	}
 
-	// Sort by weight (lowest first)
+	// Sort by weight (lowest first), then by code: cfg has no order of its own
+	// (issue #1671).
 	sort.Slice(contexts, func(i, j int) bool {
 		wi := 0
 		wj := 0
@@ -49,7 +51,10 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 		if c := cfg[contexts[j].Code]; c != nil {
 			wj = c.Weight
 		}
-		return wi < wj
+		if wi != wj {
+			return wi < wj
+		}
+		return contexts[i].Code < contexts[j].Code
 	})
 
 	return contexts, nil
