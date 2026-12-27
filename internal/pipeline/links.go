@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/fetch"
 	"github.com/zeroedin/alloy/internal/links"
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
@@ -172,7 +174,39 @@ func CheckLinks(cfg *config.Config, c *cache.Cache, claims []validation.OutputPa
 			})
 		}
 	}
+	hideHeaderValues(cfg, broken)
 	return broken
+}
+
+// hideHeaderValues puts ${NAME} in the broken links in place of the value of a
+// variable that a source sends in its headers. alloy dev lists them before
+// CheckOutput finds the value in the page (issue #1757).
+func hideHeaderValues(cfg *config.Config, broken []builderr.Warning) {
+	variables := headerVariables(cfg)
+	if len(broken) == 0 || len(variables) == 0 {
+		return
+	}
+	hide := func(text string) string { return fetch.RedactText(text, variables) }
+	// A target is decoded, has one slash for two and ends at a ?, so it can
+	// have such a value in a form that hide doesn't know, or a part of it.
+	changes := slices.ContainsFunc(variables, func(v fetch.Variable) bool {
+		return strings.ContainsAny(v.Value, "?#% \t") || path.Clean("/"+v.Value) != "/"+v.Value
+	})
+	for i := range broken {
+		b := &broken[i]
+		url, link, target := hide(b.URL), hide(b.Link), hide(b.Target)
+		if changes {
+			// The link's own path, when a value is in it or in the page's URL.
+			own := link
+			if end := strings.IndexAny(own, "?#"); end >= 0 {
+				own = own[:end]
+			}
+			if url != b.URL || !strings.HasPrefix(b.Link, own) {
+				target = own
+			}
+		}
+		b.URL, b.Link, b.Target = url, link, target
+	}
 }
 
 // addLinkedFrom gives each page in the manifest the URLs of the other pages
