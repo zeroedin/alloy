@@ -102,4 +102,29 @@ var _ = Describe("A build error never names the wrong file for a value (issue #1
 		_, values := failed(failing)
 		Expect(values).To(ConsistOf(valueSource{Name: "page.n", File: "content/blog/_data.yaml", Line: 1}))
 	})
+
+	It("names no file when Liquid works out a key in brackets", func() {
+		// page.key is a text, so page.key.first is empty, and no group fits.
+		write("content/post.md", "---\ntitle: Post\nkey: small\n---\nPost\n")
+		write("data/groups.yaml", "small:\n  count: 5\n")
+		out, values := failed("{{ 10 | divided_by: site.data.groups[page.key.first].count }}")
+		Expect(values).To(BeEmpty(), "groups.small isn't what the template reads")
+		Expect(out).NotTo(ContainSubstring("data/groups.yaml"))
+	})
+
+	It("names the hook a page's value comes from, not a later one for site.data", func() {
+		write("content/post.md", "---\ntitle: Post\n---\nPost\n")
+		write("plugins/site.js", `export default function (alloy) {
+  alloy.hook("onAfterValidation", {}, (p) => ({ cascade: { ...p.cascade, other: { n: "none" } } }));
+}
+`)
+		write("plugins/page.js", `export default function (alloy) {
+  alloy.hook("onContentLoaded", { pages: true }, (pages) => pages.map((p) => ({
+    ...p, frontMatter: { ...p.frontMatter, other: { n: "none" } },
+  })));
+}
+`)
+		_, values := failed("{{ 10 | divided_by: page.other.n }}")
+		Expect(values).To(ConsistOf(valueSource{Name: "page.other.n", Plugin: "plugins/page.js", Hook: "onContentLoaded"}))
+	})
 })
