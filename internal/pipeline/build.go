@@ -1402,6 +1402,13 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 	if page.Slug == "" {
 		page.Slug = permalink.ResolveSlug(page)
 	}
+	// Each page that pagination makes gets its URL there, and this one isn't
+	// written (issue #1675).
+	if page.FrontMatter["pagination"] != nil || pageCascade["pagination"] != nil {
+		if itemPermalink(cascade.DeepMerge(pageCascade, page.FrontMatter)) != "" {
+			return "", nil
+		}
+	}
 	url, err := permalink.ResolveFromCascade(page, pageCascade, renderer)
 	if err != nil {
 		return "", err

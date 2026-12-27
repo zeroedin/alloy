@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -54,29 +53,39 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			asVar = "item"
 		}
 
-		// Check if the page has a template permalink (virtual page generation)
-		permalinkStr, _ := page.FrontMatter["permalink"].(string)
-		useTemplatePermalink := permalinkStr != "" && strings.Contains(permalinkStr, "{{")
+		// Check if each item's page has its URL from a template (virtual page
+		// generation)
+		permalinkStr := itemPermalink(page.FrontMatter)
 
 		var contexts []pagination.PaginationContext
 		var paths []string
 
-		if useTemplatePermalink && perPage == 1 {
+		if permalinkStr != "" {
 			// Wrap the base permalink renderer with *ordered.Map conversion
 			// so data fields resolve with dot syntax (member.slug).
 			baseRenderer := newPermalinkRenderer(engine)
 			var renderer pagination.TemplateRenderer = func(source string, ctx map[string]interface{}) (string, error) {
 				url, err := baseRenderer(source, convertOrderedMaps(ctx))
-				if err == nil {
-					err = permalink.CheckPath(url)
+				if err != nil {
+					return "", err
+				}
+				url = strings.TrimSpace(url)
+				if url == "" {
+					return "", fmt.Errorf("template permalink %q rendered to empty string for %s", source, page.RelPath)
+				}
+				if err := permalink.CheckPath(url); err != nil {
+					return "", err
 				}
 				// A page a plugin adds has its URLs as the plugin wrote them.
-				if err != nil || langPrefix == "" || page.Origin != "" {
-					return url, err
+				if langPrefix == "" || page.Origin != "" {
+					return url, nil
 				}
-				return withLanguagePrefix(strings.TrimSpace(url), langPrefix), nil
+				return withLanguagePrefix(url, langPrefix), nil
 			}
 			contexts, paths, err = pagination.PaginateWithTemplatePermalink(resolved, permalinkStr, asVar, renderer)
+			if err != nil {
+				return nil, permalinkError(page, fmt.Errorf("pagination for %s: %w", page.RelPath, err))
+			}
 		} else {
 			basePath := page.URL
 			if basePath == "" {
@@ -84,9 +93,6 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			}
 			pathSegment := cfg.Pagination.Path
 			contexts, paths, err = pagination.Paginate(resolved, perPage, basePath, pathSegment)
-		}
-		if errors.Is(err, permalink.ErrNotPath) {
-			return nil, permalinkError(page, fmt.Errorf("pagination for %s: %w", page.RelPath, err))
 		}
 		if err != nil {
 			log.Printf("warning: pagination for %s: %v", page.RelPath, err)
@@ -149,7 +155,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			// slug comes from there. Any other page has the source page's
 			// URL, so it keeps the source page's slug.
 			switch {
-			case useTemplatePermalink && perPage == 1 && len(pctx.Items) == 1:
+			case permalinkStr != "" && len(pctx.Items) == 1:
 				vp.Slug = permalink.ResolveSlug(vp)
 			case page.Slug != "":
 				vp.Slug = page.Slug
@@ -167,6 +173,17 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 		}
 	}
 	return result, nil
+}
+
+// itemPermalink returns the permalink template in frontMatter when pagination
+// makes one page per item with it, and "" when it doesn't.
+func itemPermalink(frontMatter map[string]interface{}) string {
+	pagination, _ := frontMatter["pagination"].(map[string]interface{})
+	template, _ := frontMatter["permalink"].(string)
+	if data, _ := pagination["data"].(string); data == "" || paginationPerPage(pagination) != 1 || !strings.Contains(template, "{{") {
+		return ""
+	}
+	return template
 }
 
 // paginationPerPage returns how many items a page gets with the front matter
