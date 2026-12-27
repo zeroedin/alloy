@@ -8,6 +8,7 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/zeroedin/alloy/internal/config"
+	"github.com/zeroedin/alloy/internal/fileutil"
 	"github.com/zeroedin/alloy/internal/static"
 )
 
@@ -193,9 +194,9 @@ func RecopyPassthroughFile(path string, cfg *config.Config) (string, error) {
 				continue
 			}
 			relPath, _ := filepath.Rel(root, path)
-			normalized := static.NormalizeExcludePatterns(pt.Exclude)
+			normalized := fileutil.NormalizeExcludePatterns(pt.Exclude)
 			if len(normalized) > 0 {
-				excluded, err := static.MatchExcludeNormalized(normalized, relPath)
+				excluded, err := fileutil.MatchExcludeNormalized(normalized, relPath)
 				if err != nil {
 					return "", err
 				}
@@ -210,11 +211,11 @@ func RecopyPassthroughFile(path string, cfg *config.Config) (string, error) {
 			continue
 		}
 		relPath, _ := filepath.Rel(pt.From, path)
-		normalized := static.NormalizeExcludePatterns(pt.Exclude)
+		normalized := fileutil.NormalizeExcludePatterns(pt.Exclude)
 		// A build leaves out a folder that matches with all that's in it, so
 		// the folders above the file count too (issue #1673).
 		for p := relPath; len(normalized) > 0 && p != "."; p = filepath.Dir(p) {
-			excluded, err := static.MatchExcludeNormalized(normalized, p)
+			excluded, err := fileutil.MatchExcludeNormalized(normalized, p)
 			if err != nil {
 				return "", err
 			}

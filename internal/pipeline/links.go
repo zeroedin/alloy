@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,11 +28,20 @@ import (
 // every output path. alloy dev keeps them in the build cache, since a deleted
 // page breaks links on pages that a rebuild doesn't render again.
 
-// pageLinks holds the links of each HTML page by its output path.
-type pageLinks map[string][]unique.Handle[links.Link]
+// pageLinks holds the links of each HTML page, and those of its aliases.
+type pageLinks map[linksKey][]unique.Handle[links.Link]
+
+// linksKey is the output path of a page or an alias. In alloy dev they can have
+// the same one, until the site's author solves that conflict.
+type linksKey struct {
+	path  string
+	alias bool
+}
 
 // readLinks reads the links in the pages about to be written. An alias has the
-// same HTML as its page, so its links count once, for the page.
+// same HTML as its page, but a relative link in it can lead somewhere else. So
+// an alias gets only the links with another target than from the page, and the
+// rest count once, for the page (issue #1728).
 func readLinks(cfg *config.Config, pages []*content.Page) pageLinks {
 	site := links.NewSite(cfg.BaseURL)
 	found := make(pageLinks, len(pages))
@@ -42,8 +53,25 @@ func readLinks(cfg *config.Config, pages []*content.Page) pageLinks {
 			for page := range queue {
 				path := output.ComputeOutputPath(page.URL)
 				in := site.In(page.RenderedBody, path)
+				byPath := pageLinks{{path: path}: in}
+				aliases, _ := permalink.ResolveAliases(page)
+				onPage := make(map[unique.Handle[links.Link]]bool)
+				if len(aliases) > 0 {
+					for _, h := range in {
+						onPage[h] = true
+					}
+				}
+				for _, alias := range aliases {
+					path := output.ComputeOutputPath(alias)
+					if filepath.Ext(path) != ".html" {
+						continue
+					}
+					byPath[linksKey{path, true}] = slices.DeleteFunc(site.In(page.RenderedBody, path), func(h unique.Handle[links.Link]) bool {
+						return onPage[h]
+					})
+				}
 				mu.Lock()
-				found[path] = in
+				maps.Copy(found, byPath)
 				mu.Unlock()
 			}
 		})
@@ -58,31 +86,40 @@ func readLinks(cfg *config.Config, pages []*content.Page) pageLinks {
 	return found
 }
 
-// linkedPages lists the site's pages, by URL, with the links read for them. A
-// page this build didn't render keeps those of its last render, in previous.
+// linkedPages lists the site's pages, by URL, with the links read for them, and
+// the aliases with links of their own. A page this build didn't render keeps
+// those of its last render, in previous.
 func linkedPages(manifest []manifestPage, read pageLinks, previous []links.Page) []links.Page {
 	kept := make(pageLinks, len(previous))
 	for _, p := range previous {
-		kept[output.ComputeOutputPath(p.URL)] = p.Links
+		kept[linksKey{output.ComputeOutputPath(p.URL), p.Alias}] = p.Links
+	}
+	linksOf := func(url string, alias bool) []unique.Handle[links.Link] {
+		key := linksKey{output.ComputeOutputPath(url), alias}
+		if in, ok := read[key]; ok {
+			return in
+		}
+		return kept[key]
 	}
 	pages := make([]links.Page, 0, len(manifest))
 	for _, p := range manifest {
-		path := output.ComputeOutputPath(p.URL)
-		in, ok := read[path]
-		if !ok {
-			in = kept[path]
+		pages = append(pages, links.Page{URL: p.URL, Source: p.Source, Links: linksOf(p.URL, false)})
+		for _, alias := range p.Aliases {
+			if in := linksOf(alias, true); len(in) > 0 {
+				pages = append(pages, links.Page{URL: alias, Source: p.Source, Links: in, Alias: true})
+			}
 		}
-		pages = append(pages, links.Page{URL: p.URL, Source: p.Source, Links: in})
 	}
 	sort.SliceStable(pages, func(i, j int) bool { return pages[i].URL < pages[j].URL })
 	return pages
 }
 
 // linkOutput returns the output file that a link to target opens: the file
-// itself or the index.html in the folder, with or without a slash at the end.
+// itself or the index.html in the folder. A slash at the end is only for a
+// folder: servers give 404 for /logo.svg/ (issue #1719).
 func linkOutput(target string, outputs map[string]bool) (string, bool) {
 	path := strings.Trim(target, "/")
-	if path != "" && outputs[path] {
+	if !strings.HasSuffix(target, "/") && outputs[path] {
 		return path, true
 	}
 	path = strings.TrimPrefix(path+"/index.html", "/")
@@ -139,7 +176,8 @@ func CheckLinks(cfg *config.Config, c *cache.Cache, claims []validation.OutputPa
 }
 
 // addLinkedFrom gives each page in the manifest the URLs of the other pages
-// that link to it, or to one of its aliases or other formats.
+// that link to it, or to one of its aliases or other formats. An alias isn't
+// listed as one that links to it.
 func addLinkedFrom(manifest []manifestPage, pages []links.Page) {
 	outputs := make(map[string]bool)
 	owner := make(map[string]int) // output path → index in manifest
@@ -159,6 +197,9 @@ func addLinkedFrom(manifest []manifestPage, pages []links.Page) {
 
 	targets := make(map[unique.Handle[links.Link]]int) // -1: not a page
 	for _, page := range pages {                       // by URL, so each list is sorted
+		if page.Alias {
+			continue
+		}
 		for _, h := range page.Links {
 			i, ok := targets[h]
 			if !ok {
@@ -235,6 +276,16 @@ func unwrittenFormats(pages []*content.Page, layoutsDir string, permalinkCfg map
 	return unwritten
 }
 
+// FailOnBrokenLinks returns the error that broken links are with
+// links.failOnBroken, or nil. alloy dev goes on, so a page can link to one
+// that isn't written yet.
+func FailOnBrokenLinks(cfg *config.Config, broken []builderr.Warning) error {
+	if len(broken) == 0 || !cfg.Links.FailOnBroken || cfg.Dev {
+		return nil
+	}
+	return &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+}
+
 // LogBrokenLinks prints a warning for each target of the broken links.
 func LogBrokenLinks(broken []builderr.Warning) {
 	for _, m := range brokenLinkMessages(broken) {
@@ -243,7 +294,8 @@ func LogBrokenLinks(broken []builderr.Warning) {
 }
 
 // brokenLinkMessages describes each target of the broken links, with the pages
-// that link to it. /team and /team/ are the same target.
+// that link to it. /team and /team/ are the same target, except when only one
+// of them is a draft: with a draft's logo.svg, /logo.svg/ is still broken.
 func brokenLinkMessages(broken []builderr.Warning) []string {
 	type target struct {
 		name  string
@@ -252,13 +304,17 @@ func brokenLinkMessages(broken []builderr.Warning) []string {
 		last  string   // the URL of the last one
 	}
 	var targets []*target
-	byPath := make(map[string]*target)
+	type key struct {
+		path  string
+		draft bool
+	}
+	byKey := make(map[key]*target)
 	for _, b := range broken {
-		path := strings.Trim(b.Target, "/")
-		t := byPath[path]
+		k := key{strings.Trim(b.Target, "/"), b.Draft}
+		t := byKey[k]
 		if t == nil {
 			t = &target{name: b.Target, draft: b.Draft}
-			byPath[path] = t
+			byKey[k] = t
 			targets = append(targets, t)
 		}
 		if n := len(t.pages); n > 0 && t.last == b.URL {
