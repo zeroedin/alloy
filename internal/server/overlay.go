@@ -10,12 +10,13 @@ import (
 // BuildError represents a structured error from the build pipeline,
 // displayed in the browser error overlay during dev mode (alloy serve only).
 type BuildError struct {
-	FilePath string // Source file that caused the error (e.g., "content/blog/my-post.md")
-	Line     int    // Line number in the source file (0 if unavailable)
-	Message  string // Human-readable error description
-	Stage    string // Pipeline stage where the failure occurred (e.g., "template rendering")
-	Snippet  string // Relevant source code lines around the error
-	Page     string // Source file of the page being built ("" if unavailable)
+	FilePath string   // Source file that caused the error (e.g., "content/blog/my-post.md")
+	Line     int      // Line number in the source file (0 if unavailable)
+	Message  string   // Human-readable error description
+	Stage    string   // Pipeline stage where the failure occurred (e.g., "template rendering")
+	Snippet  string   // Relevant source code lines around the error
+	Page     string   // Source file of the page being built ("" if unavailable)
+	Values   []string // Where the values in Snippet came from, one line each (issue #1543)
 }
 
 // OverlayState tracks active build errors for the dev server error overlay.
@@ -103,6 +104,9 @@ func RenderOverlay(errs []BuildError) string {
 		b.WriteString(fmt.Sprintf(`<div>%s</div>`, html.EscapeString(e.Message)))
 		if e.Snippet != "" {
 			b.WriteString(fmt.Sprintf(`<pre>%s</pre>`, html.EscapeString(e.Snippet)))
+		}
+		for _, v := range e.Values {
+			b.WriteString(fmt.Sprintf(`<div>%s</div>`, html.EscapeString(v)))
 		}
 		b.WriteString(`</div>`)
 	}

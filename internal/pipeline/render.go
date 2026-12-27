@@ -14,6 +14,7 @@ import (
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/i18n"
+	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/pagination"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 )
@@ -130,13 +131,15 @@ func renderPages(pages []*content.Page, rc *RenderContext, reporter ProgressRepo
 				}
 				rendered, err := tpl.Render(ctx)
 				if err != nil {
-					return nil, contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					err = contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					return nil, rc.withValues(page, string(html), false, err)
 				}
 				html = rendered
 			} else {
 				result, err := tmpl.RenderTemplate(string(html), page.RelPath, ctx)
 				if err != nil {
-					return nil, contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					err = contentError(page, html, markdown, fmt.Errorf("template rendering: %w", err))
+					return nil, rc.withValues(page, string(html), false, err)
 				}
 				html = []byte(result)
 			}
@@ -289,6 +292,23 @@ func formatOutputPath(htmlPath string, format string) string {
 	return strings.TrimSuffix(htmlPath, ".html") + "." + format
 }
 
+// otherFormats returns the output paths of a page's formats besides HTML, and
+// whether a build writes them. A page without a layout, such as layout: false,
+// gets none: both builds skip them with the layout.
+func otherFormats(page *content.Page, layoutsDir string, permalinkCfg map[string]string) (paths []string, written bool) {
+	if !pageHasNonHTMLOutput(page) {
+		return nil, false
+	}
+	outPath := output.ComputeOutputPath(page.URL)
+	for _, format := range page.Outputs {
+		if format != "html" {
+			paths = append(paths, formatOutputPath(outPath, format))
+		}
+	}
+	layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg)
+	return paths, err == nil && layoutPath != ""
+}
+
 // renderPageFormats renders additional output formats for a page (spec §1e).
 // For each non-HTML format in page.Outputs, resolves a format-specific layout,
 // renders through it, and stores the result in page.FormatBodies.
@@ -314,7 +334,7 @@ func renderPageFormats(page *content.Page, layoutsDir string, rc *RenderContext)
 		fmtCtx["content"] = page.HTML()
 		fmtResult, err := fmtTpl.Render(fmtCtx)
 		if err != nil {
-			return layoutError(page, fmtLayoutPath, fmt.Errorf("rendering format layout %s: %w", fmtLayoutPath, err))
+			return rc.layoutRenderError(page, fmtLayoutPath, fmt.Errorf("rendering format layout %s: %w", fmtLayoutPath, err))
 		}
 		page.FormatBodies[format] = fmtResult
 	}
@@ -350,7 +370,7 @@ func renderPageThroughLayouts(page *content.Page, layoutPath, layoutsDir string,
 		ctx["content"] = page.HTML()
 		layoutResult, err := tpl.Render(ctx)
 		if err != nil {
-			return layoutError(page, lp, fmt.Errorf("rendering layout %s: %w", lp, err))
+			return rc.layoutRenderError(page, lp, fmt.Errorf("rendering layout %s: %w", lp, err))
 		}
 		page.SetRenderedBody(layoutResult)
 	}
