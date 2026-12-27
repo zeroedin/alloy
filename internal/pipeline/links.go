@@ -191,15 +191,21 @@ func draftOutputs(pages []*content.Page, ps *PipelineState, layoutsDir string, p
 			continue
 		}
 		url, err := resolve(page)
-		if err != nil || !output.ShouldWrite(url) {
+		if err != nil {
 			continue
 		}
-		outputs[output.ComputeOutputPath(url)] = true
+		if output.ShouldWrite(url) {
+			outputs[output.ComputeOutputPath(url)] = true
+		} else if applyFolderData(page, ps); itemPermalink(page.FrontMatter) == "" {
+			continue
+		}
+		// The first page that pagination makes has the aliases, also when the
+		// source page has no URL (issue #1675).
 		aliases, _ := permalink.ResolveAliases(page)
 		for _, alias := range aliases {
 			outputs[output.ComputeOutputPath(alias)] = true
 		}
-		if pageHasNonHTMLOutput(page) {
+		if url != "" && pageHasNonHTMLOutput(page) {
 			page.URL = url
 			applyFolderData(page, ps) // it can set the layout
 			if formats, written := otherFormats(page, layoutsDir, permalinkCfg); written {
