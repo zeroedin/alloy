@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -19,6 +20,7 @@ const (
 	StageData    = "data"    // data files
 	StageHook    = "hook"    // a plugin hook
 	StageRender  = "render"  // templates, filters and shortcodes
+	StageLinks   = "links"   // broken links in the finished pages
 )
 
 // Error adds what one layer of the pipeline knows about a failure to Err.
@@ -32,7 +34,32 @@ type Error struct {
 	Line   int    // the line in File, from 1; 0 when it isn't known
 	Page   string // the content file of the page being built
 	Markup string // the failing markup, when it isn't line Line of File
-	Err    error
+	Values []Value
+	// Untraced says that the failing line reads values, and that where they
+	// came from isn't known.
+	Untraced bool
+	Err      error
+}
+
+// Value says where a value on the failing line came from: the file, or the
+// plugin hook, that set it (issue #1543).
+type Value struct {
+	Name   string `json:"name"` // as in page.count or site.data.team[1].count
+	File   string `json:"file,omitempty"`
+	Line   int    `json:"line,omitempty"`   // the line in File, from 1; 0 when it isn't known
+	Plugin string `json:"plugin,omitempty"` // the plugin's file
+	Hook   string `json:"hook,omitempty"`
+}
+
+// String returns v as the terminal and the overlay show it.
+func (v Value) String() string {
+	if v.Plugin != "" {
+		return fmt.Sprintf("%s was set by %s in %s", v.Name, v.Plugin, v.Hook)
+	}
+	if v.Line > 0 {
+		return fmt.Sprintf("%s came from %s, line %d", v.Name, v.File, v.Line)
+	}
+	return fmt.Sprintf("%s came from %s", v.Name, v.File)
 }
 
 func (e *Error) Error() string { return e.Err.Error() }
@@ -43,19 +70,32 @@ func (e *Error) Unwrap() error { return e.Err }
 // .alloy/build-errors.json. Paths are from the project root, with forward
 // slashes. A field that isn't known is left out.
 type Report struct {
-	Stage   string `json:"stage,omitempty"`
-	Hook    string `json:"hook,omitempty"`
-	Message string `json:"message"`
-	File    string `json:"file,omitempty"`
-	Line    int    `json:"line,omitempty"`
-	Page    string `json:"page,omitempty"`
-	Markup  string `json:"markup,omitempty"`
+	Stage    string  `json:"stage,omitempty"`
+	Hook     string  `json:"hook,omitempty"`
+	Message  string  `json:"message"`
+	File     string  `json:"file,omitempty"`
+	Line     int     `json:"line,omitempty"`
+	Page     string  `json:"page,omitempty"`
+	Markup   string  `json:"markup,omitempty"`
+	Values   []Value `json:"values,omitempty"`
+	Untraced bool    `json:"-"`
+}
+
+// Warning is a broken link as tools read it (issue #1561). Its JSON form is
+// one entry under warnings in .alloy/build-errors.json.
+type Warning struct {
+	Stage  string `json:"stage"`
+	Page   string `json:"page"`   // the file to edit: the page's content file, or a taxonomy page's layout
+	URL    string `json:"url"`    // the page with the link
+	Link   string `json:"link"`   // as the page has it
+	Target string `json:"target"` // the address within the site
+	Draft  bool   `json:"draft"`  // the target is a draft
 }
 
 // Describe reports err, with paths from root. Where several layers know a
-// field, the innermost one, closest to the failure, wins. A layer's line and
-// markup belong to its file, so an inner layer that names a file replaces
-// all three.
+// field, the innermost one, closest to the failure, wins. A layer's line,
+// markup and values belong to its file, so an inner layer that names a file
+// replaces them all.
 func Describe(err error, root string) Report {
 	r := Report{Message: err.Error()}
 	for err != nil {
@@ -65,11 +105,15 @@ func Describe(err error, root string) Report {
 			set(&r.Page, e.Page)
 			if e.File != "" {
 				r.File, r.Line, r.Markup = e.File, 0, ""
+				r.Values, r.Untraced = nil, false
 			}
 			if e.Line > 0 {
 				r.Line = e.Line
 			}
 			set(&r.Markup, e.Markup)
+			if len(e.Values) > 0 || e.Untraced {
+				r.Values, r.Untraced = e.Values, e.Untraced
+			}
 		}
 		err = unwrap(err)
 	}
@@ -83,7 +127,24 @@ func Describe(err error, root string) Report {
 	}
 	r.File = fromRoot(r.File, root)
 	r.Page = fromRoot(r.Page, root)
+	r.Values = slices.Clone(r.Values)
+	for i := range r.Values {
+		r.Values[i].File = fromRoot(r.Values[i].File, root)
+	}
 	return r
+}
+
+// ValueLines returns a line for each value on the failing line that says
+// where it came from, or one that says Alloy couldn't tell.
+func (r Report) ValueLines() []string {
+	if r.Untraced && len(r.Values) == 0 {
+		return []string{"Alloy couldn't trace where the values on this line came from."}
+	}
+	var lines []string
+	for _, v := range r.Values {
+		lines = append(lines, v.String())
+	}
+	return lines
 }
 
 func set(field *string, value string) {
@@ -136,7 +197,8 @@ func fromRoot(path, root string) string {
 }
 
 // Details returns the lines the terminal prints under the message: the file
-// and line, the page and the markup, each where it's known.
+// and line, the page, the markup and where its values came from, each where
+// it's known.
 func (r Report) Details() string {
 	var b strings.Builder
 	if r.File != "" {
@@ -151,6 +213,9 @@ func (r Report) Details() string {
 	if r.Markup != "" {
 		fmt.Fprintf(&b, "\n  markup: %s", r.Markup)
 	}
+	for _, line := range r.ValueLines() {
+		fmt.Fprintf(&b, "\n  %s", line)
+	}
 	return b.String()
 }
 
@@ -158,21 +223,25 @@ func (r Report) Details() string {
 // that could break a reader raises it.
 const fileVersion = 1
 
-// Write writes .alloy/build-errors.json under root, with an empty list when
-// the build passed. It writes a temporary file and renames it, so a reader
+// Write writes .alloy/build-errors.json under root, with an empty list of
+// errors when the build passed. It writes a temporary file and renames it, so a reader
 // never sees half a file.
-func Write(root string, reports []Report) error {
+func Write(root string, reports []Report, warnings []Warning) error {
 	if reports == nil {
 		reports = []Report{}
+	}
+	if warnings == nil {
+		warnings = []Warning{}
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false) // markup reads as written: {{ a > b }}
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(struct {
-		Version int      `json:"version"`
-		Errors  []Report `json:"errors"`
-	}{fileVersion, reports}); err != nil {
+		Version  int       `json:"version"`
+		Errors   []Report  `json:"errors"`
+		Warnings []Warning `json:"warnings"`
+	}{fileVersion, reports, warnings}); err != nil {
 		return err
 	}
 
