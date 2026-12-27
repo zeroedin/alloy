@@ -90,7 +90,9 @@ Exclude patterns follow gitignore normalization rules:
 | `demo/*.html` | `demo/*.html` | `demo/foo.html` (not `demo/sub/bar.html`) |
 | `**/*.map` | `**/*.map` | `foo.map`, `sub/bar.map` |
 
-Patterns without `/` match filenames at any depth. Patterns ending with `/` match entire directory trees. Patterns containing `/` match against the relative path as-is.
+Patterns without `/` match names at any depth. Patterns ending with `/` match entire directory trees. Patterns containing `/` match against the relative path as-is.
+
+To leave out a folder, end its name with a `/`, such as `private/`. The bare name, `private`, only works when `from` is a folder. With a glob in `from`, such as `shared/**/*`, each file is compared by itself, so the files in `private` are still copied.
 
 ## Combining Glob and Exclude
 
