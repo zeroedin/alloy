@@ -18,7 +18,6 @@ import (
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/i18n"
-	"github.com/zeroedin/alloy/internal/ordered"
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
 	"github.com/zeroedin/alloy/internal/plugin"
@@ -370,16 +369,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				if hookErr != nil {
 					log.Printf("warning: plugin hook onDataFetched after data reload: %v", hookErr)
 				} else {
-					switch modified := dataResult.(type) {
-					case map[string]interface{}:
-						for k, v := range modified {
-							ps.SiteData[k] = v
-						}
-					case *ordered.Map:
-						for _, entry := range modified.Entries() {
-							ps.SiteData[entry.Key] = entry.Value
-						}
-					}
+					applyDataFetched(ps.SiteData, dataResult)
 					markDataOrigins(ps.SiteData, ps.dataFileKeys)
 				}
 			}
@@ -552,6 +542,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		LayoutCache:    make(map[string]tmpl.Template),
 		PermalinkCfg:   permalinkCfg,
 		Registry:       ps.Registry,
+		State:          ps,
 		SitePages:      tmpl.NewSitePages(),
 	}
 	rendered, renderErr := renderPages(pagesToRender, rc, nil)

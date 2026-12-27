@@ -331,6 +331,21 @@ sitemap: false
 
 Per-page overrides in front matter: `sitemap: { priority: 1.0 }` or `sitemap: false` to exclude a page.
 
+## `links`
+
+Settings for the [check for broken links](/cli/#broken-links) within the site.
+
+```yaml
+links:
+  ignore: ["/api/", "/media/"]
+  failOnBroken: true
+```
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `links.ignore` | string[] | — | The start of paths that aren't checked, such as those the host serves itself. Each starts with `/`, and leaves out the path of a `baseURL` such as `https://example.com/docs`. |
+| `links.failOnBroken` | boolean | `false` | Makes a broken link fail `alloy build` and `alloy serve`. For a single build, use [`alloy build --fail-on-broken-links`](/cli/#broken-links). |
+
 ## `languages`
 
 Opt-in multilingual support. Each key is a language code with its own content tree under `content/<code>/`.

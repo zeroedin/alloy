@@ -138,6 +138,8 @@ type RenderContext struct {
 	Goldmark       goldmark.Markdown
 	PermalinkCfg   map[string]string
 	Registry       *plugin.Registry
+	// State is what a failed render's error is worked out from (issue #1543).
+	State *PipelineState
 	// SitePages builds site.pages once for the renders of a pass, on first
 	// read (issue #1360). Each pass gets a new one, so a page a hook changed
 	// between passes is listed as it is now.
@@ -405,16 +407,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("plugin hook onDataFetched: %w", err)
 	}
-	switch modified := dataResult.(type) {
-	case map[string]interface{}:
-		for k, v := range modified {
-			siteData[k] = v
-		}
-	case *ordered.Map:
-		for _, entry := range modified.Entries() {
-			siteData[entry.Key] = entry.Value
-		}
-	}
+	applyDataFetched(siteData, dataResult)
 	if ps.Hooks.HasHooks(plugin.OnDataFetched) {
 		markDataOrigins(siteData, dataFileKeys)
 	}
@@ -710,50 +703,12 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// Return: { cascade: { ... } } merged into siteData. outputPaths changes
 	// in the return are ignored. Fires after conflict detection passes (issue #975).
 	if hooks.HasHooks(plugin.OnAfterValidation) {
-		validatedPaths := make([]string, len(outputEntries))
-		for i, e := range outputEntries {
-			validatedPaths[i] = e.Path
-		}
 		err := hooks.RunEachWithTimeout(plugin.OnAfterValidation,
 			func(_ int, _ *plugin.HookScope) interface{} {
-				return map[string]interface{}{
-					"outputPaths": validatedPaths,
-					"cascade":     siteData,
-				}
+				return afterValidationPayload(outputEntries, siteData)
 			},
 			func(_ int, _ *plugin.HookScope, result interface{}) error {
-				resultMap, ok := toGoMap(result)
-				if !ok {
-					return nil
-				}
-				for key := range resultMap {
-					if key != "cascade" && key != "outputPaths" {
-						return fmt.Errorf("onAfterValidation returned unrecognized key %q — only \"cascade\" and \"outputPaths\" are recognized", key)
-					}
-				}
-				if _, hasCascade := resultMap["cascade"]; !hasCascade {
-					return nil
-				}
-				// Read cascade from the result as it came back, not from
-				// resultMap: toGoMap turns every object in it into a Go
-				// map, which has no key order (issue #1401).
-				cascadeVal := resultMap["cascade"]
-				if om, ok := result.(*ordered.Map); ok {
-					cascadeVal = om.Get("cascade")
-				}
-				switch cascade := cascadeVal.(type) {
-				case *ordered.Map:
-					for _, entry := range cascade.Entries() {
-						siteData[entry.Key] = entry.Value
-					}
-				case map[string]interface{}:
-					for k, v := range cascade {
-						siteData[k] = v
-					}
-				default:
-					return fmt.Errorf("onAfterValidation cascade must be a map, got %T", cascadeVal)
-				}
-				return nil
+				return applyAfterValidation(siteData, result)
 			},
 		)
 		if err != nil {
@@ -818,6 +773,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			Goldmark:       sharedGoldmark,
 			PermalinkCfg:   permalinkCfg,
 			Registry:       registry,
+			State:          ps,
 			SitePages:      contentSitePages,
 		}
 		batchRendered, renderErr := renderPages(batches[i].pages, rc, reporter)
@@ -985,6 +941,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			LayoutCache:    layoutCache,
 			PermalinkCfg:   permalinkCfg,
 			Registry:       registry,
+			State:          ps,
 			SitePages:      layoutSitePages,
 		}
 		for _, page := range batch.pages {
@@ -1258,9 +1215,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	buildCache.SetLinks(linked, drafts, unwrittenFormats(pages, layoutsDir, permalinkCfg))
 	buildCache.SetPluginOutputs(pluginOutputs)
 	broken := CheckLinks(cfg, buildCache, outputEntries)
-	// alloy dev goes on, so a page can link to one that isn't written yet.
-	if len(broken) > 0 && cfg.Links.FailOnBroken && !cfg.Dev {
-		return nil, &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+	if err := FailOnBrokenLinks(cfg, broken); err != nil {
+		return nil, err
 	}
 
 	timer.Stop()
