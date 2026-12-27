@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/zeroedin/alloy/internal/builderr"
+	"github.com/zeroedin/alloy/internal/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -607,15 +608,50 @@ func validateWriteContainment(cfg *Config) error {
 	// into _site".
 	outputDir := resolvePath(cfg.ProjectRoot, cfg.Build.Output)
 	for i, m := range cfg.Passthrough {
-		if m.To == "" {
-			continue
+		if m.From == "" {
+			return fmt.Errorf("validation error: passthrough[%d].from: missing", i)
 		}
-		if _, _, ok := resolveUnder(outputDir, m.To); !ok {
+		if _, _, ok := resolveUnder(outputDir, m.To); m.To != "" && !ok {
 			return fmt.Errorf("validation error: passthrough[%d].to: path %q writes outside the output directory", i, m.To)
+		}
+		if copiesItself(resolvePath(cfg.ProjectRoot, m.From), outputDir, m) {
+			return fmt.Errorf("validation error: passthrough[%d].from: %q contains the output directory", i, m.From)
 		}
 	}
 
 	return nil
+}
+
+// copiesItself reports whether copying the folder from, as m says, would go on
+// copying its own copy, since from contains the output directory (issue
+// #1690). It wouldn't when m.Exclude leaves out the output directory, the copy
+// in it, or a folder on the way there.
+func copiesItself(from, outputDir string, m PassthroughMapping) bool {
+	if strings.ContainsAny(m.From, "*?[{") {
+		return false // a glob copies only files that are there when it starts
+	}
+	output, _, ok := resolveUnder(from, outputDir)
+	if !ok {
+		return false
+	}
+	toOutput, err := filepath.Rel(from, output)
+	if err != nil {
+		return false
+	}
+	// The output directory again, in the copy.
+	again := filepath.Join(toOutput, m.To, toOutput)
+	if again == "." {
+		return false // the output directory onto itself
+	}
+	folder := ""
+	for _, name := range strings.Split(again, string(filepath.Separator)) {
+		folder = filepath.Join(folder, name)
+		// The copy reports a pattern that isn't valid.
+		if excluded, err := fileutil.MatchExclude(m.Exclude, folder); excluded || err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // resolvePath joins a relative value onto base and returns absolute values

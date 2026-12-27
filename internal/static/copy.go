@@ -34,45 +34,6 @@ func GlobRoot(pattern string) string {
 	return filepath.FromSlash(slashed)
 }
 
-func normalizeExcludePattern(pattern string) string {
-	p := filepath.ToSlash(pattern)
-	if !strings.Contains(p, "/") {
-		return "**/" + p
-	}
-	if strings.HasSuffix(p, "/") {
-		return p + "**"
-	}
-	return p
-}
-
-// NormalizeExcludePatterns pre-normalizes exclude patterns for repeated matching.
-func NormalizeExcludePatterns(patterns []string) []string {
-	normalized := make([]string, len(patterns))
-	for i, p := range patterns {
-		normalized[i] = normalizeExcludePattern(p)
-	}
-	return normalized
-}
-
-// MatchExclude reports whether relPath matches any of the exclude patterns.
-func MatchExclude(patterns []string, relPath string) (bool, error) {
-	return MatchExcludeNormalized(NormalizeExcludePatterns(patterns), relPath)
-}
-
-func MatchExcludeNormalized(normalized []string, relPath string) (bool, error) {
-	slashed := filepath.ToSlash(relPath)
-	for _, norm := range normalized {
-		matched, err := doublestar.Match(norm, slashed)
-		if err != nil {
-			return false, fmt.Errorf("exclude pattern %q: %w", norm, err)
-		}
-		if matched {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // CopyStatic copies all files from staticDir to outputDir.
 // If staticDir does not exist or is empty, it returns nil (no error).
 func CopyStatic(staticDir, outputDir string) error {
@@ -120,7 +81,7 @@ func CopyPassthrough(mappings []config.PassthroughMapping, projectRoot, outputDi
 			}
 		} else {
 			if len(m.Exclude) > 0 {
-				excluded, err := MatchExclude(m.Exclude, filepath.Base(fromPath))
+				excluded, err := fileutil.MatchExclude(m.Exclude, filepath.Base(fromPath))
 				if err != nil {
 					return err
 				}
@@ -154,10 +115,10 @@ func copyGlob(m config.PassthroughMapping, projectRoot, outputDir string) error 
 		return fmt.Errorf("passthrough glob %q: %w", m.From, err)
 	}
 
-	normalized := NormalizeExcludePatterns(m.Exclude)
+	normalized := fileutil.NormalizeExcludePatterns(m.Exclude)
 	for _, match := range matches {
 		if len(normalized) > 0 {
-			excluded, err := MatchExcludeNormalized(normalized, match)
+			excluded, err := fileutil.MatchExcludeNormalized(normalized, match)
 			if err != nil {
 				return err
 			}
@@ -220,7 +181,7 @@ type copyJob struct {
 // copyDirConcurrent walks the source tree, creates directories synchronously,
 // and copies files concurrently using a bounded worker pool.
 func copyDirConcurrent(src, dst string, excludes []string) error {
-	normalized := NormalizeExcludePatterns(excludes)
+	normalized := fileutil.NormalizeExcludePatterns(excludes)
 	var jobs []copyJob
 
 	if err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
@@ -232,7 +193,7 @@ func copyDirConcurrent(src, dst string, excludes []string) error {
 			return err
 		}
 		if rel != "." && len(normalized) > 0 {
-			excluded, matchErr := MatchExcludeNormalized(normalized, rel)
+			excluded, matchErr := fileutil.MatchExcludeNormalized(normalized, rel)
 			if matchErr != nil {
 				return matchErr
 			}
