@@ -757,10 +757,14 @@ sitemap:
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
 
+A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
+
 Disable sitemap generation entirely at the site level:
 ```yaml
 sitemap: false
 ```
+
+`false`, `true` and the object work the same in YAML, TOML and JSON configs. Before #1688, only YAML took `false` and `true`: the other two stopped the build with a type error. A `patch` changeset.
 
 **RSS/Atom Feed**:
 Feeds are **not auto-generated** and have no dedicated feed system. They use the standard multi-format output mechanism — a content page declares `outputs: ["html", "xml"]` and a matching format layout (e.g., `layouts/blog.xml.liquid`) renders the feed XML. The template has access to the same `collections.*`, `taxonomy.*`, and `site.*` context as any other template. No `feed:` config block exists.
@@ -1447,6 +1451,8 @@ languages:
 ```
 
 `strings` is optional. You can declare languages for content routing and output paths without using the strings map at all. If your layouts are language-neutral or you handle translations another way, omit it.
+
+**Languages with the same weight (issue #1671).** They come in the order of their codes: `de`, `en`, `fr`. A language without `weight` has weight 0. So `page.translations` has the same order in every build. Before #1671, the order was random. A `patch` changeset.
 
 **A language with no settings (issue #1656).** Every setting is optional, so `fr:` with nothing after it means the same as `fr: {}`: the language's pages build under `/fr/`, with the site's title. Before #1656, it crashed the build. A `patch` changeset.
 
@@ -3646,6 +3652,17 @@ Reads are the opposite, and the distinction is trust, not direction alone. A con
 validation error: passthrough[0].to: path "../../STOLEN" writes outside the output directory
 validation error: build.output: path "../../ESCAPED" writes outside the project root
 ```
+
+**A passthrough entry can't copy the site into itself (issue #1690).** Two entries fail at config validation, before anything is written:
+- **No `from`,** or an empty one, such as an entry with a typo in the key.
+- **A `from` folder that contains the output directory,** such as `"."` or `".."`. It's fine when `exclude` leaves the output directory out, since the copy never enters it.
+
+```text
+validation error: passthrough[1].from: missing
+validation error: passthrough[0].from: "." contains the output directory
+```
+
+Before #1690, the copy went on copying its own output until the path was too long, and left hundreds of nested folders in `_site`. A `patch` changeset: such a build always failed.
 
 **Migration.** A site whose config writes outside the project builds today and will start failing. That is intended: such a build is placing files somewhere the author is unlikely to have meant, and the files it writes there cannot participate in output path conflict detection (§Pre-Build Validation), because nothing else claims paths outside the output directory. Closing this is what lets the claim set be treated as covering every file a build writes.
 
