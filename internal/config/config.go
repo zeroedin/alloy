@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/zeroedin/alloy/internal/builderr"
+	"github.com/zeroedin/alloy/internal/fileutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -313,11 +314,11 @@ func Load(path string) (*Config, error) {
 			return nil, parseError("YAML", err)
 		}
 	case ".toml":
-		if err := toml.Unmarshal(b, cfg); err != nil {
+		if err := unmarshalConfig(toml.Unmarshal, b, cfg); err != nil {
 			return nil, parseError("TOML", err)
 		}
 	case ".json":
-		if err := jsonCodec.Unmarshal(b, cfg); err != nil {
+		if err := unmarshalConfig(jsonCodec.Unmarshal, b, cfg); err != nil {
 			return nil, parseError("JSON", err)
 		}
 	default:
@@ -331,6 +332,32 @@ func Load(path string) (*Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// unmarshalConfig reads a TOML or JSON config into cfg. sitemap can be a
+// boolean there too, which SitemapConfig.UnmarshalYAML does for YAML. Methods
+// like it for these formats would lose the line of a wrong value in the object
+// (issue #1688).
+func unmarshalConfig(unmarshal func([]byte, interface{}) error, b []byte, cfg *Config) error {
+	var form struct {
+		Sitemap interface{} `toml:"sitemap" json:"sitemap"`
+	}
+	if err := unmarshal(b, &form); err != nil {
+		return err
+	}
+	enabled, isBool := form.Sitemap.(bool)
+	if !isBool {
+		return unmarshal(b, cfg)
+	}
+	file := struct {
+		*Config
+		Sitemap bool `toml:"sitemap" json:"sitemap"` // in place of Config's
+	}{Config: cfg}
+	if err := unmarshal(b, &file); err != nil {
+		return err
+	}
+	cfg.Sitemap.Enabled, cfg.Sitemap.enabledSet = enabled, true
+	return nil
 }
 
 // LoadWithDefaults loads a config file and applies default values.
@@ -400,6 +427,13 @@ func ApplyDefaults(cfg *Config) {
 	for name, tc := range cfg.Taxonomies {
 		if tc == nil {
 			cfg.Taxonomies[name] = &TaxonomyConfig{}
+		}
+	}
+
+	// "posts:" with nothing after it is the same as "posts: {}" (issue #1670).
+	for name, src := range cfg.Sources {
+		if src == nil {
+			cfg.Sources[name] = &SourceConfig{}
 		}
 	}
 }
@@ -607,15 +641,50 @@ func validateWriteContainment(cfg *Config) error {
 	// into _site".
 	outputDir := resolvePath(cfg.ProjectRoot, cfg.Build.Output)
 	for i, m := range cfg.Passthrough {
-		if m.To == "" {
-			continue
+		if m.From == "" {
+			return fmt.Errorf("validation error: passthrough[%d].from: missing", i)
 		}
-		if _, _, ok := resolveUnder(outputDir, m.To); !ok {
+		if _, _, ok := resolveUnder(outputDir, m.To); m.To != "" && !ok {
 			return fmt.Errorf("validation error: passthrough[%d].to: path %q writes outside the output directory", i, m.To)
+		}
+		if copiesItself(resolvePath(cfg.ProjectRoot, m.From), outputDir, m) {
+			return fmt.Errorf("validation error: passthrough[%d].from: %q contains the output directory", i, m.From)
 		}
 	}
 
 	return nil
+}
+
+// copiesItself reports whether copying the folder from, as m says, would go on
+// copying its own copy, since from contains the output directory (issue
+// #1690). It wouldn't when m.Exclude leaves out the output directory, the copy
+// in it, or a folder on the way there.
+func copiesItself(from, outputDir string, m PassthroughMapping) bool {
+	if strings.ContainsAny(m.From, "*?[{") {
+		return false // a glob copies only files that are there when it starts
+	}
+	output, _, ok := resolveUnder(from, outputDir)
+	if !ok {
+		return false
+	}
+	toOutput, err := filepath.Rel(from, output)
+	if err != nil {
+		return false
+	}
+	// The output directory again, in the copy.
+	again := filepath.Join(toOutput, m.To, toOutput)
+	if again == "." {
+		return false // the output directory onto itself
+	}
+	folder := ""
+	for _, name := range strings.Split(again, string(filepath.Separator)) {
+		folder = filepath.Join(folder, name)
+		// The copy reports a pattern that isn't valid.
+		if excluded, err := fileutil.MatchExclude(m.Exclude, folder); excluded || err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // resolvePath joins a relative value onto base and returns absolute values
