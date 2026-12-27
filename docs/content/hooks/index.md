@@ -305,7 +305,7 @@ alloy.hook("onBeforeValidation", {}, (payload) => {
 
 | Return field | Type | Description |
 |---|---|---|
-| `addOutputs` | object | Map of additional output paths to source identifiers |
+| `addOutputs` | object | Map of additional output paths to source identifiers. A path is relative to the output directory: `feed.json`, `./feed.json` and `/feed.json` are the same file. |
 
 Unrecognized keys in the return value produce a build error.
 
