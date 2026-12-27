@@ -64,7 +64,7 @@ func frontMatterTemplateError(page *content.Page, err error) error {
 // file is at fault only when it sets the permalink itself: a _data.yaml can
 // set it too.
 func permalinkError(page *content.Page, err error) error {
-	if s, ok := page.FrontMatter["permalink"].(string); ok && hasTemplateSyntax([]byte(s)) {
+	if s, ok := page.FrontMatter["permalink"].(string); ok && s != "" {
 		return frontMatterTemplateError(page, err)
 	}
 	return pageError(page, err)
