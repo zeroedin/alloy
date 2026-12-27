@@ -757,6 +757,8 @@ sitemap:
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
 
+A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
+
 Disable sitemap generation entirely at the site level:
 ```yaml
 sitemap: false
@@ -1449,6 +1451,8 @@ languages:
 ```
 
 `strings` is optional. You can declare languages for content routing and output paths without using the strings map at all. If your layouts are language-neutral or you handle translations another way, omit it.
+
+**Languages with the same weight (issue #1671).** They come in the order of their codes: `de`, `en`, `fr`. A language without `weight` has weight 0. So `page.translations` has the same order in every build. Before #1671, the order was random. A `patch` changeset.
 
 **A language with no settings (issue #1656).** Every setting is optional, so `fr:` with nothing after it means the same as `fr: {}`: the language's pages build under `/fr/`, with the site's title. Before #1656, it crashed the build. A `patch` changeset.
 
