@@ -2090,3 +2090,5 @@ Cross-package integration paths that should mostly pass once pipeline works:
 2. **Template tag preservation in Markdown** — goldmark must preserve `{{ }}`/`{% %}`. Requires custom extension or placeholder substitution.
 3. **WASM/QuickJS runtime** — May need `wazero` dependency. Most infrastructure-heavy feature. Defer if needed.
 4. **Pipeline test expectations** — `pipeline.Build` tests call `Build(cfg)` without specifying content directory. Need to handle defaults or infer from config.
+
+**A page's address in the sitemap (issue #1779)** — in `GenerateSitemap`, skip a page that `ShouldWrite` leaves out, and end the address with a slash only when the page's file is an `index.html`. Add a missing first slash where the permalink is resolved, in `resolvePagePermalink` and the pagination renderer, after the check for another site; #1773 puts one function there that can do it. Spec: PLAN.md → "A page's address in the sitemap (issue #1779)". Tests: `test/integration/sitemap_addresses_test.go` (5 fail before the change, 3 guard it). A throwaway that did this passed them and the whole suite. A `patch` changeset.

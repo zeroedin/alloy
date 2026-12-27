@@ -757,6 +757,8 @@ sitemap:
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
 
+**A page's address in the sitemap (issue #1779).** `sitemap.xml` lists each page where it is. A page at a file, such as `/f.html` or `/feed.xml`, has no slash at the end. Any other has one, also when its `permalink` doesn't. A page with `permalink: false` isn't written, so it isn't listed. A `permalink` without a slash at the start gets one: `about/` is `/about/`, in `page.url` and everywhere else too. Before #1779, the sitemap had `https://example.com/f.html/`, `https://example.comabout/`, and the homepage for a page with `permalink: false`. A `patch` changeset.
+
 A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
 
 Disable sitemap generation entirely at the site level:
