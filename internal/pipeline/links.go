@@ -238,7 +238,8 @@ func LogBrokenLinks(broken []builderr.Warning) {
 }
 
 // brokenLinkMessages describes each target of the broken links, with the pages
-// that link to it. /team and /team/ are the same target.
+// that link to it. /team and /team/ are the same target, except when only one
+// of them is a draft: with a draft's logo.svg, /logo.svg/ is still broken.
 func brokenLinkMessages(broken []builderr.Warning) []string {
 	type target struct {
 		name  string
@@ -247,13 +248,17 @@ func brokenLinkMessages(broken []builderr.Warning) []string {
 		last  string   // the URL of the last one
 	}
 	var targets []*target
-	byPath := make(map[string]*target)
+	type key struct {
+		path  string
+		draft bool
+	}
+	byKey := make(map[key]*target)
 	for _, b := range broken {
-		path := strings.Trim(b.Target, "/")
-		t := byPath[path]
+		k := key{strings.Trim(b.Target, "/"), b.Draft}
+		t := byKey[k]
 		if t == nil {
 			t = &target{name: b.Target, draft: b.Draft}
-			byPath[path] = t
+			byKey[k] = t
 			targets = append(targets, t)
 		}
 		if n := len(t.pages); n > 0 && t.last == b.URL {
