@@ -1516,6 +1516,8 @@ No throwaway was tried. Where to look:
 
 **A file in more than one passthrough entry (issue #1761)** — `RecopyPassthroughFile` (`internal/server/watcher.go`) returns the path for the first entry that matches, and an error when that one excludes the file. Look at every entry, and have `cmd/dev.go` and `cmd/serve.go` copy or remove the file for each path. Two entries can give the same path: use it once. Spec: PLAN.md → "A file in more than one passthrough entry (issue #1761)". Tests: `test/integration/passthrough_every_entry_test.go` (all 4 fail before the change). A throwaway that tried each entry by itself passed them. A `patch` changeset.
 
+**Every form of `from` (issue #1782)** — `ClassifyChange` (`internal/server/watcher.go`) compares the path with `from` as written: clean `from` first, and count `from` itself (a single file) and `.` as a match. A single file also needs `change` in `cmd/watched_folders.go` to report it: it looks only at what is in a folder that the site uses. For a file in `static/` or `assets/`, have `cmd/dev.go` and `cmd/serve.go` also use the paths from `PassthroughOutputs`. `RecopyPassthroughFile` is no longer in a test: remove it. Spec: PLAN.md → "Every form of `from` (issue #1782)". Tests: `test/integration/recopy_forms_test.go` (7 fail before the change, 5 guard it) and the `PassthroughOutputs` tests in `internal/server/watcher_test.go`. A throwaway of the change passed them. A `patch` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
