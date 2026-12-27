@@ -28,6 +28,27 @@ Error: validation error: passthrough[0].to: path "../../somewhere-else" writes o
 
 The path is checked after it's resolved, so `to: "subdir/../dist"` is fine: it lands in `_site/dist/`.
 
+Every entry needs a `from`. An entry without one, for example because of a typo in the key, fails the build too:
+
+```text
+Error: validation error: passthrough[1].from: missing
+```
+
+A `from` folder can't have the output directory in it, because the copy would then copy itself:
+
+```text
+Error: validation error: passthrough[0].from: "." contains the output directory
+```
+
+To copy such a folder, leave the output directory out with [`exclude`](#exclude-patterns):
+
+```yaml
+passthrough:
+  - from: "."
+    to: "source"
+    exclude: ["_site/"]
+```
+
 ## Glob Patterns
 
 The `from` field accepts glob patterns (`**`, `{a,b}`, `[chars]`) for fine-grained file selection:
