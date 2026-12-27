@@ -34,7 +34,7 @@ var schemaForms = map[string]string{
 // list. A new key needs an entry here. Descriptions are plain text on one
 // line, since editors show them as they are.
 var schemaKeys = map[string]schema.Node{
-	"title":       {Description: "Site title. Templates have it as site.title.", Pattern: "."},
+	"title":       {Description: "Site title. Templates have it as site.title.", Pattern: `[\s\S]`}, // any character, a line break too
 	"baseURL":     {Description: "The site's full URL, with http:// or https://. Used for absolute URLs and the sitemap.", Pattern: "^https?://"},
 	"language":    {Description: "The site's language code. Templates have it as site.language."},
 	"timezone":    {Description: "The time zone dates are read and shown in, as an IANA name such as America/Los_Angeles."},
