@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -70,6 +71,11 @@ type BuildOptions struct {
 	PipelineState          *PipelineState   // pre-built state to reuse (BuildIncremental only)
 	Profile                bool             // true = record per-stage timing in BuildResult.StageTimings
 	Reporter               ProgressReporter // progress output; nil = silent
+
+	// OutputClaims, when set, gets every output path a full Build found, with
+	// its source, also when the Build fails after that. It stays nil when the
+	// Build fails before it can look for conflicts (issue #1674).
+	OutputClaims *[]validation.OutputPathEntry
 }
 
 // BuildResult holds the outcome of a build.
@@ -88,6 +94,9 @@ type BuildResult struct {
 	StageTimings        []StageTiming                // per-stage durations (populated when BuildOptions.Profile is true)
 	Cache               *cache.Cache                 // in-memory cache with content hashes for incremental rebuild (issue #639)
 	SiteData            map[string]interface{}       // enriched site data (data files + external sources + hooks)
+	// PreHookData is SiteData as it was before onAfterValidation. See
+	// PipelineState.SiteData.
+	PreHookData map[string]interface{}
 	// SourceData holds each source's value by its site.data key, as fetched,
 	// before onDataFetched. alloy dev puts these back after a data file
 	// edit, which reloads only the data files (issue #1402).
@@ -646,9 +655,11 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				if !ok {
 					return fmt.Errorf("onBeforeValidation addOutputs must be a map, got %T", addOutputsVal)
 				}
-				for path, source := range addOutputsMap {
+				for file, source := range addOutputsMap {
+					// ./feed.json and /feed.json are feed.json (issue #1729).
+					file = strings.TrimPrefix(path.Clean(filepath.ToSlash(file)), "/")
 					pluginOutputs = append(pluginOutputs, validation.OutputPathEntry{
-						Path:   path,
+						Path:   file,
 						Source: fmt.Sprintf("%v", source),
 					})
 				}
@@ -693,6 +704,9 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 	ps.OutputClaims = outputEntries
 	ps.CopyOrigins = copyOrigins
+	if options.OutputClaims != nil {
+		*options.OutputClaims = outputEntries
+	}
 
 	if conflicts, _ := validation.DetectConflicts(outputEntries); len(conflicts) > 0 {
 		return nil, formatConflicts(conflicts)
@@ -702,20 +716,10 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// Payload: { outputPaths: [...], cascade: { ...siteData... } }.
 	// Return: { cascade: { ... } } merged into siteData. outputPaths changes
 	// in the return are ignored. Fires after conflict detection passes (issue #975).
-	if hooks.HasHooks(plugin.OnAfterValidation) {
-		err := hooks.RunEachWithTimeout(plugin.OnAfterValidation,
-			func(_ int, _ *plugin.HookScope) interface{} {
-				return afterValidationPayload(outputEntries, siteData)
-			},
-			func(_ int, _ *plugin.HookScope, result interface{}) error {
-				return applyAfterValidation(siteData, result)
-			},
-		)
-		if err != nil {
-			return nil, fmt.Errorf("plugin hook onAfterValidation: %w", err)
-		}
-		// A key onDataFetched added is still not a data file's here.
-		markDataOrigins(siteData, dataFileKeys)
+	// ps.SiteData keeps the data from before the hook (issue #1681).
+	siteData, err = runAfterValidation(hooks, outputEntries, siteData, dataFileKeys)
+	if err != nil {
+		return nil, fmt.Errorf("plugin hook onAfterValidation: %w", err)
 	}
 
 	// Output directory cleaning and creation (issue #1255). This runs after the
@@ -822,6 +826,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			SSRSkipped:   cfg.SSR == nil || options.SkipSSR,
 			StageTimings: timer.Timings(),
 			SiteData:     siteData,
+			PreHookData:  ps.SiteData,
 			SourceData:   sourceData,
 			// A site with no content still copies static, asset, and
 			// passthrough files, so the watcher needs its claims (issue #1238).
@@ -1215,9 +1220,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	buildCache.SetLinks(linked, drafts, unwrittenFormats(pages, layoutsDir, permalinkCfg))
 	buildCache.SetPluginOutputs(pluginOutputs)
 	broken := CheckLinks(cfg, buildCache, outputEntries)
-	// alloy dev goes on, so a page can link to one that isn't written yet.
-	if len(broken) > 0 && cfg.Links.FailOnBroken && !cfg.Dev {
-		return nil, &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+	if err := FailOnBrokenLinks(cfg, broken); err != nil {
+		return nil, err
 	}
 
 	timer.Stop()
@@ -1234,6 +1238,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		StageTimings:        timer.Timings(),
 		Cache:               buildCache,
 		SiteData:            siteData,
+		PreHookData:         ps.SiteData,
 		SourceData:          sourceData,
 		OutputClaims:        outputEntries,
 		CopyOrigins:         copyOrigins,
@@ -1407,13 +1412,24 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 	if page.Slug == "" {
 		page.Slug = permalink.ResolveSlug(page)
 	}
-	return permalink.ResolveFromCascade(page, pageCascade, renderer)
+	// Each page that pagination makes gets its URL there, and this one isn't
+	// written (issue #1675).
+	if page.FrontMatter["pagination"] != nil || pageCascade["pagination"] != nil {
+		if itemPermalink(cascade.DeepMerge(pageCascade, page.FrontMatter)) != "" {
+			return "", nil
+		}
+	}
+	url, err := permalink.ResolveFromCascade(page, pageCascade, renderer)
+	if err != nil {
+		return "", err
+	}
+	return url, permalink.CheckPath(url)
 }
 
 // withLanguagePrefix puts prefix, a language's OutputPrefix, in front of a
-// page's URL. An empty URL and one on another site stay as they are.
+// page's URL. An empty URL stays as it is.
 func withLanguagePrefix(url, prefix string) string {
-	if url == "" || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "//") {
+	if url == "" {
 		return url
 	}
 	return "/" + prefix + strings.TrimPrefix(url, "/")

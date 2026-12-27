@@ -581,6 +581,14 @@ Non-index files follow the full chain: front matter `permalink:` → `_data.yaml
 
 **Performance:** 3000 pages with token replacement ≈ 1ms. Only pages with `{{ }}` in their permalink pay the template rendering cost (~50µs each). Pages without `{{` skip the template engine entirely — zero overhead.
 
+### A permalink is a path (issue #1672)
+
+A page is part of this site, so its `permalink` has to be a path. One that starts with a scheme, such as `https://x.example/a/`, or with `//`, stops the build. The error names the page and the permalink, and says that it must be a path. That goes for each way to set one: front matter, `_data.yaml`, a template, and the pages that pagination makes per item.
+
+Before #1672, such a page was written to `_site/https:/x.example/a/`, and the sitemap had `http://localhosthttps://x.example/a/`.
+
+A `minor` changeset with a migration note, since a build that passed can now fail: use a path, or `permalink: false` for a page that shouldn't be written.
+
 ### `permalink: false`
 
 Process the page (include it in collections, make its data available) but don't write an output file. Useful for data-only pages that feed into other pages via collections:
@@ -675,6 +683,17 @@ pagination:
 
 The user can change the segment word (`path: "p"` → `/articles/p/2/`, `path: "seite"` → `/articles/seite/2/`). First page always outputs at the base permalink with no segment.
 
+**A permalink from the item alone (issue #1675).** With `perPage: 1`, the whole permalink can come from the item: `permalink: "{{ product.url }}"`. Each page is at its item's URL. An item without one stops the build: `template permalink "{{ product.url }}" rendered to empty string for products.md`. The source page itself isn't written, so its own URL doesn't count.
+
+Before #1675, such a permalink always stopped the build. A `patch` changeset.
+
+**Outputs and aliases (issue #1669).** The pages that pagination makes get these from their source:
+
+- `outputs`: each page is written in every format, next to its HTML: `/articles/index.json`, `/articles/page/2/index.json`.
+- `aliases`: they go to the first page. An alias is one URL, so it can't go to each of them.
+
+Before #1669, both did nothing on a paginated page. A `patch` changeset.
+
 ### Pagination Context
 
 Templates with pagination receive a `pagination` object:
@@ -738,10 +757,14 @@ sitemap:
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
 
+A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
+
 Disable sitemap generation entirely at the site level:
 ```yaml
 sitemap: false
 ```
+
+`false`, `true` and the object work the same in YAML, TOML and JSON configs. Before #1688, only YAML took `false` and `true`: the other two stopped the build with a type error. A `patch` changeset.
 
 **RSS/Atom Feed**:
 Feeds are **not auto-generated** and have no dedicated feed system. They use the standard multi-format output mechanism — a content page declares `outputs: ["html", "xml"]` and a matching format layout (e.g., `layouts/blog.xml.liquid`) renders the feed XML. The template has access to the same `collections.*`, `taxonomy.*`, and `site.*` context as any other template. No `feed:` config block exists.
@@ -1140,6 +1163,8 @@ A source with `cache` (built-in or plugin) is cached to `.alloy/fetch-cache/` on
 - `cache` value in config sets TTL in seconds
 - If TTL has not expired, cached data is used without fetching
 
+**A source with no settings (issue #1670).** `posts:` with nothing after it means the same as `posts: {}`. It has no `type`, so the build stops: `source "posts": unknown type "": use rest, graphql or plugin`. Before #1670, it crashed the build. A `patch` changeset.
+
 **Caching `rest` and `graphql` sources (issue #1560).** Before #1560, `cache` had no effect on `rest` and `graphql` sources: every build fetched them again and nothing was written. The `rest` entry was named after its URL, so the save failed on the slashes and the error was dropped; the configured TTL wasn't used (it was always 3600); and `graphql` had no caching at all. Now:
 
 - **A `rest` or `graphql` source with `cache: N`** is fetched once, then served from `.alloy/fetch-cache/` until the entry is N seconds old. The data a build reads from the cache is the data it would have fetched.
@@ -1285,6 +1310,33 @@ passthrough:
 
 **Passthrough file watching** — `WatchDirs()` must include all passthrough `from:` directories from config. Passthrough sources are directory trees — the watcher must recursively watch subdirectories, including subdirectories created after the server starts. Changes to passthrough files are classified as `PassthroughChange` and trigger a targeted file recopy instead of a full pipeline rebuild.
 
+**"Serving at" means that changes are seen (issue #1715).** `alloy dev` and `alloy serve` print `Serving at` once they watch the files, so every change after that line shows. In `alloy dev` it therefore comes after the plugins' `onDevServerStart` hooks. The line still prints when the watcher can't start, with the warning that says so.
+
+A change made while the startup build runs isn't covered: it shows with the next change to that file.
+
+Before #1715, the line came first, and a change in between was missed. A `patch` changeset.
+
+**Waiting for `onDevServerStart` (issue #1721).** `alloy dev` can't go on until that hook ends in a JavaScript plugin, with or without Node, so it prints no address before then. When the hook runs past `plugins.timeout`, `alloy dev` prints a warning right away, at startup and when it loads an edited plugin again. The warning names the plugin's file, the hook and the time limit, and says that `alloy dev` waits for it. A `.wasm` plugin is different: `alloy dev` goes on while its hook still runs, so its warning doesn't say that. Before #1721, nothing showed.
+
+**Folders added while the server runs (issue #1673).** When a folder is copied, moved or renamed in a `static`, `assets` or passthrough folder, the output has what a build of the same files makes, in `alloy dev` and `alloy serve`:
+
+- **A new folder:** its files are copied, and those in its folders. The watcher watches them from then on.
+- **A folder moved out or renamed:** the files it had are removed from the output.
+- **Conflicts:** each file is checked as if it was added alone. Only a file with a conflict is left out.
+- **Excluded folders:** a file is left out when `exclude` names a folder it is in, as in a build. This also goes for an edit to a file in a folder that was there at startup. With a glob in `from`, `exclude` is checked against each file's own path only, in a build too, so that does not change.
+
+The system reports only the folder, not the files that were in it already. Before #1673, Alloy tried to copy the folder as a file. That left an empty file with its name in the output, and none of its files.
+
+A `patch` changeset.
+
+**Site folders that appear while the server runs (issue #1691).** `alloy dev` and `alloy serve` use a folder from the moment it's there, whether or not it was there at startup. That goes for every folder they watch: the `structure.*` folders, and those under `passthrough` and `watch`.
+
+- **A folder created later,** such as a first `data/` or `static/`: its files count as changed, and later edits in it are seen.
+- **A folder moved away and back,** as a sync or a branch change can do: the same. The error that a missing `content/` gives in `alloy dev` goes away once it's back.
+- **Nothing else changes:** files elsewhere in the project, such as in `_site/` or `.alloy/`, still don't start a rebuild.
+
+Before #1691, only the folders that were there at startup were watched, and only a restart helped. A `patch` changeset.
+
 ### Watch Directories (issue #530)
 
 Plugin filters may read files from directories outside the standard content tree (e.g., `elements/rh-*/docs/*.md` for component documentation). These directories are invisible to the file watcher, so changes never trigger rebuilds during `alloy serve`.
@@ -1362,13 +1414,14 @@ If two or more sources target the same output path, the build fails immediately 
 - An incremental rebuild must re-check the claims it changes. `BuildIncremental` does not copy static, asset, or passthrough files — the watcher does — so the two paths together must cover the whole claim set.
 - A conflict in dev is not fatal to the server. The overlay shows it, the offending write is skipped, and clearing the conflict clears the overlay on the next rebuild.
 - In `alloy serve`, a conflict is fatal, as it is in `alloy build`: the server prints it and exits 1 (see "Error Handling → `alloy serve`").
-- **Recopy conflicts are judged when the batch settles (issue #1339).** The watcher hands the server a batch of changes in the order they happened. A conflict counts only if it is still there once the whole batch is applied, as a build of the final files would see it. A copy that was blocked by a claim freed later in the same batch (for example, `assets/site.css` created just before `static/site.css` is deleted) is retried and written. A conflict whose source file no longer exists at the end of the batch (created and deleted in the same batch) is dropped, even if another source still owns the path: nothing is left to copy. Only conflicts that remain stop `alloy serve` or show in the `alloy dev` overlay. This rule covers one batch. A later batch with no conflicts doesn't clear an earlier batch's conflict from the `alloy dev` overlay, as before. (A later batch that reports its own conflicts replaces the overlay's list, and a rebuild clears it.)
+- **Recopy conflicts are judged when the batch settles (issue #1339).** The watcher hands the server a batch of changes in the order they happened. A conflict counts only if it is still there once the whole batch is applied, as a build of the final files would see it. A copy that was blocked by a claim freed later in the same batch (for example, `assets/site.css` created just before `static/site.css` is deleted) is retried and written. A conflict whose source file no longer exists at the end of the batch (created and deleted in the same batch) is dropped, even if another source still owns the path: nothing is left to copy. Only conflicts that remain stop `alloy serve` or show in the `alloy dev` overlay. This rule covers one batch; for later ones, see the next point.
+- **A conflict that a later change resolves (issue #1674).** After each batch, the `alloy dev` overlay shows the copy conflicts that are still there, from this batch and from earlier ones. Deleting the file that caused a conflict removes that one, without a rebuild. The others stay. Before #1674, a conflict stayed until the next rebuild, or until another conflict replaced it. A `patch` changeset.
 
 **Lifecycle hooks:**
 
 Two plugin hooks surround the validation pass:
 
-- **`onBeforeValidation`** — Plugins can register additional output paths (e.g., a plugin that generates a `_headers` file or `_redirects` file for Netlify). Payload: `{ outputPaths: ["about/index.html", "blog/index.html", ...] }` — array of all computed output file paths. Return: `{ addOutputs: { "_redirects": "plugin:netlify-redirects" } }` — map of output-file-path → source-label. Added paths feed into conflict detection. Runs immediately before `DetectConflicts()` (after output path computation, after `onPagesReady`, after taxonomy collection and pagination). Return without `addOutputs` key is a no-op (observation only). Unrecognized return keys produce an error. `addOutputs` value must be a map — non-map produces an error. This hook is additive only — plugins cannot remove or modify existing output paths.
+- **`onBeforeValidation`** — Plugins can register additional output paths (e.g., a plugin that generates a `_headers` file or `_redirects` file for Netlify). Payload: `{ outputPaths: ["about/index.html", "blog/index.html", ...] }` — array of all computed output file paths. Return: `{ addOutputs: { "_redirects": "plugin:netlify-redirects" } }` — map of output-file-path → source-label. Added paths feed into conflict detection. Runs immediately before `DetectConflicts()` (after output path computation, after `onPagesReady`, after taxonomy collection and pagination). Return without `addOutputs` key is a no-op (observation only). Unrecognized return keys produce an error. `addOutputs` value must be a map — non-map produces an error. This hook is additive only — plugins cannot remove or modify existing output paths. A path is relative to the output folder: `feed.json`, `./feed.json` and `/feed.json` are the same file, in the conflict check, the broken link check and `onAfterValidation`'s `outputPaths` (issue #1729).
 - **`onAfterValidation`** — Plugins receive the validated output manifest and the site data cascade. Payload: `{ outputPaths: ["about/index.html", ...], cascade: { ...site data... } }`. `outputPaths` is read-only (includes plugin-added paths from `onBeforeValidation`). `cascade` is mutable — changes are applied back to site data. Return: `{ cascade: { ...modified data... } }` — merged into `siteData`. Changes to `outputPaths` in the return are ignored. Return without `cascade` key is a no-op (observation only). Unrecognized return keys produce an error (even alongside recognized keys like `cascade`). Fires immediately after conflict detection passes. This is the point where plugins can inspect what pages will be built, inject data into the cascade for templates, compute derived values, or validate the merged dataset. The cascade is trustworthy here — validation has passed, all pages are confirmed valid.
 
 ```javascript
@@ -1420,6 +1473,8 @@ languages:
 ```
 
 `strings` is optional. You can declare languages for content routing and output paths without using the strings map at all. If your layouts are language-neutral or you handle translations another way, omit it.
+
+**Languages with the same weight (issue #1671).** They come in the order of their codes: `de`, `en`, `fr`. A language without `weight` has weight 0. So `page.translations` has the same order in every build. Before #1671, the order was random. A `patch` changeset.
 
 **A language with no settings (issue #1656).** Every setting is optional, so `fr:` with nothing after it means the same as `fr: {}`: the language's pages build under `/fr/`, with the site's title. Before #1656, it crashed the build. A `patch` changeset.
 
@@ -1809,9 +1864,11 @@ Not part of this rule: `collections.*` items don't carry what these hooks add, i
 
 Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 
-**A broken data file in alloy dev (issue #1608).** When a data file breaks while `alloy dev` runs, the rebuild keeps the last good data and renders the pages with it (issues #719 and #1018), and the browser's error overlay names the file. The rebuild reports the error without failing, as it does an output path conflict (issue #1238). The error stays, whatever else is edited, until the data loads again: the file is fixed or deleted. The same goes for the other errors the data reload can give, such as two files with the same key. Before #1608, only the terminal said so, as `warning: reloading site data: …`, and the overlay was empty. An ordinary page still isn't re-rendered by a data edit alone (issue #1288, not planned). A `patch` changeset.
+**A broken data file in alloy dev (issue #1608).** When a data file breaks while `alloy dev` runs, the rebuild keeps the last good data and renders the pages with it (issues #719 and #1018), and the browser's error overlay names the file. The rebuild reports the error without failing, as it does an output path conflict (issue #1238). The error stays, whatever else is edited, until the data loads again: the file is fixed or deleted. The same goes for the other errors the data reload can give, such as two files with the same key. Before #1608, only the terminal said so, as `warning: reloading site data: …`, and the overlay was empty. An ordinary page still isn't re-rendered by a data edit alone (issue #1288, not planned). On a site with `languages` every rebuild is a full one (issue #1625), so there a broken data file fails it, as it fails `alloy build`: the pages stay as they were until the file is fixed, and as in any full build, only the first error shows. A `patch` changeset.
 
 **Data file changes and PipelineState (issue #717)** — In dev mode, `PipelineState` is created at server startup, and again each time a successful full rebuild reloads the plugins (issue #1474). Each one is reused across the `BuildIncremental` calls that follow it. `PipelineState.SiteData` is loaded from `cfg.Structure.Data` at creation time. When data files change on disk during a dev session, `BuildIncremental` must re-load site data from disk and update `PipelineState.SiteData` before `processPagination` runs. Without this, paginated virtual pages that reference `site.data.*` use stale data — new items are invisible, modified values don't appear, and removed items persist as ghost pages. Data file changes must also invalidate all paginated pages whose `pagination.data` references the changed data source, forcing re-rendering even when the source template's content hash is unchanged. **Error resilience (issue #1018)**: when `loadSiteData` returns an error during the data reload (e.g., a missing external data file or an external-vs-directory key collision), `BuildIncremental` logs the error as a warning and preserves the previous `ps.SiteData` — pages continue rendering with stale data rather than crashing or producing empty output.
+
+**Data from onAfterValidation in alloy dev (issue #1681).** When a data file changes, the rebuild loads the data again and runs both hooks that can change it, in the order of a full build: `onDataFetched`, then `onAfterValidation`. The second gets the new data as `cascade`, and the site's output paths as the rebuild knows them as `outputPaths`. If it fails, the rebuild warns and goes on with the data it has, as for `onDataFetched`. Before #1681, only `onDataFetched` ran, so what `onAfterValidation` had added to `site.data` was gone until the next full rebuild. A `patch` changeset.
 
 **Sources stay after a data file edit (issue #1402).** When a data file changes in `alloy dev`, the rebuild reloads the data files from disk, as above, and keeps every source (plugin, REST and GraphQL) as it was last fetched. `site.data` after the reload holds both:
 
@@ -1958,8 +2015,11 @@ A page's data is merged from global data files, each folder's `_data.yaml`, its 
   ```
 
   A value a hook set reads `page.count was set by plugins/zero.js in onContentLoaded`.
+- **A value that isn't set (issue #1686)** is listed too, in its place on the line: `page.perMinute isn't set`, and `{"name": "page.perMinute", "unset": true}` in `values`. It's often the cause, such as a typo in a field's name. It counts for `page.…`, `site.data.…` and the pagination variable. A field that a file has without a value (`count:`) is set: the error names that file. Before #1686, only the other values on the line were listed.
 - **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
 - **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
+- **Never the wrong source (issue #1720):** when a template or partial gives `page` another meaning, the value isn't the page's, so Alloy says that it couldn't trace it. That goes for `increment` and `decrement`, a loop, `render … with … as page`, a partial that two callers give different values, and `{% include 'cards/page' %}`, where Liquid sets a variable named after the partial.
+- **A slug that is a number (issue #1736):** `page.slug` is always text, so the number `123` from a hook counts as the same value as the text that the template gets.
 
 Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
 
@@ -1990,6 +2050,7 @@ A page at `content/blog/2024/march/post.md` inherits from the nearest ancestor `
   # To include both, list all values in the front matter array.
   ```
 - Front matter always wins over directory data, which wins over global data
+- **Both rules hold at every level (issue #1680).** An object in front matter or `_data.yaml` merges with an object from a data file, a source or a data hook, at every depth, and the higher level's keys win. It replaces a list or a single value at a lower level. The merge makes a new object for the page: `site.data` and the other pages keep theirs. Before #1680, the lower level won in all these cases: with `name: Data` in `data/author.yaml` and `author: {name: Ana}` in front matter, `page.author.name` was `Data`. A build error names the file each value of a merged object came from (issue #1543). A `minor` changeset with a migration note, since a page can show other values than before.
 
 ### Performance: Layered Lookup, Not Deep Copy
 
@@ -3618,6 +3679,17 @@ validation error: passthrough[0].to: path "../../STOLEN" writes outside the outp
 validation error: build.output: path "../../ESCAPED" writes outside the project root
 ```
 
+**A passthrough entry can't copy the site into itself (issue #1690).** Two entries fail at config validation, before anything is written:
+- **No `from`,** or an empty one, such as an entry with a typo in the key.
+- **A `from` folder that contains the output directory,** such as `"."` or `".."`. It's fine when `exclude` leaves the output directory out, since the copy never enters it.
+
+```text
+validation error: passthrough[1].from: missing
+validation error: passthrough[0].from: "." contains the output directory
+```
+
+Before #1690, the copy went on copying its own output until the path was too long, and left hundreds of nested folders in `_site`. A `patch` changeset: such a build always failed.
+
 **Migration.** A site whose config writes outside the project builds today and will start failing. That is intended: such a build is placing files somewhere the author is unlikely to have meant, and the files it writes there cannot participate in output path conflict detection (§Pre-Build Validation), because nothing else claims paths outside the output directory. Closing this is what lets the claim set be treated as covering every file a build writes.
 
 
@@ -4401,7 +4473,7 @@ Starts the development server with live reload. Phase 1 only, in-memory, drafts 
 2. Run initial build via `pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true})` with `cfg.IncludeDrafts = true` (unless `--no-drafts`). Build persists cache to disk for subsequent incremental rebuilds.
 3. Start HTTP server on `--port` (default 3000). If the port is occupied, auto-increment up to 10 consecutive ports. If all 10 are occupied, exit 1 with an error listing the range tried.
 4. Start file watcher for live reload. On file changes, rebuild incrementally — only re-render changed/invalidated pages using the persisted build cache. Falls back to full rebuild for bulk changes (more than 10 file events in one batch that needs a rebuild; static, asset and passthrough files alone are only recopied, unless a plugin's `onFileChanged` returns `invalidateByDependency` paths or the last full build failed) or component changes. Always passes `SkipSSR: true`.
-5. Print startup message: `Serving at http://localhost:<actual-port>` (always shows the actual port, which may differ from `--port` if auto-increment kicked in).
+5. Once the file watcher runs (issue #1715), print startup message: `Serving at http://localhost:<actual-port>` (always shows the actual port, which may differ from `--port` if auto-increment kicked in).
 6. Block until interrupted (Ctrl+C).
 
 **Live reload behind an HTTPS proxy (issue #1556).** `alloy dev` serves plain HTTP and handles no certificates, but a reverse proxy, a tunnel or a hosted development environment can put HTTPS in front of it, so the page the browser sees is `https://`. Browsers block a `ws://` WebSocket from an `https://` page: the constructor throws, and the page never reloads. The live-reload script injected into each page (and into the 404 overlay page, issue #1316) therefore connects with the scheme that matches the page:
@@ -4484,6 +4556,31 @@ alloy dev --base-url http://192.168.1.20:3000
 - **The config file isn't changed.** `alloy dev` and `alloy serve` don't reload the config while they run, so the value holds for the whole run.
 - **Without the option,** nothing changes.
 - Docs: the option in `docs/content/cli/index.md`, a note on the `baseURL` row in `docs/content/configuration/index.md`, and the `url` and `absolute_url` filters. A `minor` changeset.
+
+### JSON Schema for the config and front matter (issue #1548)
+
+Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the config file and the built-in front matter fields. Code editors use them to autocomplete and check `alloy.config.yaml` and front matter (VS Code's YAML extension, Taplo for TOML), and tools that drive Alloy can build forms from them.
+
+**How to get them:**
+- `alloy schema config` and `alloy schema front-matter` print them, for the installed version. Any other argument fails, naming the two.
+- Each release adds them to the docs site at `https://alloyssg.dev/schema/v<version>/config.json` and `front-matter.json`, which is each schema's `$id`. They're made with the released binary's `alloy schema` and added in the release notes PR. Listing them in SchemaStore, so editors match `alloy.config.*` with no setup, can come later.
+
+**The config schema:**
+- `"title": "Alloy config (v<version>)"`.
+- **Generated from the config structs** (`internal/config/config.go`), so it can't drift. Every key the config reads has an entry with its type, its default where it has one, and a one-line description. A test walks the structs and fails when a key has no entry or no description.
+- **Values that take more than one form** use `oneOf`: `plugins.workers` is an integer or `"auto"`; `sitemap` is `false` or an object; a taxonomy is a bare declaration or an object.
+- **Objects with fixed keys reject unknown keys** (`additionalProperties: false`), at the top level too, so a typo such as `plugins.timout` is flagged before a build runs. Maps keyed by the site's own names (`sources`, `taxonomies`, `languages`, `collections`) take any name.
+- **Experimental features** (`ssr`, `structure.components`) carry `"x-alloy-experimental": true`.
+- **Descriptions** live with the config code. A test checks that every top-level key is named in `docs/content/configuration/index.md`, so the docs and the schema describe the same keys.
+- New keys, such as `timezone` (#1553), `sources.<name>.headers` (#1559) and `links` (#1561), are covered as soon as they're in the structs.
+
+**The front matter schema:** the built-in fields (`title`, `date`, `layout`, `permalink`, `slug`, `description`, `summary`, `tags`, `draft`, `publishDate`, `expiryDate`, `aliases`, `outputs`, `sitemap`, `pagination`), each with a description. Written by hand, since front matter has no single struct. Custom fields stay allowed.
+
+**Checked with a standard validator:** every `go test` compiles both schemas with `santhosh-tekuri/jsonschema` (v6, which passes the official JSON Schema test suite for draft 2020-12), and checks that the docs site's own `alloy.config.yaml` is valid, a typo isn't, and a page with built-in and custom fields is valid. It's a test-only dependency, so no Node is needed anywhere: editors read the schema themselves, and Alloy checks the config in Go as before.
+
+Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
+
+**Empty values (issue #1733):** the config schema rejects an empty value where the build stops for one: `title`, `watch[].from` and `passthrough[].from`. `baseURL` already has a pattern.
 
 ### Build Progress Output
 
@@ -5030,7 +5127,9 @@ Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` 
 
 **With a `baseURL` path,** such as `https://example.com/docs`, a site link starts with `/docs/`, which is removed before checking. A root link outside it, such as `/elsewhere/`, belongs to something else on the host and isn't checked.
 
-**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`, with or without a trailing slash on the link.
+**Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`. A link to a folder works with or without a trailing slash. A link to a file with one, such as `/logo.svg/`, goes nowhere: servers give 404 for it (issue #1719).
+
+**Aliases (issue #1728):** an alias has its page's HTML at another URL, so a relative link can go nowhere from the alias only. That is a warning with the alias's URL and the page's file. A link with the same target from both counts once, for the page. `linkedFrom` in the page manifest doesn't list aliases.
 
 **Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
 
@@ -5059,6 +5158,8 @@ A target that is a draft, so it exists in `alloy dev` but not in `alloy build`, 
 - `.alloy/page-manifest.json` (issue #1557) gives each page `linkedFrom`: the URLs of the pages that link to it, each once, sorted, left out when none. An editor can say "2 pages link to this one" before someone deletes it.
 
 **In `alloy dev`,** an incremental rebuild checks every page's links, not only those it rendered again: deleting a page breaks links on pages that didn't change. Alloy keeps each page's links from its last render.
+
+**In `alloy serve`,** a change to a static, asset or passthrough file only copies or removes it, and the links are checked after that too, as in `alloy dev` (issue #1684). A link that's broken now is a warning, or with `links.failOnBroken` an error that stops the server, as after a rebuild. A link that works again leaves `.alloy/build-errors.json`. Before #1684, only a build and a rebuild checked them.
 
 **Cost:** a rough check of Alloy's own docs site (2,529 links on 55 pages) took 0.42 seconds in a script. The check runs in parallel with the page set and reads each output file once.
 

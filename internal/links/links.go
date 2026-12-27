@@ -24,6 +24,7 @@ type Page struct {
 	URL    string
 	Source string // the file to edit to change it
 	Links  []unique.Handle[Link]
+	Alias  bool // URL is an alias, and Links only those that lead elsewhere from it
 }
 
 // Site is where the site is served, from its baseURL.
@@ -145,7 +146,7 @@ func (s Site) resolve(link, folder string, onHost bool) (string, bool) {
 	if link == "" {
 		return "", false
 	}
-	if scheme, rest, ok := cutScheme(link); ok {
+	if scheme, rest, ok := CutScheme(link); ok {
 		host, found := strings.CutPrefix(rest, "//")
 		if !found || s.host == "" || scheme != s.scheme {
 			return "", false
@@ -175,9 +176,9 @@ func (s Site) resolve(link, folder string, onHost bool) (string, bool) {
 	return address, true
 }
 
-// cutScheme splits "https://example.com" into "https" and "//example.com". A
+// CutScheme splits "https://example.com" into "https" and "//example.com". A
 // colon later in a path, as in "/a:b", doesn't make a scheme.
-func cutScheme(link string) (scheme, rest string, ok bool) {
+func CutScheme(link string) (scheme, rest string, ok bool) {
 	scheme, rest, ok = strings.Cut(link, ":")
 	if !ok || scheme == "" {
 		return "", "", false
