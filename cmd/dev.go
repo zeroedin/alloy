@@ -157,19 +157,6 @@ func newDevCommand() *cobra.Command {
 				log.Printf("warning: write server lockfile: %v", err)
 			}
 
-			if !cfg.Quiet {
-				if !cfg.Datetime.IsZero() {
-					fmt.Fprintf(cmd.OutOrStdout(), "Showing the site as of %s\n", cfg.Datetime.Format(time.RFC3339))
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
-				// --no-update-check turns the check off for this run,
-				// whatever updateCheck says (issue #1552).
-				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
-				if cfg.UpdateCheckValue() && !noUpdateCheck {
-					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
-				}
-			}
-
 			// Set up plugin hooks for dev server — uses the same init path as Build()
 			// so WASM cache, conflict detection, and path resolution are consistent.
 			registry, hooks, pluginWarnings := pipeline.DiscoverPlugins(cfg)
@@ -210,17 +197,7 @@ func newDevCommand() *cobra.Command {
 			if psErr != nil {
 				log.Printf("warning: pipeline state init: %v", psErr)
 			}
-			if ps != nil && initialResult != nil && initialResult.SiteData != nil {
-				ps.SiteData = initialResult.SiteData
-				ps.SourceData = initialResult.SourceData
-				if ps.Registry != nil {
-					for _, rt := range ps.Registry.Runtimes() {
-						if err := rt.SetSiteData(ps.SiteData); err != nil {
-							log.Printf("warning: updating plugin site data: %v", err)
-						}
-					}
-				}
-			}
+			ps.UseBuildData(initialResult)
 
 			// The copies that a conflict still blocks. A later change can end
 			// one: each batch judges them again (issue #1674).
@@ -486,17 +463,7 @@ func newDevCommand() *cobra.Command {
 						if ps != nil {
 							ps.AfterFullBuild(cfg)
 						}
-						if ps != nil && fullResult != nil && fullResult.SiteData != nil {
-							ps.SiteData = fullResult.SiteData
-							ps.SourceData = fullResult.SourceData
-							if ps.Registry != nil {
-								for _, rt := range ps.Registry.Runtimes() {
-									if err := rt.SetSiteData(ps.SiteData); err != nil {
-										log.Printf("warning: updating plugin site data: %v", err)
-									}
-								}
-							}
-						}
+						ps.UseBuildData(fullResult)
 						srv.Overlay().ClearErrors()
 						if !cfg.Quiet {
 							log.Printf("rebuild complete")
@@ -509,6 +476,10 @@ func newDevCommand() *cobra.Command {
 					}
 					for _, dp := range depInvalidPaths {
 						changedFiles = append(changedFiles, filepath.ToSlash(filepath.Clean(dp)))
+					}
+					if ps != nil {
+						// For onAfterValidation, after a data file edit.
+						ps.OutputClaims = outputClaims
 					}
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
@@ -589,6 +560,21 @@ func newDevCommand() *cobra.Command {
 			})
 			if watcher != nil {
 				defer watcher.Close()
+			}
+
+			// Changes are watched now, so every one after this line shows (issue
+			// #1715).
+			if !cfg.Quiet {
+				if !cfg.Datetime.IsZero() {
+					fmt.Fprintf(cmd.OutOrStdout(), "Showing the site as of %s\n", cfg.Datetime.Format(time.RFC3339))
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "Serving at http://localhost:%d\n", actualPort)
+				// --no-update-check turns the check off for this run,
+				// whatever updateCheck says (issue #1552).
+				noUpdateCheck, _ := cmd.Flags().GetBool("no-update-check")
+				if cfg.UpdateCheckValue() && !noUpdateCheck {
+					maybeNotifyUpdate(cmd.OutOrStdout(), Version)
+				}
 			}
 
 			sigCh := make(chan os.Signal, 1)

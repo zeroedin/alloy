@@ -175,6 +175,19 @@ alloy dev --no-update-check
 
 Use it where a request to GitHub at startup isn't wanted, or where you can't edit the site's config, such as hosted previews and scripts. With it, Alloy makes no request and doesn't read or write its update cache. Every command takes the flag, so a script can pass it to any of them. `alloy version --check` still checks.
 
+### `alloy schema`
+
+Prints a [JSON Schema](https://json-schema.org/) for the config file or for front matter, for the version you have installed.
+
+```bash
+alloy schema config
+alloy schema front-matter
+```
+
+The config schema has every key, with its type, default and description. It allows no other keys, so an editor can flag a typo: see [Check the config in your editor](/configuration/#check-the-config-in-your-editor). The front matter schema has the built-in fields, and allows your own.
+
+Builds don't use the schemas. Each release also has both online, at `https://alloyssg.dev/schema/v<version>/config.json` and `front-matter.json`, from v0.13.0 on.
+
 ### `alloy help`
 
 Prints usage information for all commands and flags.
