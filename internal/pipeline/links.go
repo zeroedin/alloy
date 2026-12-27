@@ -28,9 +28,15 @@ import (
 // every output path. alloy dev keeps them in the build cache, since a deleted
 // page breaks links on pages that a rebuild doesn't render again.
 
-// pageLinks holds the links of each HTML page by its output path, and those of
-// its aliases by theirs.
-type pageLinks map[string][]unique.Handle[links.Link]
+// pageLinks holds the links of each HTML page, and those of its aliases.
+type pageLinks map[linksKey][]unique.Handle[links.Link]
+
+// linksKey is the output path of a page or an alias. In alloy dev they can have
+// the same one, until the site's author solves that conflict.
+type linksKey struct {
+	path  string
+	alias bool
+}
 
 // readLinks reads the links in the pages about to be written. An alias has the
 // same HTML as its page, but a relative link in it can lead somewhere else. So
@@ -47,15 +53,21 @@ func readLinks(cfg *config.Config, pages []*content.Page) pageLinks {
 			for page := range queue {
 				path := output.ComputeOutputPath(page.URL)
 				in := site.In(page.RenderedBody, path)
-				byPath := pageLinks{path: in}
+				byPath := pageLinks{{path: path}: in}
 				aliases, _ := permalink.ResolveAliases(page)
+				onPage := make(map[unique.Handle[links.Link]]bool)
+				if len(aliases) > 0 {
+					for _, h := range in {
+						onPage[h] = true
+					}
+				}
 				for _, alias := range aliases {
 					path := output.ComputeOutputPath(alias)
 					if filepath.Ext(path) != ".html" {
 						continue
 					}
-					byPath[path] = slices.DeleteFunc(site.In(page.RenderedBody, path), func(h unique.Handle[links.Link]) bool {
-						return slices.Contains(in, h)
+					byPath[linksKey{path, true}] = slices.DeleteFunc(site.In(page.RenderedBody, path), func(h unique.Handle[links.Link]) bool {
+						return onPage[h]
 					})
 				}
 				mu.Lock()
@@ -80,20 +92,20 @@ func readLinks(cfg *config.Config, pages []*content.Page) pageLinks {
 func linkedPages(manifest []manifestPage, read pageLinks, previous []links.Page) []links.Page {
 	kept := make(pageLinks, len(previous))
 	for _, p := range previous {
-		kept[output.ComputeOutputPath(p.URL)] = p.Links
+		kept[linksKey{output.ComputeOutputPath(p.URL), p.Alias}] = p.Links
 	}
-	linksOf := func(url string) []unique.Handle[links.Link] {
-		path := output.ComputeOutputPath(url)
-		if in, ok := read[path]; ok {
+	linksOf := func(url string, alias bool) []unique.Handle[links.Link] {
+		key := linksKey{output.ComputeOutputPath(url), alias}
+		if in, ok := read[key]; ok {
 			return in
 		}
-		return kept[path]
+		return kept[key]
 	}
 	pages := make([]links.Page, 0, len(manifest))
 	for _, p := range manifest {
-		pages = append(pages, links.Page{URL: p.URL, Source: p.Source, Links: linksOf(p.URL)})
+		pages = append(pages, links.Page{URL: p.URL, Source: p.Source, Links: linksOf(p.URL, false)})
 		for _, alias := range p.Aliases {
-			if in := linksOf(alias); len(in) > 0 {
+			if in := linksOf(alias, true); len(in) > 0 {
 				pages = append(pages, links.Page{URL: alias, Source: p.Source, Links: in, Alias: true})
 			}
 		}
