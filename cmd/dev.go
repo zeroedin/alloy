@@ -413,7 +413,7 @@ func newDevCommand() *cobra.Command {
 						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "runtime restart")
 						check.failed(errs)
 						pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
-						srv.Overlay().SetErrors(shown)
+						srv.Overlay().SetErrors(append(shown, unreportedConflicts(conflicts)...))
 						srv.BroadcastReload()
 						return
 					}
@@ -424,12 +424,21 @@ func newDevCommand() *cobra.Command {
 				multilingual := len(cfg.Languages) > 0
 
 				if fullBuildFailed || hasFullRebuildChange || multilingual || rebuildScope == server.RebuildFull {
-					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter}); err != nil {
+					var claims []validation.OutputPathEntry
+					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter, OutputClaims: &claims}); err != nil {
 						fullBuildFailed = true
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "rebuild")
 						if len(errs) > 1 { // Build has written the first
 							pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
+						}
+						if claims == nil { // it didn't look for conflicts
+							shown = append(shown, unreportedConflicts(conflicts)...)
+						} else {
+							// Its error lists the conflicts that are left.
+							conflicts = slices.DeleteFunc(conflicts, func(b blockedCopy) bool {
+								return claimCount(claims, b.claimPath) <= 1
+							})
 						}
 						srv.Overlay().SetErrors(shown)
 					} else {
@@ -505,12 +514,7 @@ func newDevCommand() *cobra.Command {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						errs, shown := rebuildErrors(cfg, err, ps.DataError(), "rebuild")
 						check.failed(errs)
-						// It didn't look for conflicts, so all of them are
-						// shown here.
-						for i := range conflicts {
-							conflicts[i].reported = false
-						}
-						shown = append(shown, blockedCopyErrors(conflicts)...)
+						shown = append(shown, unreportedConflicts(conflicts)...)
 						// A file with a leaked value is still in the output,
 						// or this batch copied one.
 						srv.Overlay().SetErrors(append(shown, check.errors()...))
@@ -752,6 +756,15 @@ func blockedCopyErrors(still []blockedCopy) []server.BuildError {
 		})
 	}
 	return errs
+}
+
+// unreportedConflicts returns every copy still blocked, after a rebuild that
+// failed before it looked for conflicts.
+func unreportedConflicts(still []blockedCopy) []server.BuildError {
+	for i := range still {
+		still[i].reported = false
+	}
+	return blockedCopyErrors(still)
 }
 
 // isCopyConflict reports whether e is from blockedCopyErrors. A conflict from a
