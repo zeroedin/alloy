@@ -497,6 +497,11 @@ type layerValue struct {
 	value interface{}
 }
 
+// emptyIn is the key that inLayer adds to an object with nothing in it, for
+// the layerValue with its file (issue #1770). Merging then keeps the keys that
+// another layer gives the object. No file has a key like it.
+const emptyIn = "\x00empty in"
+
 // inLayer returns v with a layerValue for each value in it that merging
 // replaces whole: everything but an object.
 func inLayer(file string, v interface{}) interface{} {
@@ -512,6 +517,9 @@ func inLayer(file string, v interface{}) interface{} {
 		}
 	default:
 		return layerValue{file, v}
+	}
+	if len(out) == 0 {
+		out[emptyIn] = layerValue{file, nil}
 	}
 	return out
 }
@@ -576,7 +584,13 @@ func (t *valueTracer) withoutLayers(v interface{}, files *[]string) interface{} 
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(v))
 		for k, item := range v {
-			out[k] = t.withoutLayers(item, files)
+			if k != emptyIn {
+				out[k] = t.withoutLayers(item, files)
+			}
+		}
+		if len(out) == 0 {
+			// Its keys would say which files it's from.
+			t.withoutLayers(v[emptyIn], files)
 		}
 		return out
 	}
