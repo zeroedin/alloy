@@ -127,18 +127,23 @@ func Redact(err error, variables []Variable) error {
 	if err == nil {
 		return nil
 	}
-	msg := err.Error()
-	// The longest first, as a value can be the start of another.
-	longestFirst := slices.SortedFunc(slices.Values(variables), func(a, b Variable) int { return len(b.Value) - len(a.Value) })
-	for _, v := range longestFirst {
-		for _, form := range v.Forms() {
-			msg = strings.ReplaceAll(msg, form, "${"+v.Name+"}")
-		}
-	}
+	msg := RedactText(err.Error(), variables)
 	if msg == err.Error() {
 		return err
 	}
 	return errors.New(msg)
+}
+
+// RedactText returns text with ${NAME} for each variable's value in it.
+func RedactText(text string, variables []Variable) string {
+	// The longest first, as a value can be the start of another.
+	longestFirst := slices.SortedFunc(slices.Values(variables), func(a, b Variable) int { return len(b.Value) - len(a.Value) })
+	for _, v := range longestFirst {
+		for _, form := range v.Forms() {
+			text = strings.ReplaceAll(text, form, "${"+v.Name+"}")
+		}
+	}
+	return text
 }
 
 // FindVariable returns the name of a variable whose value is in data, a
