@@ -73,6 +73,9 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				if url == "" {
 					return "", fmt.Errorf("template permalink %q rendered to empty string for %s", source, page.RelPath)
 				}
+				if err := permalink.CheckPath(url); err != nil {
+					return "", err
+				}
 				// A page a plugin adds has its URLs as the plugin wrote them.
 				if langPrefix == "" || page.Origin != "" {
 					return url, nil
@@ -109,6 +112,11 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				Layout:      page.Layout,
 				Kind:        "page",
 				Origin:      page.Origin,
+				Outputs:     page.Outputs,
+			}
+			// An alias is one URL, so only the first page has it (issue #1669).
+			if i == 0 {
+				vp.Aliases = page.Aliases
 			}
 			vp.PaginatedFrom = page.SourcePath
 			vp.PageNumber = pctx.PageNumber
