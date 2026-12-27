@@ -511,7 +511,7 @@ The `path` key in the return value is ignored — the file is always written to 
 
 ### onFileChanged
 
-Fires once per file-watch batch during `alloy dev`. The payload is an array of change events, not a single path.
+Fires once per file-watch batch during `alloy dev`. The payload is an array of change events, not a single path. When a folder is added, renamed or deleted, there's one event for each file in it, and none for the folder itself.
 
 ```javascript
 alloy.hook("onFileChanged", {}, (events) => {
