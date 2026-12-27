@@ -115,10 +115,11 @@ func linkedPages(manifest []manifestPage, read pageLinks, previous []links.Page)
 }
 
 // linkOutput returns the output file that a link to target opens: the file
-// itself or the index.html in the folder, with or without a slash at the end.
+// itself or the index.html in the folder. A slash at the end is only for a
+// folder: servers give 404 for /logo.svg/ (issue #1719).
 func linkOutput(target string, outputs map[string]bool) (string, bool) {
 	path := strings.Trim(target, "/")
-	if path != "" && outputs[path] {
+	if !strings.HasSuffix(target, "/") && outputs[path] {
 		return path, true
 	}
 	path = strings.TrimPrefix(path+"/index.html", "/")
@@ -231,15 +232,21 @@ func draftOutputs(pages []*content.Page, ps *PipelineState, layoutsDir string, p
 			continue
 		}
 		url, err := resolve(page)
-		if err != nil || !output.ShouldWrite(url) {
+		if err != nil {
 			continue
 		}
-		outputs[output.ComputeOutputPath(url)] = true
+		if output.ShouldWrite(url) {
+			outputs[output.ComputeOutputPath(url)] = true
+		} else if applyFolderData(page, ps); itemPermalink(page.FrontMatter) == "" {
+			continue
+		}
+		// The first page that pagination makes has the aliases, also when the
+		// source page has no URL (issue #1675).
 		aliases, _ := permalink.ResolveAliases(page)
 		for _, alias := range aliases {
 			outputs[output.ComputeOutputPath(alias)] = true
 		}
-		if pageHasNonHTMLOutput(page) {
+		if url != "" && pageHasNonHTMLOutput(page) {
 			page.URL = url
 			applyFolderData(page, ps) // it can set the layout
 			if formats, written := otherFormats(page, layoutsDir, permalinkCfg); written {
@@ -269,6 +276,16 @@ func unwrittenFormats(pages []*content.Page, layoutsDir string, permalinkCfg map
 	return unwritten
 }
 
+// FailOnBrokenLinks returns the error that broken links are with
+// links.failOnBroken, or nil. alloy dev goes on, so a page can link to one
+// that isn't written yet.
+func FailOnBrokenLinks(cfg *config.Config, broken []builderr.Warning) error {
+	if len(broken) == 0 || !cfg.Links.FailOnBroken || cfg.Dev {
+		return nil
+	}
+	return &builderr.Error{Stage: builderr.StageLinks, Err: &brokenLinksError{broken}}
+}
+
 // LogBrokenLinks prints a warning for each target of the broken links.
 func LogBrokenLinks(broken []builderr.Warning) {
 	for _, m := range brokenLinkMessages(broken) {
@@ -277,7 +294,8 @@ func LogBrokenLinks(broken []builderr.Warning) {
 }
 
 // brokenLinkMessages describes each target of the broken links, with the pages
-// that link to it. /team and /team/ are the same target.
+// that link to it. /team and /team/ are the same target, except when only one
+// of them is a draft: with a draft's logo.svg, /logo.svg/ is still broken.
 func brokenLinkMessages(broken []builderr.Warning) []string {
 	type target struct {
 		name  string
@@ -286,13 +304,17 @@ func brokenLinkMessages(broken []builderr.Warning) []string {
 		last  string   // the URL of the last one
 	}
 	var targets []*target
-	byPath := make(map[string]*target)
+	type key struct {
+		path  string
+		draft bool
+	}
+	byKey := make(map[key]*target)
 	for _, b := range broken {
-		path := strings.Trim(b.Target, "/")
-		t := byPath[path]
+		k := key{strings.Trim(b.Target, "/"), b.Draft}
+		t := byKey[k]
 		if t == nil {
 			t = &target{name: b.Target, draft: b.Draft}
-			byPath[path] = t
+			byKey[k] = t
 			targets = append(targets, t)
 		}
 		if n := len(t.pages); n > 0 && t.last == b.URL {
