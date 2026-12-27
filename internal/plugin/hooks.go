@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -449,6 +450,10 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 		res, ok := awaitHook(ctx, cancel, ch)
 		if !ok {
 			current = preHook
+			if event == OnDevServerStart {
+				r.warnSlowStart(h)
+				continue
+			}
 			r.addWarning(fmt.Sprintf("hook timeout: %s exceeded %dms", string(event), r.timeout))
 			continue
 		}
@@ -466,6 +471,17 @@ func (r *HookRegistry) RunWithTimeoutValidated(event HookName, payload interface
 		current = res.val
 	}
 	return current, nil
+}
+
+// warnSlowStart prints that h, an onDevServerStart hook, ran past its limit.
+// It isn't kept with the other warnings: alloy dev prints those after a
+// rebuild, and the first one can't start before the hook ends (issue #1721).
+func (r *HookRegistry) warnSlowStart(h priorityHook) {
+	waits := "; alloy dev waits until it ends"
+	if filepath.Ext(h.file) == ".wasm" {
+		waits = "" // nothing alloy dev does next needs a .wasm plugin to be free
+	}
+	log.Printf("warning: %s: %s ran past its limit of %dms (plugins.timeout)%s", h.file, OnDevServerStart, r.timeout, waits)
 }
 
 // hookReturn is what a hook's goroutine sends: the hook's result, and
