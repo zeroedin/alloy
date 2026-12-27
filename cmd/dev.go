@@ -199,6 +199,10 @@ func newDevCommand() *cobra.Command {
 			}
 			ps.UseBuildData(initialResult)
 
+			// The copies that a conflict still blocks. A later change can end
+			// one: each batch judges them again (issue #1674).
+			var conflicts []blockedCopy
+
 			// Set up file watcher for live rebuild
 			watcher := startWatcher(cfg, srv, func(events []server.ChangeEvent, rebuildScope server.RebuildScope) {
 				rebuildMu.Lock()
@@ -228,7 +232,8 @@ func newDevCommand() *cobra.Command {
 				if !filepath.IsAbs(outputDir) {
 					outputDir = filepath.Join(cfg.ProjectRoot, outputDir)
 				}
-				var blocked []blockedCopy
+				blocked := conflicts
+				conflictChanged := false
 				for _, ev := range events {
 					if server.RebuildScopeForChangeType(ev.ChangeType) != server.RebuildRecopy {
 						continue
@@ -245,8 +250,7 @@ func newDevCommand() *cobra.Command {
 					case server.PassthroughChange:
 						dest, err := server.RecopyPassthroughFile(ev.Path, cfg)
 						if err != nil {
-							log.Printf("warning: passthrough recopy: %v", err)
-							continue
+							continue // passthrough leaves this file out
 						}
 						destPath = filepath.Join(cfg.ProjectRoot, dest)
 					}
@@ -264,6 +268,10 @@ func newDevCommand() *cobra.Command {
 						claimPath = filepath.ToSlash(rel)
 					}
 					_, clash := recopyBlockedBy(outputClaims, copyOrigins, claimPath, source)
+					// More than one claim: the last rebuild reported it.
+					if claimCount(outputClaims, claimPath) > 1 {
+						conflictChanged = true
+					}
 
 					if ev.IsRemove {
 						// Deleting a file that lost a conflict must not remove
@@ -272,7 +280,7 @@ func newDevCommand() *cobra.Command {
 						if clash {
 							continue
 						}
-						if err := os.Remove(destPath); err != nil && !os.IsNotExist(err) {
+						if err := removeCopy(destPath, claimPath); err != nil {
 							log.Printf("warning: recopy remove %s: %v", ev.Path, err)
 						}
 						outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
@@ -320,8 +328,11 @@ func newDevCommand() *cobra.Command {
 				}
 				var stillBlocked []blockedCopy
 				outputClaims, copyOrigins, stillBlocked = settleBlockedCopies(blocked, outputClaims, copyOrigins, copyBlocked)
+				conflicts = stillBlocked
 
-				needsRebuild := false
+				// Only a rebuild can tell what's left of a conflict that a
+				// rebuild reported (issue #1674).
+				needsRebuild := conflictChanged
 				for _, ev := range events {
 					if server.RebuildScopeForChangeType(ev.ChangeType) == server.RebuildPipeline {
 						needsRebuild = true
@@ -346,12 +357,11 @@ func newDevCommand() *cobra.Command {
 				if !needsRebuild {
 					// Errors from the last rebuild stay: copying a file
 					// doesn't fix them. Those of a copy are judged again.
-					conflicts := blockedCopyErrors(stillBlocked)
 					errs := slices.DeleteFunc(srv.Overlay().Errors(), func(e server.BuildError) bool {
-						return e.Stage == secretStage || e.Stage == conflictStage && len(conflicts) > 0
+						return e.Stage == secretStage || isCopyConflict(e)
 					})
 					check.links(previousCache, outputClaims)
-					srv.Overlay().SetErrors(append(append(errs, conflicts...), check.errors()...))
+					srv.Overlay().SetErrors(append(append(errs, blockedCopyErrors(conflicts)...), check.errors()...))
 					srv.BroadcastReload()
 					return
 				}
@@ -379,7 +389,7 @@ func newDevCommand() *cobra.Command {
 						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "runtime restart")
 						check.failed(errs)
 						pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
-						srv.Overlay().SetErrors(shown)
+						srv.Overlay().SetErrors(append(shown, unreportedConflicts(conflicts)...))
 						srv.BroadcastReload()
 						return
 					}
@@ -390,16 +400,26 @@ func newDevCommand() *cobra.Command {
 				multilingual := len(cfg.Languages) > 0
 
 				if fullBuildFailed || hasFullRebuildChange || multilingual || rebuildScope == server.RebuildFull {
-					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter}); err != nil {
+					var claims []validation.OutputPathEntry
+					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter, OutputClaims: &claims}); err != nil {
 						fullBuildFailed = true
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "rebuild")
 						if len(errs) > 1 { // Build has written the first
 							pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
 						}
+						if claims == nil { // it didn't look for conflicts
+							shown = append(shown, unreportedConflicts(conflicts)...)
+						} else {
+							// Its error lists the conflicts that are left.
+							conflicts = slices.DeleteFunc(conflicts, func(b blockedCopy) bool {
+								return claimCount(claims, b.claimPath) <= 1
+							})
+						}
 						srv.Overlay().SetErrors(shown)
 					} else {
 						fullBuildFailed = false
+						conflicts = nil // the Build found none, and copied every file
 						check.rebuilt(fullResult)
 						if err := srv.RefreshOutputDir(); err != nil {
 							log.Printf("warning: %v", err)
@@ -464,6 +484,7 @@ func newDevCommand() *cobra.Command {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						errs, shown := rebuildErrors(cfg, err, ps.DataError(), "rebuild")
 						check.failed(errs)
+						shown = append(shown, unreportedConflicts(conflicts)...)
 						// A file with a leaked value is still in the output,
 						// or this batch copied one.
 						srv.Overlay().SetErrors(append(shown, check.errors()...))
@@ -510,15 +531,19 @@ func newDevCommand() *cobra.Command {
 						// and the copy stays skipped. Without refreshed claims
 						// (claim collection failed) nothing is retried.
 						if incrResult != nil && incrResult.OutputClaims != nil && len(stillBlocked) > 0 {
-							var retry []blockedCopy
+							var retry, reported []blockedCopy
 							for _, b := range stillBlocked {
-								if claimCount(outputClaims, b.claimPath) <= 1 {
+								b.reported = claimCount(outputClaims, b.claimPath) > 1
+								if b.reported {
+									reported = append(reported, b)
+								} else {
 									retry = append(retry, b)
 								}
 							}
 							outputClaims, copyOrigins, stillBlocked = settleBlockedCopies(retry, outputClaims, copyOrigins, copyBlocked)
-							claimErrs = append(claimErrs, blockedCopyErrors(stillBlocked)...)
+							conflicts = append(stillBlocked, reported...)
 						}
+						claimErrs = append(claimErrs, blockedCopyErrors(conflicts)...)
 						claimErrs = append(claimErrs, check.errors()...)
 						if len(claimErrs) > 0 {
 							srv.Overlay().SetErrors(claimErrs)
@@ -659,6 +684,8 @@ func (c *outputCheck) errors() []server.BuildError {
 type blockedCopy struct {
 	srcPath, destPath, claimPath, source string
 	existing                             string // the claim still blocking it, set by settleBlockedCopies
+	logged                               string // the message last logged for it
+	reported                             bool   // the last rebuild's errors have the conflict
 }
 
 // settleBlockedCopies judges the copies a batch blocked once the whole batch
@@ -692,15 +719,21 @@ func settleBlockedCopies(blocked []blockedCopy, claims []validation.OutputPathEn
 	return claims, origins, still
 }
 
-// blockedCopyErrors logs each copy still blocked once its batch is settled and
-// returns them as overlay errors. The write stays skipped; the server keeps
-// running and the next clean rebuild clears the overlay.
+// blockedCopyErrors returns the copies still blocked as overlay errors, other
+// than those the last rebuild reported, and logs each one once. The write
+// stays skipped, and the server keeps running.
 func blockedCopyErrors(still []blockedCopy) []server.BuildError {
 	var errs []server.BuildError
-	for _, b := range still {
+	for i, b := range still {
+		if b.reported {
+			continue
+		}
 		msg := fmt.Sprintf("output path conflict: %s is claimed by %s and %s — skipping copy",
 			b.claimPath, b.existing, b.source)
-		log.Printf("warning: %s", msg)
+		if b.logged != msg {
+			log.Printf("warning: %s", msg)
+			still[i].logged = msg
+		}
 		errs = append(errs, server.BuildError{
 			FilePath: b.source,
 			Message:  msg,
@@ -708,6 +741,21 @@ func blockedCopyErrors(still []blockedCopy) []server.BuildError {
 		})
 	}
 	return errs
+}
+
+// unreportedConflicts returns every copy still blocked, after a rebuild that
+// failed before it looked for conflicts.
+func unreportedConflicts(still []blockedCopy) []server.BuildError {
+	for i := range still {
+		still[i].reported = false
+	}
+	return blockedCopyErrors(still)
+}
+
+// isCopyConflict reports whether e is from blockedCopyErrors. A conflict from a
+// rebuild has no file.
+func isCopyConflict(e server.BuildError) bool {
+	return e.Stage == conflictStage && e.FilePath != ""
 }
 
 // claimCount returns how many claims name relPath.
