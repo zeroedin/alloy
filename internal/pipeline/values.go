@@ -143,6 +143,9 @@ func readPath(path tmpl.ValuePath, vars map[string]interface{}) (v readValue, ok
 			continue
 		}
 		child, childKey, found := templateChild(v.value, key)
+		if !found && key == "to_liquid" {
+			continue // Liquid's name for the value itself
+		}
 		if !found {
 			v.value, v.set = nil, false
 			return v, true
@@ -211,6 +214,7 @@ func templateChild(v, key interface{}) (child, childKey interface{}, found bool)
 	case string:
 		switch n := reflect.ValueOf(v); {
 		case key == "size" && (list || kind == reflect.Map || kind == reflect.String),
+			key == "empty" && (list || kind == reflect.String),
 			(key == "first" || key == "last") && kind == reflect.String:
 			return nil, nil, true
 		case key == "first" && list && n.Len() > 0:
