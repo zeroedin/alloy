@@ -108,7 +108,7 @@ var schemaKeys = map[string]schema.Node{
 
 	"passthrough":           {Description: "Files outside the static directory to copy to the output."},
 	"passthrough[]":         {Required: []string{"from"}},
-	"passthrough[].from":    {Description: "File, directory or glob pattern to copy, relative to the project root."},
+	"passthrough[].from":    {Description: "File, directory or glob pattern to copy, relative to the project root.", Pattern: `[\s\S]`},
 	"passthrough[].to":      {Description: "Where to copy it in the output directory. \".\" is the directory itself."},
 	"passthrough[].exclude": {Description: "Glob patterns of files to leave out."},
 
