@@ -1329,6 +1329,14 @@ The system reports only the folder, not the files that were in it already. Befor
 
 A `patch` changeset.
 
+**Site folders that appear while the server runs (issue #1691).** `alloy dev` and `alloy serve` use a folder from the moment it's there, whether or not it was there at startup. That goes for every folder they watch: the `structure.*` folders, and those under `passthrough` and `watch`.
+
+- **A folder created later,** such as a first `data/` or `static/`: its files count as changed, and later edits in it are seen.
+- **A folder moved away and back,** as a sync or a branch change can do: the same. The error that a missing `content/` gives in `alloy dev` goes away once it's back.
+- **Nothing else changes:** files elsewhere in the project, such as in `_site/` or `.alloy/`, still don't start a rebuild.
+
+Before #1691, only the folders that were there at startup were watched, and only a restart helped. A `patch` changeset.
+
 ### Watch Directories (issue #530)
 
 Plugin filters may read files from directories outside the standard content tree (e.g., `elements/rh-*/docs/*.md` for component documentation). These directories are invisible to the file watcher, so changes never trigger rebuilds during `alloy serve`.
