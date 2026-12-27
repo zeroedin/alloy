@@ -241,4 +241,32 @@ var _ = Describe("alloy schema (issue #1548)", func() {
 			"built-in and custom fields are valid")
 		Expect(pageSchema.Validate(instance(`{"title": "Hi", "tags": 5}`))).NotTo(Succeed(), "tags must be a list")
 	})
+
+	// The build stops for these empty values, so the schema rejects them
+	// (issue #1733).
+	DescribeTable("rejects an empty value that stops the build (issue #1733)",
+		func(filled, empty string) {
+			out, err := run("schema", "config")
+			Expect(err).NotTo(HaveOccurred())
+			doc, err := jsonschema.UnmarshalJSON(strings.NewReader(out))
+			Expect(err).NotTo(HaveOccurred())
+			c := jsonschema.NewCompiler()
+			Expect(c.AddResource("config.json", doc)).To(Succeed())
+			sch, err := c.Compile("config.json")
+			Expect(err).NotTo(HaveOccurred())
+			validate := func(body string) error {
+				v, err := jsonschema.UnmarshalJSON(strings.NewReader(body))
+				Expect(err).NotTo(HaveOccurred())
+				return sch.Validate(v)
+			}
+			Expect(validate(filled)).To(Succeed())
+			Expect(validate(empty)).NotTo(Succeed())
+		},
+		Entry("in title",
+			`{"title": "X", "baseURL": "https://example.com"}`,
+			`{"title": "", "baseURL": "https://example.com"}`),
+		Entry("in the from of a watch entry",
+			`{"title": "X", "baseURL": "https://example.com", "watch": [{"from": "../shared", "type": "data"}]}`,
+			`{"title": "X", "baseURL": "https://example.com", "watch": [{"from": "", "type": "data"}]}`),
+	)
 })

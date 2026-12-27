@@ -1685,6 +1685,8 @@ A ninth spec compiles both schemas with `santhosh-tekuri/jsonschema/v6` (v6.0.3,
 - **The docs check:** if a key from #1553, #1559 or #1561 isn't on the configuration page yet when this is built, the test names it. I'll have written those docs once each of them merges.
 - A `minor` changeset.
 
+**Empty values (issue #1733)** — in `internal/config/schema.go`, give `title` and `watch[].from` a pattern that needs a character. Spec: PLAN.md → "JSON Schema for the config and front matter (issue #1548)". Tests: "rejects an empty value that stops the build" in `cmd/schema_test.go` (both fail before the change). A throwaway of the change passed them. No changeset: `alloy schema` is new in v0.13.0.
+
 ### 5D-0: `internal/update` — 30 tests (issue #1071)
 **File**: `internal/update/update.go`
 
