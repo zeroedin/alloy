@@ -268,5 +268,9 @@ var _ = Describe("alloy schema (issue #1548)", func() {
 		Entry("in the from of a watch entry",
 			`{"title": "X", "baseURL": "https://example.com", "watch": [{"from": "../shared", "type": "data"}]}`,
 			`{"title": "X", "baseURL": "https://example.com", "watch": [{"from": "", "type": "data"}]}`),
+		// Since #1690, an entry with an empty from stops the build.
+		Entry("in the from of a passthrough entry",
+			`{"title": "X", "baseURL": "https://example.com", "passthrough": [{"from": "vendor", "to": "lib"}]}`,
+			`{"title": "X", "baseURL": "https://example.com", "passthrough": [{"from": "", "to": "lib"}]}`),
 	)
 })
