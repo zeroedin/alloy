@@ -2019,6 +2019,7 @@ A page's data is merged from global data files, each folder's `_data.yaml`, its 
 - **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
 - **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
 - **Never the wrong source (issue #1720):** when a template or partial gives `page` another meaning, the value isn't the page's, so Alloy says that it couldn't trace it. That goes for `increment` and `decrement`, a loop, `render … with … as page`, a partial that two callers give different values, and `{% include 'cards/page' %}`, where Liquid sets a variable named after the partial.
+- **A slug that is a number (issue #1736):** `page.slug` is always text, so the number `123` from a hook counts as the same value as the text that the template gets.
 
 Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
 
