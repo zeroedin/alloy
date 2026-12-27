@@ -21,6 +21,7 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 		return nil
 	}
 
+	changes := takeEvents(watcher)
 	folders := newWatchedFolders(watcher)
 	watchDirs := server.WatchDirs(cfg)
 	for _, dir := range watchDirs {
@@ -47,7 +48,7 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 
 		for {
 			select {
-			case event, ok := <-watcher.Events:
+			case event, ok := <-changes:
 				if !ok {
 					return
 				}
@@ -99,7 +100,35 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 
 				events, scope := debouncer.Debounce(events)
 				dispatch(events, scope)
+			}
+		}
+	}()
 
+	return watcher
+}
+
+// takeEvents returns watcher's events, and logs its errors. It takes them as
+// soon as they come: on Windows, watching a folder or leaving it waits until
+// they're taken, so the loop that does so for an event can't take them itself.
+func takeEvents(watcher *fsnotify.Watcher) <-chan fsnotify.Event {
+	events := make(chan fsnotify.Event)
+	go func() {
+		defer close(events)
+		var queue []fsnotify.Event
+		for {
+			var out chan<- fsnotify.Event // nil, so never ready, without an event
+			var first fsnotify.Event
+			if len(queue) > 0 {
+				out, first = events, queue[0]
+			}
+			select {
+			case event, ok := <-watcher.Events:
+				if !ok {
+					return
+				}
+				queue = append(queue, event)
+			case out <- first:
+				queue = queue[1:]
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
@@ -108,6 +137,5 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 			}
 		}
 	}()
-
-	return watcher
+	return events
 }
