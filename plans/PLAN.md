@@ -4552,6 +4552,8 @@ Docs: the command in `docs/content/cli/index.md`, and on the configuration page,
 
 **Empty values (issue #1733):** the config schema rejects an empty value where the build stops for one: `title`, `watch[].from` and `passthrough[].from`. `baseURL` already has a pattern.
 
+**More empty values (issue #1759):** the same goes for a path in `data.files`, a source's `url`, `endpoint` and `plugin`, and `ssr.command`. `ssr` needs a `command`. A source that leaves its `url`, `endpoint` or `plugin` out still passes the schema, since which one it needs depends on its `type`; the build stops for it.
+
 ### Build Progress Output
 
 Build progress is displayed differently based on the output context and verbosity flags:

@@ -1712,6 +1712,8 @@ A ninth spec compiles both schemas with `santhosh-tekuri/jsonschema/v6` (v6.0.3,
 
 **Empty values (issue #1733)** — in `internal/config/schema.go`, give `title`, `watch[].from` and `passthrough[].from` a pattern that needs a character. Spec: PLAN.md → "JSON Schema for the config and front matter (issue #1548)". Tests: "rejects an empty value that stops the build" in `cmd/schema_test.go` (all 3 fail before the change). A throwaway of the change passed them. No changeset: `alloy schema` is new in v0.13.0.
 
+**More empty values (issue #1759)** — in `internal/config/schema.go`, give `data.files.<name>`, `sources.<name>.url`, `sources.<name>.endpoint`, `sources.<name>.plugin` and `ssr.command` a pattern that needs a character, and make `command` required in `ssr`. Spec: PLAN.md → "JSON Schema for the config and front matter (issue #1548)". Tests: the 6 entries for #1759 in `cmd/schema_test.go` (all fail before the change). A throwaway of the change passed them. No changeset: `alloy schema` is new in v0.13.0.
+
 ### 5D-0: `internal/update` — 30 tests (issue #1071)
 **File**: `internal/update/update.go`
 
