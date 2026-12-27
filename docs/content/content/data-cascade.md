@@ -121,6 +121,8 @@ To include values from both levels, list all values in the overriding array.
 
 **Front matter always wins** over directory data, which always wins over global data. Within the directory chain, the deepest (nearest to the page) `_data.yaml` wins for any given key.
 
+When a template fails on one of these values, [the build error says which file it came from](/cli/#where-a-value-came-from).
+
 ## Global data
 
 Files in the `data/` directory are loaded into `site.data.*` and available to every template. See [Data Files](/content/data-files/) for details on formats and external data sources.

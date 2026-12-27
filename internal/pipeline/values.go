@@ -71,15 +71,19 @@ func (rc *RenderContext) withValues(page *content.Page, src string, hooksRan boo
 			be.Untraced = true
 			continue
 		}
-		if !v.set || seen[v.name] {
+		if seen[v.name] {
 			continue
 		}
 		seen[v.name] = true
+		if !v.set {
+			be.Values = append(be.Values, builderr.Value{Name: v.name, Unset: true})
+			continue
+		}
 		var sources []builderr.Value
 		switch {
-		case path.Root == as:
+		case v.root == as:
 			sources = t.paginated(v.keys, v.value)
-		case path.Root == "page":
+		case v.root == "page":
 			sources = t.pageValue(v.keys, v.value)
 		case len(v.keys) > 1: // site.data and a key
 			sources = t.data(v.keys[1:], v.value, false)
@@ -99,24 +103,32 @@ type siteVar map[string]interface{}
 // readValue is a value a template reads by a path.
 type readValue struct {
 	name  string        // the path, with the keys it has in brackets worked out
+	root  string        // the variable it starts with
 	keys  []interface{} // where the value is: page.tags.first is at tags, 0
 	value interface{}
 	set   bool // false when there's no such value
+	// workedOut is true for something a template works out from value, such as
+	// its size.
+	workedOut bool
 }
 
-// readPath reads path among vars as a template does. ok is false when it
-// can't tell what the template read.
+// readPath reads path among vars as a template does. When a key in brackets
+// has no value, that key is what it returns: page.n for site.data.team[page.n].
+// ok is false when it can't tell what the template read.
 func readPath(path tmpl.ValuePath, vars map[string]interface{}) (v readValue, ok bool) {
 	if !path.Known {
 		return v, false
 	}
-	v = readValue{name: path.Root, value: vars[path.Root], set: true}
+	v = readValue{name: path.Root, root: path.Root, value: vars[path.Root], set: true}
 	inside := true // the keys so far lead to a value, not to its size
 	for _, key := range path.Keys {
 		if nested, isPath := key.(tmpl.ValuePath); isPath {
 			index, ok := readPath(nested, vars)
-			if !ok {
+			if !ok || index.workedOut {
 				return v, false
+			}
+			if index.value == nil {
+				return index, true
 			}
 			key = index.value
 			if n, ok := wholeNumber(key); ok {
@@ -131,12 +143,15 @@ func readPath(path tmpl.ValuePath, vars map[string]interface{}) (v readValue, ok
 			continue
 		}
 		child, childKey, found := templateChild(v.value, key)
+		if !found && key == "to_liquid" {
+			continue // Liquid's name for the value itself
+		}
 		if !found {
 			v.value, v.set = nil, false
 			return v, true
 		}
 		if childKey == nil {
-			inside = false
+			inside, v.workedOut = false, true
 			continue
 		}
 		v.keys, v.value = append(v.keys, childKey), child
@@ -174,10 +189,16 @@ func wholeNumber(v interface{}) (int, bool) {
 // has there: 0 for a list's first. The key is nil for something worked out
 // from v itself, such as its size.
 func templateChild(v, key interface{}) (child, childKey interface{}, found bool) {
-	if m, ok := v.(*ordered.Map); ok && (key == "size" || key == "first") {
-		// A data file's map reads its own size and first before its keys.
-		if read, _, _ := m.LiquidGet(nil, key.(string)); !m.Has(key.(string)) || !sameValue(read, m.Get(key.(string))) {
-			return nil, nil, true
+	if m, ok := v.(*ordered.Map); ok {
+		// Unlike a map from front matter, a data file's map reads its key
+		// 2024 for [2024] too.
+		name := fmt.Sprint(key)
+		key = name
+		if name == "size" || name == "first" {
+			// It reads its own size and first before its keys.
+			if read, _, _ := m.LiquidGet(nil, name); !m.Has(name) || !sameValue(read, m.Get(name)) {
+				return nil, nil, true
+			}
 		}
 	}
 	if child, ok := childOf(v, key); ok {
@@ -193,6 +214,7 @@ func templateChild(v, key interface{}) (child, childKey interface{}, found bool)
 	case string:
 		switch n := reflect.ValueOf(v); {
 		case key == "size" && (list || kind == reflect.Map || kind == reflect.String),
+			key == "empty" && (list || kind == reflect.String),
 			(key == "first" || key == "last") && kind == reflect.String:
 			return nil, nil, true
 		case key == "first" && list && n.Len() > 0:
@@ -415,7 +437,7 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 			for _, file := range files {
 				switch file {
 				case "":
-					siteValue, _ := valueAt(t.rc.SiteData, keys)
+					siteValue, _ := valueAt(t.rc.State.SiteData, keys)
 					sources = append(sources, t.data(keys, siteValue, true)...)
 				case pageFile(page):
 					sources = append(sources, builderr.Value{File: file, Line: t.frontMatterLine(keys)})
@@ -512,7 +534,7 @@ func (t *valueTracer) cascaded(keys []interface{}) (interface{}, []string) {
 			folder = cascade.DeepMerge(folder, layer(f.Path, f.Data))
 		}
 	}
-	merged := cascade.BuildContext(layer("", t.rc.SiteData), folder, layer(pageFile(t.page), t.own.FrontMatter)).Get(key)
+	merged := cascade.BuildContext(layer("", ps.SiteData), folder, layer(pageFile(t.page), t.own.FrontMatter)).Get(key)
 
 	for i, key := range keys[1:] {
 		if set, ok := merged.(layerValue); ok {
@@ -638,7 +660,7 @@ func (t *valueTracer) beforeHooks(key interface{}) map[string]interface{} {
 	}
 	ps := t.rc.State
 	folder := cascade.FindCascadeData(ps.CascadeData, ps.ContentBase, t.page.RelPath)
-	fm := cascade.BuildContext(t.rc.SiteData, folder, t.own.FrontMatter).ToMap()
+	fm := cascade.BuildContext(ps.SiteData, folder, t.own.FrontMatter).ToMap()
 	for k, v := range t.page.FrontMatter {
 		if k == "lang" || strings.HasPrefix(k, "_pagination") {
 			fm[k] = v
