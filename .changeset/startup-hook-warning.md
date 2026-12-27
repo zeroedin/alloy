@@ -8,4 +8,6 @@ type: patch
 warning: plugins/h.js: onDevServerStart ran past its limit of 5000ms (plugins.timeout); alloy dev waits until it ends
 ```
 
-`alloy dev` can't go on before the hook ends, so a hook that never ends used to stop it without a word. A slow hook only gave a warning with the next rebuild, again with each one after that, and without the plugin's name.
+With a JavaScript plugin, `alloy dev` can't go on before the hook ends, so a hook that never ends used to stop it without a word. With a `.wasm` plugin it goes on, and the warning leaves out the last part.
+
+Before, a slow hook gave a warning only with the next rebuild, again with each one after that, and without the plugin's name.
