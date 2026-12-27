@@ -388,7 +388,9 @@ func applyRecopy(ev server.ChangeEvent, srcPath, destPath, destRel string, cfg *
 		return claims
 	}
 
-	copyFileToPath(srcPath, destPath, cfg)
+	if !copyFileToPath(srcPath, destPath, cfg) {
+		return claims // the file isn't there for a link to go to (issue #1684)
+	}
 	if _, owned := origins[claimPath]; !owned {
 		origins[claimPath] = source
 		claims = append(claims, validation.OutputPathEntry{Path: claimPath, Source: source})
