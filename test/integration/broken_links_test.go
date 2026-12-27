@@ -270,6 +270,13 @@ var _ = Describe("Warn about internal links that go nowhere (issue #1561)", func
 			Eventually(session, 10*time.Second).Should(gexec.Exit())
 		})
 		Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+		// alloy dev says so before it watches the files.
+		n := 0
+		Eventually(func() string {
+			n++
+			write(root, "content/index.md", page("Home", "", fmt.Sprint("Home ", n)))
+			return string(out.Contents())
+		}, 15*time.Second, 250*time.Millisecond).Should(ContainSubstring("rebuild complete"))
 		Expect(strings.ToLower(string(out.Contents()))).NotTo(ContainSubstring("broken link"))
 
 		Expect(os.Remove(filepath.Join(root, "content", "spring.md"))).To(Succeed())
