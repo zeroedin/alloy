@@ -43,9 +43,10 @@ alloy version
 
 ## Record the new version
 
-`alloy.lock` sits next to your config file and names the version of Alloy that built the site:
+`alloy.lock` names the version of Alloy that built the site. It sits in the project root: next to your config file, or in the folder you pass with [`--root`](/cli/#--root-flag).
 
 ```yaml
+# alloy.lock
 alloy: 0.13.0
 ```
 
