@@ -207,6 +207,7 @@ Prints usage information for all commands and flags.
 | `--datetime` | | Show the site as it is at this [date and time](/content/lifecycle/#previewing-a-date) | dev |
 | `--refetch` | | Fetch every data source again, even one with a [saved copy](/content/data-files/#caching) | build, dev, serve |
 | `--base-url` | | Override `baseURL` for this run | build, dev, serve |
+| `--update-lock` | | Record this version of Alloy in [`alloy.lock`](/upgrade/#record-the-new-version), and build with it | build, dev, serve |
 | `--profile` | | Enable per-stage timing and pprof profiling | build |
 | `--profile-dir` | | Directory for profile output (default: `.alloy/profiles`) | build |
 | `--content` | | Content directory name (default: `content`) | init |
