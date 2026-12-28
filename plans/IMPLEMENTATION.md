@@ -1520,6 +1520,8 @@ No throwaway was tried. Where to look:
 
 **A page's address after a conflict (issue #1758)** — in `internal/pipeline/incremental.go`: remember which pages the conflicts of a rebuild name, and render those again in the next one, whether or not their files changed. Keep them in the build cache, as `contentHooksFailed` is, so they last until a rebuild without the conflict. Spec: PLAN.md → "A page's address after a conflict (issue #1758)". Tests: `test/integration/conflict_restores_page_test.go` (all 5 fail before the change). A throwaway of this passed them. A `patch` changeset.
 
+**Every form of `from` (issue #1782)** — `ClassifyChange` (`internal/server/watcher.go`) compares the path with `from` as written: clean `from` first, and count `from` itself (a single file) and `.` as a match. A single file also needs `change` in `cmd/watched_folders.go` to report it: it looks only at what is in a folder that the site uses. For a file in `static/` or `assets/`, have `cmd/dev.go` and `cmd/serve.go` also use the paths from `PassthroughOutputs`. `RecopyPassthroughFile` is no longer in a test: remove it. Spec: PLAN.md → "Every form of `from` (issue #1782)". Tests: `test/integration/recopy_forms_test.go` (7 fail before the change, 5 guard it) and the `PassthroughOutputs` tests in `internal/server/watcher_test.go`. A throwaway of the change passed them. A `patch` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 

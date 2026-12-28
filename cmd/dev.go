@@ -229,31 +229,15 @@ func newDevCommand() *cobra.Command {
 				// Recopy static/asset/passthrough files before any rebuild decision.
 				// Runs unconditionally so mixed batches (content + static) don't
 				// lose static changes — BuildIncremental doesn't recopy these.
-				outputDir := cfg.Build.Output
-				if !filepath.IsAbs(outputDir) {
-					outputDir = filepath.Join(cfg.ProjectRoot, outputDir)
-				}
+				outputDir := inProject(cfg, server.OutputDir(cfg))
 				blocked := conflicts
 				conflictChanged := false
 				for _, ev := range events {
-					if server.RebuildScopeForChangeType(ev.ChangeType) != server.RebuildRecopy {
-						continue
-					}
-					srcPath := filepath.Join(cfg.ProjectRoot, ev.Path)
-					var destPaths []string
-					switch ev.ChangeType {
-					case server.StaticChange:
-						rel, _ := filepath.Rel(cfg.Structure.Static, ev.Path)
-						destPaths = append(destPaths, filepath.Join(outputDir, rel))
-					case server.AssetChange:
-						rel, _ := filepath.Rel(cfg.Structure.Assets, ev.Path)
-						destPaths = append(destPaths, filepath.Join(outputDir, rel))
-					case server.PassthroughChange:
-						for _, dest := range server.PassthroughOutputs(ev.Path, cfg) {
-							destPaths = append(destPaths, filepath.Join(cfg.ProjectRoot, dest))
-						}
-					}
-					for _, destPath := range destPaths {
+					srcPath := inProject(cfg, ev.Path)
+					// Of any type: a passthrough entry for a folder above
+					// content/ or layouts/ takes the files in there too.
+					for _, dest := range server.CopyOutputs(ev.Path, cfg) {
+						destPath := inProject(cfg, dest)
 						// Whether this event may touch the destination depends on
 						// who else claims it (issue #1238). A path this very file
 						// already owns is not a conflict — matching is by source
