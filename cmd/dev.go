@@ -67,6 +67,10 @@ func newDevCommand() *cobra.Command {
 				config.MergeFlags(cfg, flags)
 			}
 
+			lock, err := checkAlloyLock(cmd, cfg)
+			if err != nil {
+				return err
+			}
 			if err := config.Validate(cfg); err != nil {
 				return configError(cfg.ProjectRoot, cfg.File, err)
 			}
@@ -103,6 +107,8 @@ func newDevCommand() *cobra.Command {
 			initialResult, initialBuildErr := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter})
 			if initialBuildErr != nil {
 				log.Printf("warning: initial build failed: %v", withDetails(cfg, initialBuildErr))
+			} else if err := lock.built(); err != nil {
+				return err
 			}
 			var previousCache *cache.Cache
 			// A full build empties _site before it renders, so after one
@@ -402,6 +408,9 @@ func newDevCommand() *cobra.Command {
 					} else {
 						fullBuildFailed = false
 						conflicts = nil // the Build found none, and copied every file
+						if err := lock.built(); err != nil {
+							log.Printf("warning: %v", err)
+						}
 						check.rebuilt(fullResult)
 						if err := srv.RefreshOutputDir(); err != nil {
 							log.Printf("warning: %v", err)
@@ -586,6 +595,7 @@ func newDevCommand() *cobra.Command {
 
 	cmd.Flags().StringP("port", "p", "3000", "Port to serve on")
 	addBaseURLFlag(cmd)
+	addUpdateLockFlag(cmd)
 	addDatetimeFlag(cmd)
 	cmd.Flags().Bool("no-drafts", false, "Exclude draft content")
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")
