@@ -39,13 +39,13 @@ During `alloy serve`, Alloy watches this directory and re-renders pages that use
 | `exec` (default) | Spawns a new process for each page | Stateless workers, maximum isolation |
 | `stream` | Starts one persistent subprocess, pages piped sequentially | Faster builds, shared state between pages |
 
-In `exec` mode, the command starts and stops for every page that contains custom elements. In `stream` mode, Alloy starts the command once and pipes pages through it one at a time. Stream mode avoids repeated startup costs but requires the worker to handle sequential input correctly.
+In `exec` mode, the command starts and stops for every page that contains custom elements. In `stream` mode, Alloy starts the command once and pipes pages through it one at a time. If a page fails, Alloy starts the command again and sends that page once more, so anything the command kept in memory is gone. Stream mode avoids repeated startup costs but requires the worker to handle sequential input correctly.
 
 ## Timeout
 
 `ssr.timeout` is how long the command can take for one page. It needs a unit, such as `10s` or `500ms`. The default is `30s`.
 
-When the command takes longer, or fails, the build still passes. The page is written without server-side rendering, and a warning names it:
+When the command takes longer, or fails, the build still passes. In `stream` mode, the page first gets a second try, with its own timeout. If that works, there's no warning. Otherwise the page is written without server-side rendering, and a warning names it:
 
 ```text
 warning: SSR failed for index.md: signal: killed
@@ -60,7 +60,7 @@ The SSR command can be any executable that reads HTML from stdin and writes the 
 import { render } from '@lit-labs/ssr';
 import { collectResult } from '@lit-labs/ssr/lib/render-result.js';
 import { html } from 'lit';
-import './components/my-greeting.js';
+import './components/my-greeting.mjs';
 
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
@@ -73,7 +73,7 @@ process.stdout.write(await collectResult(render(html(strings))));
 It needs `lit` and `@lit-labs/ssr` from npm, and your component definitions:
 
 ```js
-// components/my-greeting.js
+// components/my-greeting.mjs
 import { LitElement, html } from 'lit';
 
 class MyGreeting extends LitElement {

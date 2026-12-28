@@ -387,8 +387,8 @@ ssr:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `ssr.command` | string | — | Command that reads a page's HTML and writes it back rendered. |
-| `ssr.mode` | string | `"exec"` | `"exec"` starts the command for each page. `"stream"` starts it once and sends it one page at a time. |
+| `ssr.command` | string | — | Command that reads what's inside a page's `<body>` and writes it back rendered. |
+| `ssr.mode` | string | `"exec"` | `"exec"` starts the command for each page. `"stream"` starts it once and sends it one page at a time, and starts it again if a page fails. |
 | `ssr.timeout` | string | `"30s"` | How long a page can take, with a unit, such as `"10s"` or `"500ms"`. |
 
 ## Full example
