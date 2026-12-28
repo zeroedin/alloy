@@ -30,9 +30,6 @@ Static site generators tend to make you choose between speed and extensibility. 
 # Homebrew (macOS / Linux, recommended)
 brew tap zeroedin/alloy-ssg
 brew install alloy-ssg
-
-# Go install (from source, requires Go 1.26+)
-go install github.com/zeroedin/alloy@latest
 ```
 
 Windows: use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install) and install via Homebrew inside your Linux environment, or download a prebuilt binary from the [releases page](https://github.com/zeroedin/alloy/releases). See [Installation](https://alloyssg.dev/getting-started/) for all options, including building from source.

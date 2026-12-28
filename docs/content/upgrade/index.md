@@ -14,12 +14,6 @@ brew update && brew upgrade alloy-ssg
 
 `brew update` refreshes tap metadata first. Third-party taps like `zeroedin/alloy-ssg` can go stale without it — `brew upgrade` may report "already installed" even when a new version is available.
 
-## Go install
-
-```bash
-go install github.com/zeroedin/alloy@latest
-```
-
 ## Binary download
 
 Download the latest release for your platform from the [GitHub releases page](https://github.com/zeroedin/alloy/releases/latest) and replace the existing binary in your `PATH`.

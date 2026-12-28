@@ -2,7 +2,7 @@
 layout: doc
 title: Installation
 nav_weight: 10
-description: "Install Alloy via Homebrew, Go install, or from source on macOS, Linux, and Windows, then scaffold your first project."
+description: "Install Alloy with Homebrew, a download, or from source on macOS, Linux, and Windows, then scaffold your first project."
 ---
 
 ## Homebrew (recommended)
@@ -30,17 +30,9 @@ On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install) and
 2. Extract the zip
 3. Move `alloy.exe` to a directory on your `PATH`
 
-## Go install
-
-If you already have a Go toolchain, you can install from source:
-
-```bash
-go install github.com/zeroedin/alloy@latest
-```
-
-This compiles and installs the `alloy` binary to your `$GOPATH/bin` directory. Requires Go 1.26 or later.
-
 ## Build from source
+
+With Go 1.26 or later, you can build Alloy yourself:
 
 ```bash
 git clone https://github.com/zeroedin/alloy.git
