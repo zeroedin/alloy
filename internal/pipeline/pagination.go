@@ -73,7 +73,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				if url == "" {
 					return "", fmt.Errorf("template permalink %q rendered to empty string for %s", source, page.RelPath)
 				}
-				if err := permalink.CheckPath(url); err != nil {
+				if url, err = sitePath(url); err != nil {
 					return "", err
 				}
 				// A page a plugin adds has its URLs as the plugin wrote them.
@@ -93,11 +93,9 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 			}
 			pathSegment := cfg.Pagination.Path
 			contexts, paths, err = pagination.Paginate(resolved, perPage, basePath, pathSegment)
-		}
-		if err != nil {
-			log.Printf("warning: pagination for %s: %v", page.RelPath, err)
-			result = append(result, page)
-			continue
+			if err != nil {
+				return nil, pageError(page, fmt.Errorf("pagination for %s: %w", page.RelPath, err))
+			}
 		}
 
 		// Generate virtual pages from pagination contexts
@@ -140,7 +138,7 @@ func processPagination(pages []*content.Page, cfg *config.Config, siteData map[s
 				item := convertOrderedValue(pctx.Items[0])
 				vp.FrontMatter["_paginationData"] = item
 				if err := interpolateFrontMatter(vp, asVar, item, engine); err != nil {
-					return nil, frontMatterTemplateError(vp, err)
+					return nil, frontMatterError(vp, err)
 				}
 			} else {
 				converted := make([]interface{}, len(pctx.Items))

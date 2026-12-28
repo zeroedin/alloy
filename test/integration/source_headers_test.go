@@ -502,6 +502,40 @@ export default function(alloy) {
 			Expect(get(base)).To(ContainSubstring("nosuchfilter"), "the page still fails")
 		})
 
+		// A broken link prints as the page has it, so a key in one mustn't show
+		// (issue #1757).
+		It("hides the value in a broken link warning in alloy dev (issue #1757)", func() {
+			const secret = "abc+123&secret/value" // written in other ways in HTML and in a URL
+			root := newSite(rest("svc", api.URL+"/echo.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			write(root, "static/logo.txt", "logo\n")
+			out, _, base := startServer(root, map[string]string{"ALLOY_TEST_KEY": secret}, "dev")
+			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+			errorsFile := func() string {
+				b, _ := os.ReadFile(filepath.Join(root, ".alloy", "build-errors.json"))
+				return string(b)
+			}
+			hidden := func(when string) {
+				GinkgoHelper()
+				for name, text := range map[string]string{"the terminal": string(out.Contents()), ".alloy/build-errors.json": errorsFile()} {
+					Expect(text).To(ContainSubstring("/raw/${ALLOY_TEST_KEY}/"), "%s names the link %s", name, when)
+					Expect(text).To(ContainSubstring("/escaped/${ALLOY_TEST_KEY}/"), "%s names the link %s", name, when)
+					Expect(text).NotTo(MatchRegexp(`abc(\+|%2B)123`), "%s has the value %s", name, when)
+				}
+			}
+
+			Eventually(func() string {
+				write(root, "content/index.md", "---\ntitle: Home\nlayout: default\n---\n"+
+					"<a href=\"/raw/{{ site.data.svc.echo }}/\">1</a> <a href=\"/escaped/{{ site.data.svc.echo | url_encode }}/\">2</a> [3](/logo.txt)\n")
+				return get(base)
+			}, 15*time.Second, 250*time.Millisecond).Should(ContainSubstring("ALLOY_TEST_KEY"), "the page shows the build error")
+			hidden("after a rebuild")
+
+			// The links are checked again when a copied file goes.
+			Expect(os.Remove(filepath.Join(root, "static/logo.txt"))).To(Succeed())
+			Eventually(errorsFile, 15*time.Second, 100*time.Millisecond).Should(ContainSubstring("/logo.txt"))
+			hidden("after a copied file changes")
+		})
+
 		It("stops alloy serve when a copied file gets the value", func() {
 			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
 			write(root, "static/keys.txt", "none\n")

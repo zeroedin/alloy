@@ -16,6 +16,7 @@ import (
 type Link struct {
 	Written string // as the page has it: "../team/#staff"
 	Target  string // the address within the site, decoded: "/team/"
+	Base    string // the page's <base>, when Target starts from it
 }
 
 // Page is a page of the site with its links. The same link on many pages, as
@@ -64,7 +65,7 @@ func (s Site) In(page []byte, outputPath string) []unique.Handle[Link] {
 	// can change it, to another site too.
 	folder, onHost := s.path+strings.TrimPrefix(outputPath, "/"), true
 	folder = folder[:strings.LastIndex(folder, "/")+1]
-	hasBase := false
+	hasBase, base := false, ""
 
 	var found []unique.Handle[Link]
 	seen := make(map[string]bool)
@@ -86,7 +87,11 @@ func (s Site) In(page []byte, outputPath string) []unique.Handle[Link] {
 		if target == "" {
 			target = "/"
 		}
-		found = append(found, unique.Make(Link{Written: written, Target: target}))
+		link := Link{Written: written, Target: target}
+		if _, _, full := CutScheme(written); !full && !strings.HasPrefix(written, "/") {
+			link.Base = base
+		}
+		found = append(found, unique.Make(link))
 	}
 
 	z := html.NewTokenizer(bytes.NewReader(page))
@@ -116,6 +121,7 @@ func (s Site) In(page []byte, outputPath string) []unique.Handle[Link] {
 					if strings.TrimSpace(address) == "" {
 						continue // the page itself
 					}
+					base = string(value)
 					if folder, onHost = s.resolve(address, folder, onHost); onHost {
 						folder = folder[:strings.LastIndex(folder, "/")+1]
 					}
