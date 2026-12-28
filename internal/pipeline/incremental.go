@@ -23,6 +23,7 @@ import (
 	"github.com/zeroedin/alloy/internal/plugin"
 	"github.com/zeroedin/alloy/internal/sitetime"
 	"github.com/zeroedin/alloy/internal/ssr"
+	"github.com/zeroedin/alloy/internal/static"
 	tmpl "github.com/zeroedin/alloy/internal/template"
 	"github.com/zeroedin/alloy/internal/validation"
 )
@@ -1095,7 +1096,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		AssetsDir:           resolveDir(cfg.ProjectRoot, cfg.Structure.Assets),
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
-		ManagedDirs:         managedPassthroughDirs(cfg),
+		ManagedDirs:         static.ManagedDirs(cfg),
 		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
 	})
 	if err != nil {
