@@ -208,7 +208,7 @@ func hideHeaderValues(cfg *config.Config, broken []builderr.Warning, bases []str
 				target = own
 			}
 		}
-		b.URL, b.Link, b.Target = url, link, target
+		b.Page, b.URL, b.Link, b.Target = hide(b.Page), url, link, target
 	}
 }
 
@@ -281,7 +281,9 @@ func draftOutputs(pages []*content.Page, ps *PipelineState, layoutsDir string, p
 		// source page has no URL (issue #1675).
 		aliases, _ := permalink.ResolveAliases(page)
 		for _, alias := range aliases {
-			outputs[output.ComputeOutputPath(alias)] = true
+			if alias, err := permalink.Clean(alias); err == nil {
+				outputs[output.ComputeOutputPath(alias)] = true
+			}
 		}
 		if url != "" && pageHasNonHTMLOutput(page) {
 			page.URL = url

@@ -87,6 +87,7 @@ func newDevCommand() *cobra.Command {
 			noDrafts, _ := cmd.Flags().GetBool("no-drafts")
 			cfg.IncludeDrafts = !noDrafts
 			cfg.Dev = true
+			pipeline.HideHeaderValuesInLog(cfg)
 
 			// Set up progress reporter for all builds (initial + watcher rebuilds)
 			var reporter pipeline.ProgressReporter
@@ -228,84 +229,65 @@ func newDevCommand() *cobra.Command {
 				// Recopy static/asset/passthrough files before any rebuild decision.
 				// Runs unconditionally so mixed batches (content + static) don't
 				// lose static changes — BuildIncremental doesn't recopy these.
-				outputDir := cfg.Build.Output
-				if !filepath.IsAbs(outputDir) {
-					outputDir = filepath.Join(cfg.ProjectRoot, outputDir)
-				}
+				outputDir := inProject(cfg, server.OutputDir(cfg))
 				blocked := conflicts
 				conflictChanged := false
 				for _, ev := range events {
-					if server.RebuildScopeForChangeType(ev.ChangeType) != server.RebuildRecopy {
-						continue
-					}
-					srcPath := filepath.Join(cfg.ProjectRoot, ev.Path)
-					var destPath string
-					switch ev.ChangeType {
-					case server.StaticChange:
-						rel, _ := filepath.Rel(cfg.Structure.Static, ev.Path)
-						destPath = filepath.Join(outputDir, rel)
-					case server.AssetChange:
-						rel, _ := filepath.Rel(cfg.Structure.Assets, ev.Path)
-						destPath = filepath.Join(outputDir, rel)
-					case server.PassthroughChange:
-						dest, err := server.RecopyPassthroughFile(ev.Path, cfg)
-						if err != nil {
-							continue // passthrough leaves this file out
+					srcPath := inProject(cfg, ev.Path)
+					// Of any type: a passthrough entry for a folder above
+					// content/ or layouts/ takes the files in there too.
+					for _, dest := range server.CopyOutputs(ev.Path, cfg) {
+						destPath := inProject(cfg, dest)
+						// Whether this event may touch the destination depends on
+						// who else claims it (issue #1238). A path this very file
+						// already owns is not a conflict — matching is by source
+						// file, not by the claim's display label, which for a
+						// passthrough names the mapping rather than the file.
+						source := filepath.ToSlash(ev.Path)
+						claimPath := ""
+						if rel, relErr := filepath.Rel(outputDir, destPath); relErr == nil {
+							claimPath = filepath.ToSlash(rel)
 						}
-						destPath = filepath.Join(cfg.ProjectRoot, dest)
-					}
-					if destPath == "" {
-						continue
-					}
-					// Whether this event may touch the destination depends on
-					// who else claims it (issue #1238). A path this very file
-					// already owns is not a conflict — matching is by source
-					// file, not by the claim's display label, which for a
-					// passthrough names the mapping rather than the file.
-					source := filepath.ToSlash(ev.Path)
-					claimPath := ""
-					if rel, relErr := filepath.Rel(outputDir, destPath); relErr == nil {
-						claimPath = filepath.ToSlash(rel)
-					}
-					_, clash := recopyBlockedBy(outputClaims, copyOrigins, claimPath, source)
-					// More than one claim: the last rebuild reported it.
-					if claimCount(outputClaims, claimPath) > 1 {
-						conflictChanged = true
-					}
+						_, clash := recopyBlockedBy(outputClaims, copyOrigins, claimPath, source)
+						// More than one claim: the last rebuild reported it.
+						if claimCount(outputClaims, claimPath) > 1 {
+							conflictChanged = true
+						}
 
-					if ev.IsRemove {
-						// Deleting a file that lost a conflict must not remove
-						// the output the winning source owns — this file was
-						// never the one written there.
-						if clash {
+						if ev.IsRemove {
+							// Deleting a file that lost a conflict must not remove
+							// the output the winning source owns — this file was
+							// never the one written there.
+							if clash {
+								continue
+							}
+							if err := removeCopy(destPath, claimPath); err != nil {
+								log.Printf("warning: recopy remove %s: %v", ev.Path, err)
+							}
+							outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
 							continue
 						}
-						if err := removeCopy(destPath, claimPath); err != nil {
-							log.Printf("warning: recopy remove %s: %v", ev.Path, err)
+						// A recopy must not perform a colliding write. Skip it for
+						// now: a remove later in this batch may free the path, so
+						// it is judged once the batch is applied (issue #1339).
+						if clash {
+							blocked = append(blocked, blockedCopy{srcPath: srcPath, destPath: destPath, claimPath: claimPath, source: source})
+							continue
 						}
-						outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
-						continue
-					}
-					// A recopy must not perform a colliding write. Skip it for
-					// now: a remove later in this batch may free the path, so
-					// it is judged once the batch is applied (issue #1339).
-					if clash {
-						blocked = append(blocked, blockedCopy{srcPath: srcPath, destPath: destPath, claimPath: claimPath, source: source})
-						continue
-					}
-					if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-						log.Printf("warning: recopy mkdir: %v", err)
-						continue
-					}
-					if err := fileutil.CopyFile(srcPath, destPath); err != nil {
-						if !errors.Is(err, fs.ErrNotExist) {
-							log.Printf("warning: recopy %s: %v", ev.Path, err)
+						if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+							log.Printf("warning: recopy mkdir: %v", err)
+							continue
 						}
-						continue
+						if err := fileutil.CopyFile(srcPath, destPath); err != nil {
+							if !errors.Is(err, fs.ErrNotExist) {
+								log.Printf("warning: recopy %s: %v", ev.Path, err)
+							}
+							continue
+						}
+						// A file copied after the last build claims its path from
+						// now on, so a second source added later collides with it.
+						outputClaims, copyOrigins = recordClaim(outputClaims, copyOrigins, claimPath, source)
 					}
-					// A file copied after the last build claims its path from
-					// now on, so a second source added later collides with it.
-					outputClaims, copyOrigins = recordClaim(outputClaims, copyOrigins, claimPath, source)
 				}
 				// Blocked copies are judged once the whole batch is applied
 				// (issue #1339). Those still blocked are judged again after
@@ -361,7 +343,7 @@ func newDevCommand() *cobra.Command {
 						return e.Stage == secretStage || isCopyConflict(e)
 					})
 					check.links(previousCache, outputClaims)
-					srv.Overlay().SetErrors(append(append(errs, blockedCopyErrors(conflicts)...), check.errors()...))
+					srv.Overlay().SetErrors(append(append(errs, blockedCopyErrors(cfg, conflicts)...), check.errors()...))
 					srv.BroadcastReload()
 					return
 				}
@@ -389,7 +371,7 @@ func newDevCommand() *cobra.Command {
 						errs, shown := rebuildErrors(cfg, err, ps.RecheckData(cfg), "runtime restart")
 						check.failed(errs)
 						pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
-						srv.Overlay().SetErrors(append(shown, unreportedConflicts(conflicts)...))
+						srv.Overlay().SetErrors(append(shown, unreportedConflicts(cfg, conflicts)...))
 						srv.BroadcastReload()
 						return
 					}
@@ -409,7 +391,7 @@ func newDevCommand() *cobra.Command {
 							pipeline.WriteBuildErrors(cfg.ProjectRoot, nil, errs...)
 						}
 						if claims == nil { // it didn't look for conflicts
-							shown = append(shown, unreportedConflicts(conflicts)...)
+							shown = append(shown, unreportedConflicts(cfg, conflicts)...)
 						} else {
 							// Its error lists the conflicts that are left.
 							conflicts = slices.DeleteFunc(conflicts, func(b blockedCopy) bool {
@@ -446,6 +428,7 @@ func newDevCommand() *cobra.Command {
 							// shows why, and the next change runs a full rebuild
 							// that loads the plugins again (issue #1474).
 							fullBuildFailed = true
+							reloadErr = pipeline.HideHeaderValues(cfg, reloadErr)
 							log.Printf("rebuild failed: %v", withDetails(cfg, reloadErr))
 							pipeline.WriteBuildErrors(cfg.ProjectRoot, check.broken, reloadErr)
 							srv.Overlay().SetErrors([]server.BuildError{
@@ -484,7 +467,7 @@ func newDevCommand() *cobra.Command {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
 						errs, shown := rebuildErrors(cfg, err, ps.DataError(), "rebuild")
 						check.failed(errs)
-						shown = append(shown, unreportedConflicts(conflicts)...)
+						shown = append(shown, unreportedConflicts(cfg, conflicts)...)
 						// A file with a leaked value is still in the output,
 						// or this batch copied one.
 						srv.Overlay().SetErrors(append(shown, check.errors()...))
@@ -501,6 +484,10 @@ func newDevCommand() *cobra.Command {
 							claimsBefore := outputClaims
 							if incrResult.OutputClaims != nil {
 								outputClaims = incrResult.OutputClaims
+							} else {
+								// The other claims stay as they were, since
+								// which paths are free isn't known.
+								outputClaims = addClaims(outputClaims, incrResult.PageClaims)
 							}
 							if incrResult.CopyOrigins != nil {
 								copyOrigins = incrResult.CopyOrigins
@@ -519,7 +506,7 @@ func newDevCommand() *cobra.Command {
 								// A broken data file, which the rebuild has
 								// logged: the pages keep the last good data
 								// (issue #1608).
-								if e == ps.DataError() {
+								if errors.Is(e, ps.DataError()) {
 									claimErrs = append(claimErrs, overlayError(cfg, e, dataStage))
 									continue
 								}
@@ -551,7 +538,7 @@ func newDevCommand() *cobra.Command {
 							outputClaims, copyOrigins, stillBlocked = settleBlockedCopies(retry, outputClaims, copyOrigins, copyBlocked)
 							conflicts = append(stillBlocked, reported...)
 						}
-						claimErrs = append(claimErrs, blockedCopyErrors(conflicts)...)
+						claimErrs = append(claimErrs, blockedCopyErrors(cfg, conflicts)...)
 						claimErrs = append(claimErrs, check.errors()...)
 						if len(claimErrs) > 0 {
 							srv.Overlay().SetErrors(claimErrs)
@@ -619,6 +606,7 @@ const (
 // error, dataErr, comes after it: fixing err doesn't fix the file
 // (issue #1608).
 func rebuildErrors(cfg *config.Config, err, dataErr error, stage string) ([]error, []server.BuildError) {
+	err, dataErr = pipeline.HideHeaderValues(cfg, err), pipeline.HideHeaderValues(cfg, dataErr)
 	errs, shown := []error{err}, []server.BuildError{overlayError(cfg, err, stage)}
 	isDataErr := builderr.Describe(err, cfg.ProjectRoot).Stage == builderr.StageData
 	if dataErr != nil && !isDataErr {
@@ -730,7 +718,7 @@ func settleBlockedCopies(blocked []blockedCopy, claims []validation.OutputPathEn
 // blockedCopyErrors returns the copies still blocked as overlay errors, other
 // than those the last rebuild reported, and logs each one once. The write
 // stays skipped, and the server keeps running.
-func blockedCopyErrors(still []blockedCopy) []server.BuildError {
+func blockedCopyErrors(cfg *config.Config, still []blockedCopy) []server.BuildError {
 	var errs []server.BuildError
 	for i, b := range still {
 		if b.reported {
@@ -742,22 +730,18 @@ func blockedCopyErrors(still []blockedCopy) []server.BuildError {
 			log.Printf("warning: %s", msg)
 			still[i].logged = msg
 		}
-		errs = append(errs, server.BuildError{
-			FilePath: b.source,
-			Message:  msg,
-			Stage:    conflictStage,
-		})
+		errs = append(errs, overlayError(cfg, &builderr.Error{File: b.source, Err: errors.New(msg)}, conflictStage))
 	}
 	return errs
 }
 
 // unreportedConflicts returns every copy still blocked, after a rebuild that
 // failed before it looked for conflicts.
-func unreportedConflicts(still []blockedCopy) []server.BuildError {
+func unreportedConflicts(cfg *config.Config, still []blockedCopy) []server.BuildError {
 	for i := range still {
 		still[i].reported = false
 	}
-	return blockedCopyErrors(still)
+	return blockedCopyErrors(cfg, still)
 }
 
 // isCopyConflict reports whether e is from blockedCopyErrors. A conflict from a
@@ -839,6 +823,20 @@ func recordClaim(claims []validation.OutputPathEntry, origins map[string]string,
 		}
 	}
 	return append(claims, validation.OutputPathEntry{Path: relPath, Source: source}), origins
+}
+
+// addClaims returns claims with those of more that it doesn't have yet.
+func addClaims(claims, more []validation.OutputPathEntry) []validation.OutputPathEntry {
+	known := make(map[validation.OutputPathEntry]bool, len(claims))
+	for _, c := range claims {
+		known[c] = true
+	}
+	for _, c := range more {
+		if !known[c] {
+			claims = append(claims, c)
+		}
+	}
+	return claims
 }
 
 // releaseClaim drops the claim a removed source held, so a different source may
