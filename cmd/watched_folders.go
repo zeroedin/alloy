@@ -19,22 +19,30 @@ type watchedFolders struct {
 	watcher *fsnotify.Watcher
 	project string
 	// used has the folders that the site uses, whether or not they're there
-	// (issue #1691).
+	// (issue #1691). One can be a single file instead (issue #1782).
 	used []string
+	// unwatched has the folders to leave out, also in one that the site uses.
+	unwatched []string
 	// entries has the names in each folder. A folder that's gone has none,
 	// and stays here: the system can report it more than once.
 	entries map[string]map[string]bool
 }
 
-// newWatchedFolders watches the folders in used, and those that may get one.
-func newWatchedFolders(watcher *fsnotify.Watcher, project string, used []string) *watchedFolders {
+// newWatchedFolders watches the folders in used, and those that may get one,
+// without the folders in unwatched.
+func newWatchedFolders(watcher *fsnotify.Watcher, project string, used, unwatched []string) *watchedFolders {
 	w := &watchedFolders{watcher: watcher, project: project, entries: map[string]map[string]bool{}}
-	for _, folder := range used {
-		if !filepath.IsAbs(folder) {
-			folder = filepath.Join(project, folder)
+	resolve := func(folders []string) []string {
+		var resolved []string
+		for _, folder := range folders {
+			if !filepath.IsAbs(folder) {
+				folder = filepath.Join(project, folder)
+			}
+			resolved = append(resolved, filepath.Clean(folder))
 		}
-		w.used = append(w.used, filepath.Clean(folder))
+		return resolved
 	}
+	w.used, w.unwatched = resolve(used), resolve(unwatched)
 	for _, folder := range w.used {
 		w.open(folder)
 	}
@@ -45,10 +53,15 @@ func newWatchedFolders(watcher *fsnotify.Watcher, project string, used []string)
 // Only a file in a folder that the site uses counts.
 func (w *watchedFolders) change(event fsnotify.Event) (changed, removed []string) {
 	path := filepath.Clean(event.Name)
+	if w.leavesOut(path) {
+		return nil, nil
+	}
 	inUse := false
 	var usedInPath []string
 	for _, folder := range w.used {
-		if isIn(folder, path) {
+		if _, seen := w.entries[path]; folder == path && !seen && !isFolder(path) {
+			inUse = true // a single file
+		} else if isIn(folder, path) {
 			usedInPath = append(usedInPath, folder)
 		} else if isIn(path, folder) {
 			inUse = true
@@ -128,6 +141,9 @@ func (w *watchedFolders) add(root string) []string {
 			}
 			return nil
 		}
+		if w.leavesOut(path) {
+			return filepath.SkipDir
+		}
 		w.addEntry(path)
 		if w.entries[path] == nil {
 			w.entries[path] = map[string]bool{}
@@ -173,6 +189,11 @@ func (w *watchedFolders) remove(path string) []string {
 	// The error is that it isn't watched anymore.
 	_ = w.watcher.Remove(path)
 	return files
+}
+
+// leavesOut reports whether path is in a folder that isn't watched.
+func (w *watchedFolders) leavesOut(path string) bool {
+	return slices.ContainsFunc(w.unwatched, func(folder string) bool { return isIn(path, folder) })
 }
 
 // rel returns path from the project's folder, and one outside it as it is.

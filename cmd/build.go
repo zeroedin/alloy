@@ -77,6 +77,8 @@ func newBuildCommand() *cobra.Command {
 				return err
 			}
 
+			pipeline.HideHeaderValuesInLog(cfg)
+
 			profile, _ := cmd.Flags().GetBool("profile")
 
 			// Set up progress reporter based on flags + TTY detection

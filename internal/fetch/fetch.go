@@ -58,7 +58,7 @@ func FetchREST(url string, headers ...Header) (interface{}, error) {
 
 	var result interface{}
 	if err := jsonCodec.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("fetch JSON parse error for %s: %w", url, err)
+		return nil, fmt.Errorf("fetch JSON parse error for %s: %w", url, &replyError{body, err})
 	}
 
 	return result, nil
@@ -102,7 +102,7 @@ func FetchGraphQL(endpoint, query string, headers ...Header) (interface{}, error
 
 	var raw map[string]interface{}
 	if err := jsonCodec.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("graphql JSON parse error for %s: %w", endpoint, err)
+		return nil, fmt.Errorf("graphql JSON parse error for %s: %w", endpoint, &replyError{body, err})
 	}
 
 	return UnwrapGraphQLData(raw)
