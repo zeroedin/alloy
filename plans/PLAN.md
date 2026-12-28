@@ -589,6 +589,18 @@ Before #1672, such a page was written to `_site/https:/x.example/a/`, and the si
 
 A `minor` changeset with a migration note, since a build that passed can now fail: use a path, or `permalink: false` for a page that shouldn't be written.
 
+### A URL stays in the output directory (issue #1773)
+
+A page's URL and its aliases say where Alloy writes, so they may not leave the output directory (issue #1254). `/../out/` and `/x/../../out/` do, and stop the build before the output is cleaned or anything is written. The error names the page and the URL, and says that it writes outside the output directory.
+
+That goes for each way to get a URL: a `permalink` in front matter or `_data.yaml`, with tokens, a template or neither; a `slug` in a pattern; the pages that pagination makes, `pagination.path` included; `aliases`; a page that a plugin adds in `onPagesReady`; a taxonomy's name and permalink; and a language's code. For the ones that come from the config file, the error shows the value, since no page is at fault. On a site with languages, the URL is checked before the language's prefix is added: `permalink: /../about/` in `content/fr/` is an error, not `/about/`.
+
+A URL with `.` or `..` in it that stays inside is cleaned up: `/x/../about/` is `/about/` in `page.url`, the sitemap, links and conflicts. The same goes for an alias. Only a part of the URL that is `.` or `..` counts, so `/v1..v2/` stays as it is.
+
+In `alloy dev`, a rebuild with such a URL shows the error in the overlay and writes nothing outside, as with other build errors.
+
+Before #1773, the page was written outside the output directory and the build passed. An alias could replace the project's own files. A `minor` changeset with a migration note, since a build that passed can now fail: use a path inside the site. To write files elsewhere, copy them from `_site` after the build.
+
 ### `permalink: false`
 
 Process the page (include it in collections, make its data available) but don't write an output file. Useful for data-only pages that feed into other pages via collections:
@@ -1119,6 +1131,8 @@ WEATHER_KEY=abc123 alloy build
 - **Requests have a timeout** of 30 seconds, for `rest` as `graphql` already had.
 
 **Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild or recopied file in `alloy dev` and `alloy serve`, Alloy checks every file in the output, pages and copied files alike, on a site with no pages too, for the value of each variable named in `headers`. It looks at the files' names too, and for the value escaped for HTML, JSON or a URL. The check runs before `onBuildComplete`, so a plugin that deploys the site never gets one with a key in it. A match fails the build with a message that names the output file and the variable, never the value: `alloy serve` stops, and `alloy dev` shows a build error. Copying a file there keeps the last rebuild's error on the page. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them. The check can't tell a key from a common word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. A value that isn't secret goes straight in the config.
+
+**A key in a broken link (issue #1757).** A broken link warning prints the link as the page has it, and a partial rebuild in `alloy dev` checks the links before the output. So the warning and `.alloy/build-errors.json` have `${NAME}` in place of the value of each variable named in `headers`, as errors do, in every form the output check looks for. The output check's own error doesn't change. No changeset: both features are new in v0.13.0.
 
 Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
 
@@ -2020,6 +2034,7 @@ A page's data is merged from global data files, each folder's `_data.yaml`, its 
 - **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
 - **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
 - **Never the wrong source (issue #1720):** when a template or partial gives `page` another meaning, the value isn't the page's, so Alloy says that it couldn't trace it. That goes for `increment` and `decrement`, a loop, `render … with … as page`, a partial that two callers give different values, and `{% include 'cards/page' %}`, where Liquid sets a variable named after the partial.
+- **A slug that is a number (issue #1736):** `page.slug` is always text, so the number `123` from a hook counts as the same value as the text that the template gets.
 
 Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
 
@@ -3653,6 +3668,7 @@ Validation normalizes paths via `filepath.Clean` before the traversal check and 
 | `passthrough[N].from` | reads | May leave the project — absolute and `../relative` stay supported for cross-project asset sharing (§1h) |
 | `passthrough[N].to` | writes | Must resolve inside the output directory |
 | `build.output` | writes | Must resolve inside the project root |
+| A page's URL and `aliases` | writes | Must resolve inside the output directory (§1b, issue #1773) |
 | `structure.*` | reads | Unchanged |
 
 **The write half of this rule is source-independent; the read half is not.** A path Alloy writes to is bounded whether the value came from a config file or a plugin — the plugin path already enforced that via `validateOnConfigPath`, and the config-file path now enforces the same thing, so the two stop disagreeing about which writes are legal.
@@ -4365,6 +4381,7 @@ Docs: a row in the `.alloy/` table in `docs/content/getting-started/project-stru
   - `ComponentChange` → SSR re-render of affected pages
   - All change types trigger a browser reload via WebSocket after the rebuild/recopy completes.
 - **Passthrough targeted recopy** — `RecopyPassthroughFile(changedPath, cfg)` finds the matching passthrough mapping, computes the output path, and copies only the changed file. Does not re-run the pipeline or recopy the entire passthrough directory.
+- **A file in more than one passthrough entry (issue #1761).** A changed or deleted file is copied or removed for each entry that takes it, as in a build. An entry that excludes the file, by its folder's name (`fonts`) or by a pattern (`fonts/**`), doesn't keep the others from getting it. Each copy is checked for conflicts by itself. Before #1761, only the first entry whose folder the file is in counted. A `patch` changeset.
 - **`alloy dev` picks up `_data.yaml` edits (issue #1306)**: Adding, editing or deleting a `_data.yaml` or `_data.yml` in the content directory takes effect on the next incremental rebuild, with no restart. That rebuild re-renders every page in that folder and its subfolders; for the root `content/_data.yaml`, that is every page. If any `_data.yaml` can't be parsed, the cascade can't load: that rebuild warns and doesn't fail, and the pages it renders get no folder data, as in a fresh `alloy build`. The first rebuild that loads the cascade again (once the file is fixed) renders every page, once, so no page keeps the missing folder data. Whether a recovery is due follows what the build that rendered the pages saw, startup and full rebuilds included, not a later read of the files, which may already see the fix (issue #1324). Whenever a page is rendered, by a full or an incremental rebuild, it uses the folder data currently on disk, the same as a fresh `alloy build`. Pages elsewhere that show these pages through a collection or taxonomy are not re-rendered. That is the same as for a front matter edit today, and is part of the read-tracking work under "Future", not this rule. Before #1306, `alloy dev` read the cascade once at startup, so edits were ignored until a restart. #717 had fixed the same gap for `data/` only. A `_data.yaml` sits in the content directory, so the watcher reports it as a `ContentChange`, not a `DataChange`.
 - **Dev mode (`alloy dev`)**: Writes to `_site/` and serves from there, same as serve mode. The difference is dev mode runs Phase 1 only (no SSR), includes drafts, and uses incremental rebuilds for faster iteration. Static, asset, and passthrough files are copied to `_site/` during the initial build and recopied on change. Content-colocated non-content files (SVGs, images, JS in `content/`) are also copied to `_site/` during the build, ensuring relative references like `<img src="./photo.png">` resolve correctly.
 - **Serve mode (`alloy serve`)**: Writes to `_site/` and serves from disk. Production-like output including SSR. Must have the same file watcher setup as `alloy dev` — watches all directories, dispatches rebuilds by change type, triggers browser reload.
@@ -4550,6 +4567,8 @@ Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the
 **Checked with a standard validator:** every `go test` compiles both schemas with `santhosh-tekuri/jsonschema` (v6, which passes the official JSON Schema test suite for draft 2020-12), and checks that the docs site's own `alloy.config.yaml` is valid, a typo isn't, and a page with built-in and custom fields is valid. It's a test-only dependency, so no Node is needed anywhere: editors read the schema themselves, and Alloy checks the config in Go as before.
 
 Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
+
+**Empty values (issue #1733):** the config schema rejects an empty value where the build stops for one: `title`, `watch[].from` and `passthrough[].from`. `baseURL` already has a pattern.
 
 ### Build Progress Output
 

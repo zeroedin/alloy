@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -168,64 +169,78 @@ func RebuildScopeForChangeType(ct ChangeType) RebuildScope {
 	}
 }
 
-// RecopyPassthroughFile computes the output path for a changed passthrough file.
+// RecopyPassthroughFile computes the output path for a changed passthrough
+// file, from the first entry that takes it.
 func RecopyPassthroughFile(path string, cfg *config.Config) (string, error) {
+	outputs := PassthroughOutputs(path, cfg)
+	if len(outputs) == 0 {
+		return "", fmt.Errorf("no passthrough entry takes %q", path)
+	}
+	return outputs[0], nil
+}
+
+// PassthroughOutputs returns the output path of a changed passthrough file for
+// each entry that takes it, as in a build (issue #1761). Two entries can give
+// the same path: it's there once.
+func PassthroughOutputs(path string, cfg *config.Config) []string {
 	outputDir := cfg.Build.Output
 	if outputDir == "" {
 		outputDir = "_site"
 	}
-
-	slashedPath := filepath.ToSlash(path)
-
+	var outputs []string
 	for _, pt := range cfg.Passthrough {
-		if static.ContainsGlobChars(pt.From) {
-			root := static.GlobRoot(pt.From)
-			if !hasPathPrefix(path, root) {
-				continue
-			}
-			slashedFrom := filepath.ToSlash(pt.From)
-			slashedRoot := filepath.ToSlash(root)
-			relGlob := strings.TrimPrefix(slashedFrom, slashedRoot+"/")
-			matched, err := doublestar.Match(relGlob, strings.TrimPrefix(slashedPath, slashedRoot+"/"))
-			if err != nil {
-				return "", fmt.Errorf("passthrough glob %q: %w", pt.From, err)
-			}
-			if !matched {
-				continue
-			}
-			relPath, _ := filepath.Rel(root, path)
-			normalized := fileutil.NormalizeExcludePatterns(pt.Exclude)
-			if len(normalized) > 0 {
-				excluded, err := fileutil.MatchExcludeNormalized(normalized, relPath)
-				if err != nil {
-					return "", err
-				}
-				if excluded {
-					return "", fmt.Errorf("path %q is excluded by passthrough mapping", path)
-				}
-			}
-			return filepath.Join(outputDir, pt.To, relPath), nil
-		}
-
-		if !hasPathPrefix(path, pt.From) {
+		rel, ok := passthroughRel(path, pt, cfg.ProjectRoot)
+		if !ok {
 			continue
 		}
-		relPath, _ := filepath.Rel(pt.From, path)
-		normalized := fileutil.NormalizeExcludePatterns(pt.Exclude)
-		// A build leaves out a folder that matches with all that's in it, so
-		// the folders above the file count too (issue #1673).
-		for p := relPath; len(normalized) > 0 && p != "."; p = filepath.Dir(p) {
-			excluded, err := fileutil.MatchExcludeNormalized(normalized, p)
-			if err != nil {
-				return "", err
-			}
-			if excluded {
-				return "", fmt.Errorf("path %q is excluded by passthrough mapping", path)
-			}
+		if output := filepath.Join(outputDir, pt.To, rel); !slices.Contains(outputs, output) {
+			outputs = append(outputs, output)
 		}
-		return filepath.Join(outputDir, pt.To, relPath), nil
 	}
-	return "", fmt.Errorf("path %q does not match any passthrough mapping", path)
+	return outputs
+}
+
+// passthroughRel returns where the file at path goes in the "to" of a
+// passthrough entry, and whether the entry takes it. A build stops on a
+// pattern that isn't valid; here, its entry takes no file.
+func passthroughRel(path string, pt config.PassthroughMapping, projectRoot string) (string, bool) {
+	resolve := func(p string) string {
+		if filepath.IsAbs(p) {
+			return filepath.Clean(p)
+		}
+		return filepath.Join(projectRoot, p)
+	}
+	// Without a pattern in "from", its root is all of it.
+	from, root := resolve(pt.From), resolve(static.GlobRoot(pt.From))
+	rel, err := filepath.Rel(root, resolve(path))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+
+	exclude := fileutil.NormalizeExcludePatterns(pt.Exclude)
+	excluded := func(p string) bool {
+		matched, err := fileutil.MatchExcludeNormalized(exclude, p)
+		return matched || err != nil
+	}
+	if static.ContainsGlobChars(pt.From) {
+		pattern, err := filepath.Rel(root, from)
+		if err != nil {
+			return "", false
+		}
+		matched, err := doublestar.Match(filepath.ToSlash(pattern), filepath.ToSlash(rel))
+		return rel, err == nil && matched && !excluded(rel)
+	}
+	if rel == "." { // the entry is for this one file, and "to" is its new path
+		return "", !excluded(filepath.Base(from))
+	}
+	// A build leaves out a folder that matches with all that's in it, so the
+	// folders above the file count too (issue #1673).
+	for p := rel; p != "."; p = filepath.Dir(p) {
+		if excluded(p) {
+			return "", false
+		}
+	}
+	return rel, true
 }
 
 // ReloadMessage returns the JSON message sent to the browser via WebSocket
