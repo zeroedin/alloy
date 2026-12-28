@@ -208,7 +208,7 @@ func hideHeaderValues(cfg *config.Config, broken []builderr.Warning, bases []str
 				target = own
 			}
 		}
-		b.URL, b.Link, b.Target = url, link, target
+		b.Page, b.URL, b.Link, b.Target = hide(b.Page), url, link, target
 	}
 }
 

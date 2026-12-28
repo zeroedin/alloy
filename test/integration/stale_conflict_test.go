@@ -88,9 +88,10 @@ var _ = Describe("A conflict that a later change resolves (issue #1674)", func()
 
 	site := func() {
 		GinkgoHelper()
-		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")
+		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\ntaxonomies:\n  tags:\n    layout: default\n")
 		write("layouts/default.liquid", "<html><body>{{ content }}</body></html>")
-		write("content/index.md", "---\ntitle: Home\nlayout: default\n---\nhome\n")
+		write("content/index.md", "---\ntitle: Home\nlayout: default\ntags: [a]\n---\nhome\n")
+		write("content/about.md", "---\ntitle: About\nlayout: default\n---\nabout\n")
 		write("content/blog/pic.txt", "next to a page")
 		write("static/keep.txt", "x")
 		write("assets/keep-asset.txt", "x")
@@ -134,5 +135,18 @@ var _ = Describe("A conflict that a later change resolves (issue #1674)", func()
 		write("static/other.txt", "other")
 		Eventually(output, 10*time.Second).WithArguments("other.txt").Should(Equal("other"))
 		Consistently(home, time.Second).Should(ContainSubstring("static/blog/pic.txt"))
+	})
+
+	// Without the files of every folder, Alloy can't tell which paths are
+	// free. The link to itself is a folder nobody can read, not even root.
+	It("keeps the page when a folder can't be read (issue #1769)", func() {
+		conflict("static/index.html")
+		Expect(os.RemoveAll(filepath.Join(root, "assets"))).To(Succeed())
+		Expect(os.Symlink("assets", filepath.Join(root, "assets"))).To(Succeed())
+
+		write("content/about.md", "---\ntitle: About\nlayout: default\n---\nedited\n")
+		Eventually(output, 10*time.Second).WithArguments("about/index.html").Should(ContainSubstring("edited"))
+		Consistently(output, time.Second).WithArguments("index.html").Should(ContainSubstring("home"))
+		Expect(string(out.Contents())).To(ContainSubstring("collecting output paths"), "sanity: the folder can't be read")
 	})
 })

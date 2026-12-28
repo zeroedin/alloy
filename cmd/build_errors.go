@@ -55,9 +55,10 @@ func configError(root, file string, err error) error {
 	return withDetailsFrom(root, err)
 }
 
-// overlayError returns err as alloy dev's overlay shows it.
+// overlayError returns err as alloy dev's overlay shows it, without the values
+// that sources send in their headers (issue #1777).
 func overlayError(cfg *config.Config, err error, stage string) server.BuildError {
-	r := builderr.Describe(err, cfg.ProjectRoot)
+	r := builderr.Describe(pipeline.HideHeaderValues(cfg, err), cfg.ProjectRoot)
 	return server.BuildError{
 		FilePath: r.File,
 		Line:     r.Line,

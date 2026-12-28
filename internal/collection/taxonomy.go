@@ -106,7 +106,7 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 		termURL, _ := permalink.Clean(strings.ReplaceAll(permalinkPattern, ":slug", termSlug))
 
 		termPage := &content.Page{
-			URL:  termURL,
+			URL:  permalink.FromRoot(termURL),
 			Slug: termSlug,
 			Kind: "taxonomy_term",
 			FrontMatter: map[string]interface{}{
@@ -167,17 +167,17 @@ func (ctx *TaxonomyPageContext) ToMap() map[string]interface{} {
 }
 
 // BuildTaxonomyPageContext creates the template context for a taxonomy page.
-// For index pages (term=""), it provides Terms. For term pages, it provides Pages.
+// For index pages (term=""), it provides Terms, without their URL: that's the
+// one of the term's page, which can have a language's prefix (issue #1778).
+// For term pages, it provides Pages.
 func BuildTaxonomyPageContext(taxonomy *TaxonomyCollection, term string) *TaxonomyPageContext {
 	if term == "" {
 		// Index page: provide all terms
 		var terms []TaxonomyTerm
 		for termName, termPages := range taxonomy.Terms {
-			termURL, _ := permalink.Clean("/" + taxonomy.Name + "/" + slugify(termName) + "/")
 			terms = append(terms, TaxonomyTerm{
 				Name:  termName,
 				Slug:  slugify(termName),
-				URL:   termURL,
 				Pages: termPages,
 			})
 		}

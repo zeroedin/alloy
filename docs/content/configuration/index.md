@@ -318,7 +318,7 @@ passthrough:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `passthrough[].from` | string | — | Source path or glob pattern. Relative to project root. |
+| `passthrough[].from` | string | — (required) | Source path or glob pattern. Relative to project root. |
 | `passthrough[].to` | string | — | Destination path in the output directory. `"."` targets the output root. Must stay inside the output directory: see [Passthrough Copy](/assets/passthrough/). |
 | `passthrough[].exclude` | string[] | — | Glob patterns to skip. |
 
@@ -400,7 +400,7 @@ languages:
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `languages.<code>.title` | string | — | Language-specific site title. Overrides top-level `title`. |
-| `languages.<code>.weight` | integer | — | Sort order. Lowest weight is the default language. |
+| `languages.<code>.weight` | integer | — | Sort order. Lowest weight is the default language. Without one, a language counts as 0. Languages with the same weight come in the order of their codes. |
 | `languages.<code>.root` | boolean | `false` | Output at site root (`_site/`) instead of `_site/<code>/`. |
 | `languages.<code>.strings` | map | — | Translation strings for shared layouts. Access via `site.language.strings.<key>`. |
 

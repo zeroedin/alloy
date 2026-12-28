@@ -105,7 +105,8 @@ var _ = Describe("alloy serve checks links after a copied file changes (issue #1
 		start("")
 		Expect(os.Remove(filepath.Join(root, "static/manual.pdf"))).To(Succeed())
 		Eventually(broken, 10*time.Second, 250*time.Millisecond).Should(Equal([]string{"/manual.pdf"}))
-		Expect(string(out.Contents())).To(ContainSubstring("broken link to /manual.pdf"))
+		// The warning is printed after the file is written.
+		Eventually(func() string { return string(out.Contents()) }, 10*time.Second, 100*time.Millisecond).Should(ContainSubstring("broken link to /manual.pdf"))
 		Expect(session).NotTo(gexec.Exit(), "a broken link is only a warning")
 
 		write("static/manual.pdf", "manual")

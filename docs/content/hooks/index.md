@@ -305,7 +305,7 @@ alloy.hook("onBeforeValidation", {}, (payload) => {
 
 | Return field | Type | Description |
 |---|---|---|
-| `addOutputs` | object | Map of additional output paths to source identifiers |
+| `addOutputs` | object | Map of additional output paths to source identifiers. A path is relative to the output directory: `feed.json`, `./feed.json` and `/feed.json` are the same file. |
 
 Unrecognized keys in the return value produce a build error.
 
@@ -511,7 +511,7 @@ The `path` key in the return value is ignored — the file is always written to 
 
 ### onFileChanged
 
-Fires once per file-watch batch during `alloy dev`. The payload is an array of change events, not a single path.
+Fires once per file-watch batch during `alloy dev`. The payload is an array of change events, not a single path. When a folder is added, renamed or deleted, there's one event for each file in it, and none for the folder itself.
 
 ```javascript
 alloy.hook("onFileChanged", {}, (events) => {
@@ -582,7 +582,15 @@ alloy.hook("onDevServerStart", {}, (config) => {
 
 Register filters, shortcodes and hooks when the plugin loads, and use `onDevServerStart` only to prepare the data they use. Alloy waits for `onDevServerStart` up to the plugin timeout (`plugins.timeout`, 5 seconds by default), then reads what each plugin has registered. A hook that is still running after that, and registers something then, races Alloy reading those registrations, and can crash `alloy dev`.
 
-The timeout only ends Alloy's wait; it doesn't stop the hook. A Node plugin answers one request at a time, so reading its registrations waits until its `onDevServerStart` finishes, and a hook that never finishes stalls `alloy dev`: at startup it serves the first build but never starts watching files, and after a plugin edit it never finishes the rebuild. Put a time limit on slow work inside the hook yourself, for example with `AbortSignal.timeout()` on a `fetch`.
+The timeout only ends Alloy's wait; it doesn't stop the hook. A Node plugin answers one request at a time, so reading its registrations waits until its `onDevServerStart` finishes, and a hook that never finishes stalls `alloy dev`: at startup it never prints the site's address or starts watching files, and after a plugin edit it never finishes the rebuild. A QuickJS plugin that keeps running, for example in a loop, does the same. `alloy dev` names the plugin when a hook passes the timeout:
+
+```text
+warning: plugins/prices.js: onDevServerStart ran past its limit of 5000ms (plugins.timeout); alloy dev waits until it ends
+```
+
+A `.wasm` plugin doesn't hold up `alloy dev`, so its warning leaves out the last part.
+
+Put a time limit on slow work inside the hook yourself, for example with `AbortSignal.timeout()` on a `fetch`.
 
 So instead of registering a filter after slow work:
 

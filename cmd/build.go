@@ -70,12 +70,18 @@ func newBuildCommand() *cobra.Command {
 				config.MergeFlags(cfg, flags)
 			}
 
+			lock, err := checkAlloyLock(cmd, cfg)
+			if err != nil {
+				return err
+			}
 			if err := config.Validate(cfg); err != nil {
 				return configError(cfg.ProjectRoot, cfg.File, err)
 			}
 			if err := applyBaseURLFlag(cmd, cfg); err != nil {
 				return err
 			}
+
+			pipeline.HideHeaderValuesInLog(cfg)
 
 			profile, _ := cmd.Flags().GetBool("profile")
 
@@ -110,6 +116,7 @@ func newBuildCommand() *cobra.Command {
 				}
 				return withDetails(cfg, err)
 			}
+			lockErr := lock.built()
 
 			if profiler != nil {
 				if err := profiler.StopProfiling(); err != nil {
@@ -129,10 +136,11 @@ func newBuildCommand() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(), "[alloy] Wrote profiles to %s\n", profiler.Dir())
 			}
 
-			return nil
+			return lockErr
 		},
 	}
 	addBaseURLFlag(cmd)
+	addUpdateLockFlag(cmd)
 	cmd.Flags().Bool("profile", false, "Enable pprof profiling and print per-stage timing breakdown")
 	cmd.Flags().String("profile-dir", ".alloy/profiles", "Directory for profile output files")
 	cmd.Flags().Bool("refetch", false, "Bypass fetch cache")

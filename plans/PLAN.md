@@ -769,6 +769,8 @@ sitemap:
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
 
+**A page's address in the sitemap (issue #1779).** `sitemap.xml` lists each page where it is. A page at a file, such as `/f.html` or `/feed.xml`, has no slash at the end. Any other has one, also when its `permalink` doesn't. A page with `permalink: false` isn't written, so it isn't listed. A `permalink` without a slash at the start gets one: `about/` is `/about/`, in `page.url` and everywhere else too. Before #1779, the sitemap had `https://example.com/f.html/`, `https://example.comabout/`, and the homepage for a page with `permalink: false`. A `patch` changeset.
+
 A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
 
 Disable sitemap generation entirely at the site level:
@@ -1134,6 +1136,8 @@ WEATHER_KEY=abc123 alloy build
 
 **A key in a broken link (issue #1757).** A broken link warning prints the link as the page has it, and a partial rebuild in `alloy dev` checks the links before the output. So the warning and `.alloy/build-errors.json` have `${NAME}` in place of the value of each variable named in `headers`, as errors do, in every form the output check looks for. The output check's own error doesn't change. No changeset: both features are new in v0.13.0.
 
+**A key in any other error (issue #1777).** The service can send a key back, and it can then be in a page's URL, or in a message from a plugin. So every error and warning of a build or rebuild has `${NAME}` in place of the value of each variable named in `headers`: in the terminal, in `.alloy/build-errors.json` and in `alloy dev`'s overlay, in the message, the file, the page and the markup. That includes a conflict, and a permalink that isn't a path or leaves the output directory. `url` and `linkedFrom` in `.alloy/page-manifest.json` have `${NAME}` too, since a rebuild in `alloy dev` writes that file even when the output check then fails. As everywhere, a value shorter than 8 characters isn't replaced. No changeset: `headers` is new in v0.13.0.
+
 Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
 
 ### Plugin Sources
@@ -1430,6 +1434,11 @@ If two or more sources target the same output path, the build fails immediately 
 - In `alloy serve`, a conflict is fatal, as it is in `alloy build`: the server prints it and exits 1 (see "Error Handling → `alloy serve`").
 - **Recopy conflicts are judged when the batch settles (issue #1339).** The watcher hands the server a batch of changes in the order they happened. A conflict counts only if it is still there once the whole batch is applied, as a build of the final files would see it. A copy that was blocked by a claim freed later in the same batch (for example, `assets/site.css` created just before `static/site.css` is deleted) is retried and written. A conflict whose source file no longer exists at the end of the batch (created and deleted in the same batch) is dropped, even if another source still owns the path: nothing is left to copy. Only conflicts that remain stop `alloy serve` or show in the `alloy dev` overlay. This rule covers one batch; for later ones, see the next point.
 - **A conflict that a later change resolves (issue #1674).** After each batch, the `alloy dev` overlay shows the copy conflicts that are still there, from this batch and from earlier ones. Deleting the file that caused a conflict removes that one, without a rebuild. The others stay. Before #1674, a conflict stayed until the next rebuild, or until another conflict replaced it. A `patch` changeset.
+- **A page's address after a conflict (issue #1758).** When page A takes page B's address with an alias or a permalink, one of them is written there. Once A is fixed or deleted, the next rebuild writes B at its address again, and B's broken links count again. It renders only the pages that were in the conflict, not the whole site. Before #1758, A stayed at B's address until B was edited. A `patch` changeset.
+
+- **A blocked file when a folder can't be read (issue #1769).** When a rebuild in `alloy dev` can't read every folder it copies from, it can't tell which paths are free. A copy that's blocked then stays blocked, and the page stays as it is, until a rebuild can read them all. No changeset: the bug came with #1674, which isn't released.
+
+- **A copied file's address after a conflict (issue #1783).** When a page takes the address of a file from `static/`, `assets/` or a passthrough entry, `alloy dev` reports the conflict and writes the page there. Once the page moves or is deleted, that rebuild copies the file to its address again. It copies only the files that were in the conflict. Before #1783, the page's HTML stayed there until a restart. A `patch` changeset.
 
 **Lifecycle hooks:**
 
@@ -1832,14 +1841,14 @@ The second row is a documented limit, not an aspiration. Preserving output acros
 
 The case this ordering protects is narrow but total. A conflicting file added during `alloy dev` is handled by the incremental path, which never cleans, so the site keeps serving and the error appears in the console. But a plugin edit while that conflict is unresolved escalates to the full build — and before this change, that emptied the output directory and left the running server answering 404 for every page, over a collision between two content files the plugin edit had nothing to do with.
 
-In dev mode, after the initial full build, the file watcher triggers incremental rebuilds on changes. Alloy tracks **actual data reads** to determine the minimum set of pages to rebuild. The pipeline function `BuildIncremental(cfg, contentMap, previousCache, changedFiles)` accepts a previous build cache and only rebuilds affected pages. **Disk output (issue #581)**: `BuildIncremental` must write rendered pages to the output directory using the same page-writing logic as `Build()`. Only changed pages are written — asset/passthrough copying is handled by existing watches. Integration test coverage in `internal/pipeline/build_test.go`.
+In dev mode, after the initial full build, the file watcher triggers incremental rebuilds on changes. Alloy renders the changed pages and those that depend on a changed file, as below. It doesn't track which page reads which data (see "A data file edit doesn't re-render every page"). The pipeline function `BuildIncremental(cfg, contentMap, previousCache, changedFiles)` accepts a previous build cache and only rebuilds affected pages. **Disk output (issue #581)**: `BuildIncremental` must write rendered pages to the output directory using the same page-writing logic as `Build()`. Only changed pages are written — asset/passthrough copying is handled by existing watches. Integration test coverage in `internal/pipeline/build_test.go`.
 
 **Content-hash change detection** (SHA-256, stored in `.alloy/cache.json`):
 - On incremental rebuild, skip unchanged files entirely (no re-parse, no re-render)
 - Config changes trigger full rebuild
 - `BuildResult.PagesSkipped` reports how many pages were skipped via cache
 
-**Shared data changes** — When global data files (`data/`), directory data (`_data.yaml`), or collections change, all pages that could be affected are rebuilt. Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
+**Shared data changes** — A change in a `_data.yaml` re-renders every page in its folder and subfolders (issue #1306), and one that changes a collection re-renders the site's pages, as below (issue #1320). An edit in `data/` re-renders only some pages (see "A data file edit doesn't re-render every page"). Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
 
 **List and tag pages stay current (issue #1320).** On a site that has a collection or a taxonomy, an incremental rebuild re-renders every page and regenerates the taxonomy pages, as a full build does, when either of these happens:
 
@@ -1883,6 +1892,14 @@ Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 **Data file changes and PipelineState (issue #717)** — In dev mode, `PipelineState` is created at server startup, and again each time a successful full rebuild reloads the plugins (issue #1474). Each one is reused across the `BuildIncremental` calls that follow it. `PipelineState.SiteData` is loaded from `cfg.Structure.Data` at creation time. When data files change on disk during a dev session, `BuildIncremental` must re-load site data from disk and update `PipelineState.SiteData` before `processPagination` runs. Without this, paginated virtual pages that reference `site.data.*` use stale data — new items are invisible, modified values don't appear, and removed items persist as ghost pages. Data file changes must also invalidate all paginated pages whose `pagination.data` references the changed data source, forcing re-rendering even when the source template's content hash is unchanged. **Error resilience (issue #1018)**: when `loadSiteData` returns an error during the data reload (e.g., a missing external data file or an external-vs-directory key collision), `BuildIncremental` logs the error as a warning and preserves the previous `ps.SiteData` — pages continue rendering with stale data rather than crashing or producing empty output.
 
 **Data from onAfterValidation in alloy dev (issue #1681).** When a data file changes, the rebuild loads the data again and runs both hooks that can change it, in the order of a full build: `onDataFetched`, then `onAfterValidation`. The second gets the new data as `cascade`, and the site's output paths as the rebuild knows them as `outputPaths`. If it fails, the rebuild warns and goes on with the data it has, as for `onDataFetched`. Before #1681, only `onDataFetched` ran, so what `onAfterValidation` had added to `site.data` was gone until the next full rebuild. A `patch` changeset.
+
+**A data file edit doesn't re-render every page (decided in #1288 and #1326).** After an edit in `data/`, `alloy dev` re-renders only the pages paginated over `site.data`, and those for which a plugin named the file in `addDependencies`. Any other page that prints the data keeps the old value until it renders again, or until `alloy dev` is restarted. This is deliberate:
+
+- **Rendering every page is too slow to force on a site.** With SSR or heavy plugins, it can take more than 16 seconds for each edit. A timing on a plain blog doesn't show that.
+- **Tracking which page reads which data is too complex** for what it saves (#1326).
+- **A restart is the way to see it on every page.** The docs say so.
+
+Don't open this again as a bug.
 
 **Sources stay after a data file edit (issue #1402).** When a data file changes in `alloy dev`, the rebuild reloads the data files from disk, as above, and keeps every source (plugin, REST and GraphQL) as it was last fetched. `site.data` after the reload holds both:
 
@@ -2065,6 +2082,7 @@ A page at `content/blog/2024/march/post.md` inherits from the nearest ancestor `
   ```
 - Front matter always wins over directory data, which wins over global data
 - **Both rules hold at every level (issue #1680).** An object in front matter or `_data.yaml` merges with an object from a data file, a source or a data hook, at every depth, and the higher level's keys win. It replaces a list or a single value at a lower level. The merge makes a new object for the page: `site.data` and the other pages keep theirs. Before #1680, the lower level won in all these cases: with `name: Data` in `data/author.yaml` and `author: {name: Ana}` in front matter, `page.author.name` was `Data`. A build error names the file each value of a merged object came from (issue #1543). A `minor` changeset with a migration note, since a page can show other values than before.
+- **The file of an object with nothing in it (issue #1770).** A build error names the file of an empty object too, such as `{}` in `data/author.yaml`: `page.author.size came from data/author.yaml`. That goes for data files, `_data.yaml` and front matter, at every depth. An empty object still doesn't replace the keys of a lower level, and when another file gives the object its keys, the error names only that file. No changeset: these messages aren't released.
 
 ### Performance: Layered Lookup, Not Deep Copy
 
@@ -2319,6 +2337,8 @@ The template receives a `taxonomy` object that indicates whether it's rendering 
   {% endfor %}
 {% endif %}
 ```
+
+**A term's URL (issue #1778).** `term.url` in `taxonomy.terms` is the URL of the term's page, the same as `page.url` there: with the taxonomy's `permalink`, and with the prefix of the language that the index page is in. Before #1778, it was always `/<taxonomy>/<term>/`, so those links were broken. A `patch` changeset.
 
 The content pages themselves are unaffected — they render with their own layouts as usual. Having `tags: ["javascript"]` in front matter doesn't change how that page renders. It only determines which taxonomy collections the page appears in.
 
@@ -3670,6 +3690,8 @@ Validation normalizes paths via `filepath.Clean` before the traversal check and 
 | A page's URL and `aliases` | writes | Must resolve inside the output directory (§1b, issue #1773) |
 | `structure.*` | reads | Unchanged |
 
+**An absolute `build.output` (issue #1784).** An absolute path inside the project means the same as the relative one: `alloy build` writes there, `alloy dev` and `alloy serve` serve the pages from there and copy changed files there. Before #1784, the two servers put the project's path in front of it a second time, so every page was a 404. A `patch` changeset.
+
 **The write half of this rule is source-independent; the read half is not.** A path Alloy writes to is bounded whether the value came from a config file or a plugin — the plugin path already enforced that via `validateOnConfigPath`, and the config-file path now enforces the same thing, so the two stop disagreeing about which writes are legal.
 
 Reads are the opposite, and the distinction is trust, not direction alone. A config file is authored by the person running the build, so `from` pointing outside the project is a deliberate choice about their own machine. A plugin is untrusted code: PLAN.md's existing rule that plugin-sourced `from` rejects absolute paths and traversal **stays exactly as it is**, because a plugin setting `from: "/etc/shadow"` would copy that file into the published output. Nothing in this section relaxes the plugin-side `from` check.
@@ -4210,7 +4232,7 @@ When a component source file changes (detected by file watcher or definition has
 | A blog post's content | Re-render that post | Re-SSR that page | 1 |
 | A Liquid layout | Re-render pages using that layout | Re-SSR affected pages | N (layout users) |
 | `<ds-button>` component def | Skip entirely | Re-SSR all pages using `<ds-button>` (via component tracking) | 0 re-rendered, M re-SSR'd |
-| Global data file | Re-render all pages that could be affected | Re-SSR only if Phase 1 output changed | N (all potential readers) |
+| Global data file | Re-render the pages paginated over `site.data`, or whose `addDependencies` name the file (decided in #1288) | Re-SSR those pages | N (those pages) |
 
 ### Markdown Library: goldmark
 
@@ -4381,6 +4403,7 @@ Docs: a row in the `.alloy/` table in `docs/content/getting-started/project-stru
   - All change types trigger a browser reload via WebSocket after the rebuild/recopy completes.
 - **Passthrough targeted recopy** — `RecopyPassthroughFile(changedPath, cfg)` finds the matching passthrough mapping, computes the output path, and copies only the changed file. Does not re-run the pipeline or recopy the entire passthrough directory.
 - **A file in more than one passthrough entry (issue #1761).** A changed or deleted file is copied or removed for each entry that takes it, as in a build. An entry that excludes the file, by its folder's name (`fonts`) or by a pattern (`fonts/**`), doesn't keep the others from getting it. Each copy is checked for conflicts by itself. Before #1761, only the first entry whose folder the file is in counted. A `patch` changeset.
+- **Every form of `from` (issue #1782).** A changed or deleted passthrough file is copied or removed whatever way `from` is written: `vendor`, `vendor/`, `./vendor`, a pattern such as `./vendor/**/*.js`, or a single file such as `robots.txt`. A file in `static/` or `assets/` that an entry for a folder above it takes too, such as `from: .`, is copied for that entry as well. `alloy serve` does the same. Before #1782, `alloy dev` copied only for `vendor`, and neither command for a single file. A `patch` changeset.
 - **`alloy dev` picks up `_data.yaml` edits (issue #1306)**: Adding, editing or deleting a `_data.yaml` or `_data.yml` in the content directory takes effect on the next incremental rebuild, with no restart. That rebuild re-renders every page in that folder and its subfolders; for the root `content/_data.yaml`, that is every page. If any `_data.yaml` can't be parsed, the cascade can't load: that rebuild warns and doesn't fail, and the pages it renders get no folder data, as in a fresh `alloy build`. The first rebuild that loads the cascade again (once the file is fixed) renders every page, once, so no page keeps the missing folder data. Whether a recovery is due follows what the build that rendered the pages saw, startup and full rebuilds included, not a later read of the files, which may already see the fix (issue #1324). Whenever a page is rendered, by a full or an incremental rebuild, it uses the folder data currently on disk, the same as a fresh `alloy build`. Pages elsewhere that show these pages through a collection or taxonomy are not re-rendered. That is the same as for a front matter edit today, and is part of the read-tracking work under "Future", not this rule. Before #1306, `alloy dev` read the cascade once at startup, so edits were ignored until a restart. #717 had fixed the same gap for `data/` only. A `_data.yaml` sits in the content directory, so the watcher reports it as a `ContentChange`, not a `DataChange`.
 - **Dev mode (`alloy dev`)**: Writes to `_site/` and serves from there, same as serve mode. The difference is dev mode runs Phase 1 only (no SSR), includes drafts, and uses incremental rebuilds for faster iteration. Static, asset, and passthrough files are copied to `_site/` during the initial build and recopied on change. Content-colocated non-content files (SVGs, images, JS in `content/`) are also copied to `_site/` during the build, ensuring relative references like `<img src="./photo.png">` resolve correctly.
 - **Serve mode (`alloy serve`)**: Writes to `_site/` and serves from disk. Production-like output including SSR. Must have the same file watcher setup as `alloy dev` — watches all directories, dispatches rebuilds by change type, triggers browser reload.
@@ -4511,6 +4534,34 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 5. Print startup message.
 6. Block until interrupted (Ctrl+C).
 
+### `alloy.lock` (issue #1549)
+
+`alloy.lock` records the Alloy version that built the site. It's generated, sits at the project root next to the config file, and is meant to be committed, so a fresh clone, CI and any hosted build see the same version. `.alloy/` doesn't fit, because it's machine-local and gitignored.
+
+```yaml
+alloy: 0.13.0
+```
+
+That's the whole file: one key, no other content.
+
+- **No `alloy.lock`:** `alloy build` writes it with the running version, after a successful build. A failed build doesn't write it. `alloy dev` and `alloy serve` don't write a missing lock.
+- **The same version as the lock:** everything works as before.
+- **A different version, older or newer:** `alloy build`, `alloy dev` and `alloy serve` stop before building, with exit code 1. Nothing is written to the output, the last build's output stays, and the lock isn't changed. A pre-release (`0.13.0-rc1`) counts as different from its release. There's no prompt, with or without a terminal:
+
+  ```
+  This site was built with Alloy 0.12.1. You have 0.13.0.
+  To build it with 0.13.0, run again with --update-lock.
+  To use 0.12.1, see https://alloyproject.org/docs/upgrade/
+  ```
+- **`--update-lock`** on `alloy build`, `alloy dev` and `alloy serve` records the running version in `alloy.lock`, older or newer, and goes ahead. It's the only way the lock changes, other than writing a missing one.
+- **A version that isn't a release number,** such as a binary built from source with a version like `dev`, skips the check with a warning that names `alloy.lock`, and doesn't write the file.
+- **An Alloy from before this feature** doesn't read `alloy.lock`, so it neither stops nor updates anything. The lock only protects a site from versions that have this feature.
+- **`alloy init`** doesn't write it; the first `alloy build` does.
+
+Versions are compared with `Masterminds/semver` (`internal/update`), ignoring a leading `v`. The upgrade link is `update.UpgradeURL`.
+
+Docs: a page section on `alloy.lock` (what it records, committing it, and `--update-lock` in CI after an upgrade), the flag in `docs/content/cli/index.md`, and `alloy.lock` in `docs/content/getting-started/project-structure.md`. A `minor` changeset: existing sites get an `alloy.lock` on their next build and should commit it; after that, a build with a different Alloy stops until it's run with `--update-lock`. This ships last of the specs from #1552 to #1561, so sites don't need `--update-lock` for each of them.
+
 ### Flags
 
 ```
@@ -4524,6 +4575,7 @@ Starts the production server. Same pipeline as `alloy build` but keeps serving w
 --refetch          Bypass source cache TTL, fetch fresh data — alloy build, alloy dev and alloy serve
 --profile          Enable per-stage timing breakdown and pprof CPU/memory profiling — alloy build only
 --profile-dir      Directory for profile output (default: .alloy/profiles) — requires --profile
+--update-lock      Record the running Alloy version in alloy.lock and go ahead — alloy build, alloy dev and alloy serve (issue #1549)
 --check            Check for newer version — alloy version only
 --no-update-check  Skip the update check for this run, whatever updateCheck says (issue #1552)
 --base-url         Override baseURL for this run — alloy build, alloy dev and alloy serve (issue #1555)
@@ -4568,6 +4620,8 @@ Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the
 Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
 
 **Empty values (issue #1733):** the config schema rejects an empty value where the build stops for one: `title`, `watch[].from` and `passthrough[].from`. `baseURL` already has a pattern.
+
+**More empty values (issue #1759):** the same goes for a path in `data.files`, a source's `url`, `endpoint` and `plugin`, and `ssr.command`. `ssr` needs a `command`. A source that leaves its `url`, `endpoint` or `plugin` out still passes the schema, since which one it needs depends on its `type`; the build stops for it.
 
 ### Build Progress Output
 

@@ -22,6 +22,20 @@ With this directory data, a post at `content/blog/my-post.md` with `date: 2026-0
 
 There is no site-level `permalinks:` config key. URL patterns are section-level data set in `_data.yaml` -- sections own their own URL structure.
 
+## A permalink is a path
+
+A page is part of your site, so its permalink has to be a path, such as `/about/`. An address on another site stops the build:
+
+```text
+Error: permalink resolution: about.md: permalink "https://example.com/about/" must be a path, such as "/about/": "https:" at its start makes it an address on another site
+  file:   content/about.md
+  page:   content/about.md
+```
+
+This includes the address of your own site: write `/about/`, not `https://example.com/about/`.
+
+A permalink that starts with `//` stops the build too, since browsers read `//about/` as a site called `about`. You can get one from a pattern with an empty part. With `permalink: "/:section/:slug/"` in `content/_data.yaml`, the page `content/about.md` isn't in a section, so it gets `//about/`. Give that page a permalink of its own, or move the pattern into the `_data.yaml` of each section.
+
 ## Available tokens
 
 Tokens in permalink patterns are replaced with values from the page's front matter and metadata:
@@ -215,6 +229,15 @@ aliases:
 This writes the same HTML to `_site/about/index.html`, `_site/about-us/index.html`, and `_site/team/index.html`.
 
 Aliases are validated during the pre-build conflict detection pass. If an alias collides with another page's output path, the build fails with a clear error.
+
+A relative link leads somewhere else from an alias, since the alias is at another address. With `aliases: ["/who/is/this/"]` on `/about/`, the image `![me](me.png)` shows on the page but not on the alias, and the build [warns about it](/cli/#broken-links):
+
+```text
+warning: broken link to /who/is/this/me.png, from 1 page
+  /who/is/this/ (content/about/index.md): me.png
+```
+
+Start the link from the root of the site instead: `![me](/about/me.png)`.
 
 ## URLs stay in the site
 
