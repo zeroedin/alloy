@@ -101,30 +101,28 @@ func WatchDirs(cfg *config.Config) []string {
 // written doesn't matter: vendor, vendor/, ./vendor and ../vendor all count
 // (issue #1782).
 func ClassifyChange(path string, cfg *config.Config) ChangeType {
+	_, inProject := relIn(path, ".", cfg.ProjectRoot)
+	// A folder can have the whole project in it, as that of "*.txt" does. The
+	// other folders are in it too, so it doesn't count for the project's files.
 	isIn := func(dir string) bool {
 		_, ok := relIn(path, dir, cfg.ProjectRoot)
-		return ok
-	}
-	// A structure folder can be the project's own. The others are in it, so
-	// it doesn't count.
-	isInStructure := func(configured, fallback string) bool {
-		dir := structureDir(configured, fallback)
-		return isIn(dir) && resolve(dir, cfg.ProjectRoot) != resolve(".", cfg.ProjectRoot)
+		_, hasProject := relIn(".", dir, cfg.ProjectRoot)
+		return ok && !(hasProject && inProject)
 	}
 	switch {
-	case isInStructure(cfg.Structure.Content, "content"):
+	case isIn(structureDir(cfg.Structure.Content, "content")):
 		return ContentChange
-	case isInStructure(cfg.Structure.Layouts, "layouts"):
+	case isIn(structureDir(cfg.Structure.Layouts, "layouts")):
 		return LayoutChange
-	case isInStructure(cfg.Structure.Data, "data"):
+	case isIn(structureDir(cfg.Structure.Data, "data")):
 		return DataChange
-	case isInStructure(cfg.Structure.Assets, "assets"):
+	case isIn(structureDir(cfg.Structure.Assets, "assets")):
 		return AssetChange
-	case isInStructure(cfg.Structure.Static, "static"):
+	case isIn(structureDir(cfg.Structure.Static, "static")):
 		return StaticChange
-	case isInStructure(cfg.Structure.Components, "components"):
+	case isIn(structureDir(cfg.Structure.Components, "components")):
 		return ComponentChange
-	case isInStructure(cfg.Structure.Plugins, "plugins"):
+	case isIn(structureDir(cfg.Structure.Plugins, "plugins")):
 		return PluginChange
 	}
 	for _, w := range cfg.Watch {
@@ -140,6 +138,12 @@ func ClassifyChange(path string, cfg *config.Config) ChangeType {
 			return DataChange
 		}
 	}
+	if len(PassthroughOutputs(path, cfg)) > 0 {
+		return PassthroughChange
+	}
+	// A file that an entry leaves out doesn't rebuild the site either: a plugin
+	// can write one there in each build, such as a source map in dist/ with
+	// "dist/*.css".
 	for _, pt := range cfg.Passthrough {
 		if isIn(static.GlobRoot(pt.From)) {
 			return PassthroughChange

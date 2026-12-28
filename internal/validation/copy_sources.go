@@ -125,7 +125,7 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 // originPath renders an absolute source file as the project-relative path the
 // file watcher reports, so a claim can be matched against a change event.
 func originPath(projectRoot, abs string) string {
-	if rel, err := filepath.Rel(projectRoot, abs); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(projectRoot, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.ToSlash(abs)
