@@ -1436,6 +1436,8 @@ If two or more sources target the same output path, the build fails immediately 
 
 - **A blocked file when a folder can't be read (issue #1769).** When a rebuild in `alloy dev` can't read every folder it copies from, it can't tell which paths are free. A copy that's blocked then stays blocked, and the page stays as it is, until a rebuild can read them all. No changeset: the bug came with #1674, which isn't released.
 
+- **A copied file's address after a conflict (issue #1783).** When a page takes the address of a file from `static/`, `assets/` or a passthrough entry, `alloy dev` reports the conflict and writes the page there. Once the page moves or is deleted, that rebuild copies the file to its address again. It copies only the files that were in the conflict. Before #1783, the page's HTML stayed there until a restart. A `patch` changeset.
+
 **Lifecycle hooks:**
 
 Two plugin hooks surround the validation pass:
