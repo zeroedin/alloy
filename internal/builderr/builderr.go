@@ -70,6 +70,25 @@ func (e *Error) Error() string { return e.Err.Error() }
 
 func (e *Error) Unwrap() error { return e.Err }
 
+// hiddenError is an error whose texts go through hide when they're read.
+type hiddenError struct {
+	err  error
+	hide func(string) string
+}
+
+func (e *hiddenError) Error() string { return e.hide(e.err.Error()) }
+
+func (e *hiddenError) Unwrap() error { return e.err }
+
+// Hide returns err with hide applied to its message, and to every text that
+// Describe finds in it, such as the failing markup (issue #1777).
+func Hide(err error, hide func(string) string) error {
+	if _, ok := err.(*hiddenError); ok || err == nil {
+		return err
+	}
+	return &hiddenError{err, hide}
+}
+
 // Report is a build failure as tools read it. Its JSON form is one entry in
 // .alloy/build-errors.json. Paths are from the project root, with forward
 // slashes. A field that isn't known is left out.
@@ -102,7 +121,11 @@ type Warning struct {
 // replaces them all.
 func Describe(err error, root string) Report {
 	r := Report{Message: err.Error()}
+	var hide func(string) string
 	for err != nil {
+		if h, ok := err.(*hiddenError); ok {
+			hide = h.hide
+		}
 		if e, ok := err.(*Error); ok {
 			set(&r.Stage, e.Stage)
 			set(&r.Hook, e.Hook)
@@ -134,6 +157,17 @@ func Describe(err error, root string) Report {
 	r.Values = slices.Clone(r.Values)
 	for i := range r.Values {
 		r.Values[i].File = fromRoot(r.Values[i].File, root)
+	}
+	if hide != nil {
+		for _, text := range []*string{&r.Message, &r.File, &r.Page, &r.Markup} {
+			*text = hide(*text)
+		}
+		for i := range r.Values {
+			v := &r.Values[i]
+			for _, text := range []*string{&v.Name, &v.File, &v.Plugin} {
+				*text = hide(*text)
+			}
+		}
 	}
 	return r
 }
