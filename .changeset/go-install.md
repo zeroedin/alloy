@@ -16,4 +16,13 @@ more replace directives. It must not contain directives that would cause
 it to be interpreted differently than if it were the main module.
 ```
 
-Alloy's Liquid library is also updated, to liquidgo v5.14.8. Your templates need no changes.
+Alloy's Liquid library is also updated, to liquidgo v5.14.8. This fixes `{% when %}` with three or more values: when the second one was in quotes, the ones after it were ignored. For a page with `kind: help`, this printed `other` and now prints `book`:
+
+```liquid
+{% case page.kind %}
+  {% when "docs", "guide", "help" %}book
+  {% else %}other
+{% endcase %}
+```
+
+If a template has a second `{% when %}` for a value that was ignored, both now match and both are printed. Remove one of them.
