@@ -229,8 +229,9 @@ var _ = Describe("alloy dev after a failed full build (issue #1316)", func() {
 
 	It("brings the whole site back after a failed startup build", func() {
 		r := dev(newSite(5))
-		Expect(string(r.out.Contents())).To(ContainSubstring("initial build failed"),
-			"sanity: the startup build fails")
+		// The warning and the address come through two pipes, in any order.
+		Eventually(func() string { return string(r.out.Contents()) }, 10*time.Second, 100*time.Millisecond).
+			Should(ContainSubstring("initial build failed"), "sanity: the startup build fails")
 		waitWatching(r)
 
 		// Fix the one broken page with a single edit.
