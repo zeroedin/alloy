@@ -622,6 +622,8 @@ func Validate(cfg *Config) error {
 // The plugin path enforces the same bounds on writes via validateOnConfigPath;
 // its messages are prefixed `onConfig:` so a reader can tell which source
 // failed, which is why the two are kept separate rather than shared verbatim.
+//
+// It leaves an absolute `build.output` as the path from the project root.
 func validateWriteContainment(cfg *Config) error {
 	// build.output must land inside the project root, and must not be the root
 	// itself: with build.clean defaulting to true, an output directory equal to
@@ -633,6 +635,13 @@ func validateWriteContainment(cfg *Config) error {
 			return fmt.Errorf("validation error: build.output: path %q writes outside the project root", cfg.Build.Output)
 		case outAbs == rootAbs:
 			return fmt.Errorf("validation error: build.output: path %q resolves to the project root, which the output clean would delete", cfg.Build.Output)
+		case filepath.IsAbs(cfg.Build.Output) && rootAbs != "":
+			// The same folder from the project root, as everything that reads
+			// it expects: the servers join it to the root, and the build
+			// compares it with the folders it must not empty (issue #1784).
+			if rel, err := filepath.Rel(rootAbs, outAbs); err == nil {
+				cfg.Build.Output = rel
+			}
 		}
 	}
 
