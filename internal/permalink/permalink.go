@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -108,6 +109,44 @@ func CheckPath(permalink string) error {
 	}
 	return fmt.Errorf("permalink %q %w, such as \"/about/\": %q at its start makes it an address on another site", permalink, ErrNotPath, start)
 }
+
+// ErrOutside is the error for a URL that goes above the site's root.
+var ErrOutside = errors.New("writes outside the output directory")
+
+// Clean returns url without its "." and ".." parts: /x/../about/ is /about/.
+// It returns url as it is, with ErrOutside, when a ".." goes above the root,
+// where path.Clean would drop that ".." (issue #1773). A backslash separates
+// parts too, as it does on Windows. A URL without such parts isn't changed.
+func Clean(url string) (string, error) {
+	parts := strings.FieldsFunc(url, isSeparator)
+	if !slices.ContainsFunc(parts, isDots) {
+		return url, nil
+	}
+	var kept []string
+	for _, part := range parts {
+		switch {
+		case !isDots(part):
+			kept = append(kept, part)
+		case part == "..":
+			if len(kept) == 0 {
+				return url, fmt.Errorf("%q %w", url, ErrOutside)
+			}
+			kept = kept[:len(kept)-1]
+		}
+	}
+	if len(kept) == 0 {
+		return "/", nil
+	}
+	cleaned := "/" + strings.Join(kept, "/")
+	if isDots(parts[len(parts)-1]) || isSeparator(rune(url[len(url)-1])) {
+		cleaned += "/"
+	}
+	return cleaned, nil
+}
+
+func isSeparator(r rune) bool { return r == '/' || r == '\\' }
+
+func isDots(part string) bool { return part == "." || part == ".." }
 
 // ContainsLiquidTags returns true if the string contains {{ }} Liquid expressions.
 func ContainsLiquidTags(s string) bool {

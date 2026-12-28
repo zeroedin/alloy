@@ -8,6 +8,7 @@ import (
 
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/permalink"
 )
 
 // LanguageContext holds the active language state during a build.
@@ -101,12 +102,15 @@ func LinkTranslations(pages []*content.Page, languages []string) error {
 }
 
 // OutputPrefix returns the output directory prefix for a language.
-// Root languages output at "/" (empty prefix); non-root get "lang/" prefix.
+// Root languages output at "/" (empty prefix); non-root get "lang/" prefix,
+// clean unless it leaves the output directory, which stops the build (issue
+// #1773).
 func OutputPrefix(langCode string, isRoot bool) string {
 	if isRoot {
 		return ""
 	}
-	return langCode + "/"
+	prefix, _ := permalink.Clean("/" + langCode + "/")
+	return strings.TrimPrefix(prefix, "/")
 }
 
 // ContentTreeRoute determines the content directory path for a language.

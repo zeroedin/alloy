@@ -19,7 +19,7 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 	}
 
 	changes := takeEvents(watcher)
-	folders := newWatchedFolders(watcher, cfg.ProjectRoot, server.WatchDirs(cfg))
+	folders := newWatchedFolders(watcher, cfg.ProjectRoot, server.WatchDirs(cfg), server.UnwatchedDirs(cfg))
 
 	debouncer := server.NewDebouncer(
 		time.Duration(srv.DebounceInterval())*time.Millisecond,
