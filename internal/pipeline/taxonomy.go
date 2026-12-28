@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/zeroedin/alloy/internal/collection"
 	"github.com/zeroedin/alloy/internal/content"
@@ -46,20 +45,24 @@ func generateTaxonomyPages(taxonomies map[string]*collection.TaxonomyCollection,
 		}
 
 		taxPages := collection.GenerateTaxonomyPages(tc, taxCfg)
+		termURLs := make(map[string]string, len(tc.Terms))
 		for _, taxPage := range taxPages {
 			if langCode != "" {
 				taxPage.FrontMatter["lang"] = langCode
-				taxPage.URL = "/" + urlPrefix + strings.TrimPrefix(taxPage.URL, "/")
+				taxPage.URL = withLanguagePrefix(taxPage.URL, urlPrefix)
 			}
-
-			ctx := rc.templateContext(taxPage).ToMap()
-			term := ""
 			if taxPage.Kind == "taxonomy_term" {
-				if t, ok := taxPage.FrontMatter["title"].(string); ok {
-					term = t
-				}
+				termURLs[pageTerm(taxPage)] = taxPage.URL
 			}
-			ctx["taxonomy"] = collection.BuildTaxonomyPageContext(tc, term).ToMap()
+		}
+
+		for _, taxPage := range taxPages {
+			ctx := rc.templateContext(taxPage).ToMap()
+			taxCtx := collection.BuildTaxonomyPageContext(tc, pageTerm(taxPage))
+			for i, term := range taxCtx.Terms {
+				taxCtx.Terms[i].URL = termURLs[term.Name]
+			}
+			ctx["taxonomy"] = taxCtx.ToMap()
 			ctx["content"] = ""
 			out, err := tpl.Render(ctx)
 			if err != nil {
@@ -73,4 +76,13 @@ func generateTaxonomyPages(taxonomies map[string]*collection.TaxonomyCollection,
 		}
 	}
 	return result, nil
+}
+
+// pageTerm returns the term that a taxonomy's page is for, "" for its index.
+func pageTerm(taxPage *content.Page) string {
+	if taxPage.Kind != "taxonomy_term" {
+		return ""
+	}
+	term, _ := taxPage.FrontMatter["title"].(string)
+	return term
 }

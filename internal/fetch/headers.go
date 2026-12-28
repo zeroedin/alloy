@@ -121,6 +121,17 @@ func (v Variable) Forms() []string {
 	return forms
 }
 
+// replyError is the error of a reply that can't be parsed. err quotes a few
+// characters of it, which can be a part of a variable's value (issue #1777).
+type replyError struct {
+	reply []byte
+	err   error
+}
+
+func (e *replyError) Error() string { return e.err.Error() }
+
+func (e *replyError) Unwrap() error { return e.err }
+
 // Redact returns err with ${NAME} for each variable's value in its message,
 // such as in one the service sent. An error without any is returned as is.
 func Redact(err error, variables []Variable) error {
@@ -128,17 +139,27 @@ func Redact(err error, variables []Variable) error {
 		return nil
 	}
 	msg := err.Error()
-	// The longest first, as a value can be the start of another.
-	longestFirst := slices.SortedFunc(slices.Values(variables), func(a, b Variable) int { return len(b.Value) - len(a.Value) })
-	for _, v := range longestFirst {
-		for _, form := range v.Forms() {
-			msg = strings.ReplaceAll(msg, form, "${"+v.Name+"}")
-		}
+	var bad *replyError
+	if errors.As(err, &bad) && RedactText(string(bad.reply), variables) != string(bad.reply) {
+		msg = strings.Replace(msg, bad.Error(), "the reply has a value from the source's headers, so it isn't quoted here", 1)
 	}
+	msg = RedactText(msg, variables)
 	if msg == err.Error() {
 		return err
 	}
 	return errors.New(msg)
+}
+
+// RedactText returns text with ${NAME} for each variable's value in it.
+func RedactText(text string, variables []Variable) string {
+	// The longest first, as a value can be the start of another.
+	longestFirst := slices.SortedFunc(slices.Values(variables), func(a, b Variable) int { return len(b.Value) - len(a.Value) })
+	for _, v := range longestFirst {
+		for _, form := range v.Forms() {
+			text = strings.ReplaceAll(text, form, "${"+v.Name+"}")
+		}
+	}
+	return text
 }
 
 // FindVariable returns the name of a variable whose value is in data, a
