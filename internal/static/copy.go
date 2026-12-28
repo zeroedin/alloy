@@ -145,6 +145,22 @@ func CopyPassthroughWithValidation(mappings []config.PassthroughMapping, project
 	return CopyPassthrough(FilterManagedMappings(mappings, projectRoot, managedDirs), projectRoot, outputDir)
 }
 
+// ManagedDirs lists the directories Alloy manages itself. A passthrough whose
+// source resolves inside one of these is skipped rather than copied, so the
+// copy stage, output path claim collection and the file watcher must all apply
+// the same list.
+func ManagedDirs(cfg *config.Config) []string {
+	return []string{
+		cfg.Structure.Content,
+		cfg.Structure.Layouts,
+		cfg.Structure.Assets,
+		cfg.Structure.Static,
+		cfg.Structure.Data,
+		cfg.Structure.Plugins,
+		".alloy",
+	}
+}
+
 // isInManagedDir reports whether a passthrough "from" resolves to, or inside,
 // one of the managed directories. Shared by the copy path and by output path
 // claim collection so a mapping skipped at copy time is skipped in both.

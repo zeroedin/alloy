@@ -69,8 +69,11 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 	}
 	staticLabel := SourceDirLabel(src.ProjectRoot, src.StaticDir)
 	for _, f := range staticFiles {
-		label := joinLabel(staticLabel, f.Rel)
-		claims = append(claims, CopyClaim{Path: f.Rel, Label: label, Origin: label})
+		claims = append(claims, CopyClaim{
+			Path:   f.Rel,
+			Label:  joinLabel(staticLabel, f.Rel),
+			Origin: originPath(src.ProjectRoot, f.Src),
+		})
 	}
 
 	assetFiles, err := static.PlanWalk(src.AssetsDir)
@@ -79,8 +82,11 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 	}
 	assetLabel := SourceDirLabel(src.ProjectRoot, src.AssetsDir)
 	for _, f := range assetFiles {
-		label := joinLabel(assetLabel, f.Rel)
-		claims = append(claims, CopyClaim{Path: f.Rel, Label: label, Origin: label})
+		claims = append(claims, CopyClaim{
+			Path:   f.Rel,
+			Label:  joinLabel(assetLabel, f.Rel),
+			Origin: originPath(src.ProjectRoot, f.Src),
+		})
 	}
 
 	mappings := static.FilterManagedMappings(src.Passthrough, src.ProjectRoot, src.ManagedDirs)
@@ -119,7 +125,7 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 // originPath renders an absolute source file as the project-relative path the
 // file watcher reports, so a claim can be matched against a change event.
 func originPath(projectRoot, abs string) string {
-	if rel, err := filepath.Rel(projectRoot, abs); err == nil && !strings.HasPrefix(rel, "..") {
+	if rel, err := filepath.Rel(projectRoot, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return filepath.ToSlash(rel)
 	}
 	return filepath.ToSlash(abs)

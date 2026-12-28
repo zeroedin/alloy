@@ -536,6 +536,84 @@ export default function(alloy) {
 			hidden("after a copied file changes")
 		})
 
+		// An error can have a value in it that came from a source's data, such
+		// as a page's URL (issue #1777).
+		DescribeTable("hides the value in an error (issue #1777)", func(shown string, files ...string) {
+			root := newSite(rest("svc", api.URL+"/echo.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			for i := 0; i+1 < len(files); i += 2 {
+				write(root, files[i], files[i+1])
+			}
+			out, err := build(root, key)
+			Expect(err).To(HaveOccurred(), "the build must fail:\n%s", out)
+			report, err := os.ReadFile(filepath.Join(root, ".alloy", "build-errors.json"))
+			Expect(err).NotTo(HaveOccurred())
+			for name, text := range map[string]string{"the terminal": out, ".alloy/build-errors.json": string(report)} {
+				Expect(text).To(ContainSubstring(shown), "%s names the variable", name)
+				Expect(text).NotTo(ContainSubstring(secret), "%s has the value", name)
+			}
+		},
+			Entry("two pages at one URL", "${ALLOY_TEST_KEY}/index.html",
+				"content/a.md", "---\nlayout: default\nk: "+secret+"\npermalink: \"/{{ page.k }}/\"\n---\n",
+				"content/b.md", "---\nlayout: default\nk: "+secret+"\npermalink: \"/{{ page.k }}/\"\n---\n"),
+			Entry("a permalink that isn't a path", "https://${ALLOY_TEST_KEY}/",
+				"content/a.md", "---\nlayout: default\nk: "+secret+"\npermalink: \"https://{{ page.k }}/\"\n---\n"),
+			Entry("a plugin's own message", "bad reply: ${ALLOY_TEST_KEY}",
+				"plugins/check.js", `export default function (alloy) {
+  alloy.hook("onDataFetched", {}, (data) => { throw new Error("bad reply: " + data.svc.echo); });
+}
+`),
+		)
+
+		It("hides the value in a conflict and in the page manifest in alloy dev (issue #1777)", func() {
+			root := newSite(rest("svc", api.URL+"/echo.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			out, _, base := startServer(root, key, "dev")
+			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+			alloyFile := func(name string) string {
+				b, _ := os.ReadFile(filepath.Join(root, ".alloy", name))
+				return string(b)
+			}
+			page := "---\ntitle: %d\nlayout: default\nk: " + secret + "\npermalink: \"/{{ page.k }}/\"\n---\n"
+
+			n := 0
+			Eventually(func() string {
+				n++
+				write(root, "content/a.md", fmt.Sprintf(page, n))
+				return alloyFile("page-manifest.json")
+			}, 15*time.Second, 250*time.Millisecond).Should(ContainSubstring("content/a.md"))
+			Expect(alloyFile("page-manifest.json")).To(ContainSubstring(`"/${ALLOY_TEST_KEY}/"`))
+
+			write(root, "content/b.md", fmt.Sprintf(page, 0))
+			Eventually(func() string { return get(base) }, 15*time.Second, 100*time.Millisecond).Should(ContainSubstring("content/b.md"), "the page shows the conflict")
+			for name, text := range map[string]string{
+				"the terminal": string(out.Contents()), "the page": get(base),
+				"build-errors.json": alloyFile("build-errors.json"), "page-manifest.json": alloyFile("page-manifest.json"),
+			} {
+				Expect(text).NotTo(ContainSubstring(secret), "%s has the value", name)
+			}
+		})
+
+		// Guards for the fix of #1757: a link's target can have a part of the
+		// value, or the value in another form.
+		DescribeTable("hides the value in a broken link's target in alloy dev (issue #1757)", func(value, part, body string) {
+			root := newSite(rest("svc", api.URL+"/ok.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
+			out, _, _ := startServer(root, map[string]string{"ALLOY_TEST_KEY": value}, "dev")
+			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+			errorsFile := func() string {
+				b, _ := os.ReadFile(filepath.Join(root, ".alloy", "build-errors.json"))
+				return string(b)
+			}
+			Eventually(func() string {
+				write(root, "content/index.md", "---\ntitle: Home\nlayout: default\n---\n"+body+"\n")
+				return errorsFile()
+			}, 15*time.Second, 250*time.Millisecond).Should(ContainSubstring("missing"))
+			Expect(errorsFile()).NotTo(ContainSubstring(part))
+			Expect(string(out.Contents())).To(ContainSubstring("missing"))
+			Expect(string(out.Contents())).NotTo(ContainSubstring(part))
+		},
+			Entry("when .. takes away a part of it", "abcdefgh/ijklmnop", "abcdefgh", `<a href="/abcdefgh/ijklmnop/../missing">1</a>`),
+			Entry("when it's in the page's <base>", "abcdefgh%32ijklmnop", "ijklmnop", `<base href="/abcdefgh%32ijklmnop/"><a href="missing">1</a>`),
+		)
+
 		It("stops alloy serve when a copied file gets the value", func() {
 			root := newSite(rest("weather", api.URL+"/w.json", map[string]string{"X-Api-Key": "${ALLOY_TEST_KEY}"}, ""), "Home")
 			write(root, "static/keys.txt", "none\n")
