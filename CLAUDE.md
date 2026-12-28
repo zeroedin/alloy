@@ -2,7 +2,7 @@
 
 ## Commands
 - Build: `go build -o alloy .`
-- All tests, as CI runs them: `go test -race ./...`
+- All tests, as CI runs them: `go test -race -timeout 30m ./...`
 - One package: `go test ./internal/pipeline/`
 - One spec: `go test ./internal/pipeline/ -args -ginkgo.focus="issue #1366"`
 - Vet and format: `go vet ./...` and `gofmt -l .`, which prints nothing when clean
@@ -23,7 +23,7 @@ Commit messages and PR titles follow [Conventional Commits](https://www.conventi
 
 ## Test-driven development
 - Tests come first. A change starts with tests that fail without it.
-- A change is done when those tests pass and `go test -race ./...` passes.
+- A change is done when those tests pass and `go test -race -timeout 30m ./...` passes.
 - Never skip, disable or loosen a test to get a change through.
 - `go vet` and `gofmt` are clean before a push.
 
