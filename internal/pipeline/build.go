@@ -1376,6 +1376,9 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 	// A page whose URL wasn't resolved here, such as one onPagesReady
 	// added, gets its slug now, so lists of pages have it (issue #1569).
 	for _, page := range pages {
+		if err := cleanURLs(page); err != nil {
+			return nil, nil, err
+		}
 		if page.Slug == "" {
 			page.Slug = permalink.ResolveSlug(page)
 		}
@@ -1385,6 +1388,9 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
 		bc.Taxonomies = collection.BuildTaxonomies(pages, cfg.Taxonomies)
+		if err := checkTaxonomyURLs(cfg, bc.Taxonomies); err != nil {
+			return nil, nil, err
+		}
 		bc.TaxonomiesCtx = buildTaxonomiesContext(bc.Taxonomies, &bc.listMaps)
 		if cfg.Verbose {
 			for taxName, tc := range bc.Taxonomies {
@@ -1427,7 +1433,7 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 	if err != nil {
 		return "", err
 	}
-	return url, permalink.CheckPath(url)
+	return sitePath(url)
 }
 
 // withLanguagePrefix puts prefix, a language's OutputPrefix, in front of a

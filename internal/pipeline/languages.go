@@ -7,6 +7,7 @@ import (
 
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/i18n"
+	"github.com/zeroedin/alloy/internal/permalink"
 )
 
 // siteLanguages returns the languages the site is built by, lowest weight
@@ -20,6 +21,11 @@ func siteLanguages(cfg *config.Config, contentDir string) ([]i18n.LanguageContex
 	langs, err := i18n.BuildLanguageContexts(cfg.Languages)
 	if err != nil {
 		return nil, fmt.Errorf("i18n setup: %w", err)
+	}
+	for _, lc := range langs {
+		if _, err := permalink.Clean("/" + i18n.OutputPrefix(lc.Code, lc.Root)); err != nil {
+			return nil, fmt.Errorf("language %q: URL %w", lc.Code, err)
+		}
 	}
 	if len(langs) == 1 && langs[0].Root {
 		info, statErr := os.Stat(filepath.Join(contentDir, langs[0].Code))
