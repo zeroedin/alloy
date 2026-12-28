@@ -240,73 +240,70 @@ func newDevCommand() *cobra.Command {
 						continue
 					}
 					srcPath := filepath.Join(cfg.ProjectRoot, ev.Path)
-					var destPath string
+					var destPaths []string
 					switch ev.ChangeType {
 					case server.StaticChange:
 						rel, _ := filepath.Rel(cfg.Structure.Static, ev.Path)
-						destPath = filepath.Join(outputDir, rel)
+						destPaths = append(destPaths, filepath.Join(outputDir, rel))
 					case server.AssetChange:
 						rel, _ := filepath.Rel(cfg.Structure.Assets, ev.Path)
-						destPath = filepath.Join(outputDir, rel)
+						destPaths = append(destPaths, filepath.Join(outputDir, rel))
 					case server.PassthroughChange:
-						dest, err := server.RecopyPassthroughFile(ev.Path, cfg)
-						if err != nil {
-							continue // passthrough leaves this file out
+						for _, dest := range server.PassthroughOutputs(ev.Path, cfg) {
+							destPaths = append(destPaths, filepath.Join(cfg.ProjectRoot, dest))
 						}
-						destPath = filepath.Join(cfg.ProjectRoot, dest)
 					}
-					if destPath == "" {
-						continue
-					}
-					// Whether this event may touch the destination depends on
-					// who else claims it (issue #1238). A path this very file
-					// already owns is not a conflict — matching is by source
-					// file, not by the claim's display label, which for a
-					// passthrough names the mapping rather than the file.
-					source := filepath.ToSlash(ev.Path)
-					claimPath := ""
-					if rel, relErr := filepath.Rel(outputDir, destPath); relErr == nil {
-						claimPath = filepath.ToSlash(rel)
-					}
-					_, clash := recopyBlockedBy(outputClaims, copyOrigins, claimPath, source)
-					// More than one claim: the last rebuild reported it.
-					if claimCount(outputClaims, claimPath) > 1 {
-						conflictChanged = true
-					}
+					for _, destPath := range destPaths {
+						// Whether this event may touch the destination depends on
+						// who else claims it (issue #1238). A path this very file
+						// already owns is not a conflict — matching is by source
+						// file, not by the claim's display label, which for a
+						// passthrough names the mapping rather than the file.
+						source := filepath.ToSlash(ev.Path)
+						claimPath := ""
+						if rel, relErr := filepath.Rel(outputDir, destPath); relErr == nil {
+							claimPath = filepath.ToSlash(rel)
+						}
+						_, clash := recopyBlockedBy(outputClaims, copyOrigins, claimPath, source)
+						// More than one claim: the last rebuild reported it.
+						if claimCount(outputClaims, claimPath) > 1 {
+							conflictChanged = true
+						}
 
-					if ev.IsRemove {
-						// Deleting a file that lost a conflict must not remove
-						// the output the winning source owns — this file was
-						// never the one written there.
-						if clash {
+						if ev.IsRemove {
+							// Deleting a file that lost a conflict must not remove
+							// the output the winning source owns — this file was
+							// never the one written there.
+							if clash {
+								continue
+							}
+							if err := removeCopy(destPath, claimPath); err != nil {
+								log.Printf("warning: recopy remove %s: %v", ev.Path, err)
+							}
+							outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
 							continue
 						}
-						if err := removeCopy(destPath, claimPath); err != nil {
-							log.Printf("warning: recopy remove %s: %v", ev.Path, err)
+						// A recopy must not perform a colliding write. Skip it for
+						// now: a remove later in this batch may free the path, so
+						// it is judged once the batch is applied (issue #1339).
+						if clash {
+							blocked = append(blocked, blockedCopy{srcPath: srcPath, destPath: destPath, claimPath: claimPath, source: source})
+							continue
 						}
-						outputClaims, copyOrigins = releaseClaim(outputClaims, copyOrigins, claimPath, source)
-						continue
-					}
-					// A recopy must not perform a colliding write. Skip it for
-					// now: a remove later in this batch may free the path, so
-					// it is judged once the batch is applied (issue #1339).
-					if clash {
-						blocked = append(blocked, blockedCopy{srcPath: srcPath, destPath: destPath, claimPath: claimPath, source: source})
-						continue
-					}
-					if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
-						log.Printf("warning: recopy mkdir: %v", err)
-						continue
-					}
-					if err := fileutil.CopyFile(srcPath, destPath); err != nil {
-						if !errors.Is(err, fs.ErrNotExist) {
-							log.Printf("warning: recopy %s: %v", ev.Path, err)
+						if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
+							log.Printf("warning: recopy mkdir: %v", err)
+							continue
 						}
-						continue
+						if err := fileutil.CopyFile(srcPath, destPath); err != nil {
+							if !errors.Is(err, fs.ErrNotExist) {
+								log.Printf("warning: recopy %s: %v", ev.Path, err)
+							}
+							continue
+						}
+						// A file copied after the last build claims its path from
+						// now on, so a second source added later collides with it.
+						outputClaims, copyOrigins = recordClaim(outputClaims, copyOrigins, claimPath, source)
 					}
-					// A file copied after the last build claims its path from
-					// now on, so a second source added later collides with it.
-					outputClaims, copyOrigins = recordClaim(outputClaims, copyOrigins, claimPath, source)
 				}
 				// Blocked copies are judged once the whole batch is applied
 				// (issue #1339). Those still blocked are judged again after
@@ -502,6 +499,10 @@ func newDevCommand() *cobra.Command {
 						if incrResult != nil {
 							if incrResult.OutputClaims != nil {
 								outputClaims = incrResult.OutputClaims
+							} else {
+								// The other claims stay as they were, since
+								// which paths are free isn't known.
+								outputClaims = addClaims(outputClaims, incrResult.PageClaims)
 							}
 							if incrResult.CopyOrigins != nil {
 								copyOrigins = incrResult.CopyOrigins
@@ -812,6 +813,20 @@ func recordClaim(claims []validation.OutputPathEntry, origins map[string]string,
 		}
 	}
 	return append(claims, validation.OutputPathEntry{Path: relPath, Source: source}), origins
+}
+
+// addClaims returns claims with those of more that it doesn't have yet.
+func addClaims(claims, more []validation.OutputPathEntry) []validation.OutputPathEntry {
+	known := make(map[validation.OutputPathEntry]bool, len(claims))
+	for _, c := range claims {
+		known[c] = true
+	}
+	for _, c := range more {
+		if !known[c] {
+			claims = append(claims, c)
+		}
+	}
+	return claims
 }
 
 // releaseClaim drops the claim a removed source held, so a different source may

@@ -167,7 +167,7 @@ func newServeCommand() *cobra.Command {
 					case server.AssetChange, server.StaticChange:
 						outputClaims = copyChangedFileToOutput(ev, cfg, outputClaims, copyOrigins, &blocked)
 					case server.PassthroughChange:
-						if dest, err := server.RecopyPassthroughFile(ev.Path, cfg); err == nil {
+						for _, dest := range server.PassthroughOutputs(ev.Path, cfg) {
 							srcPath := ev.Path
 							// Claims are keyed by the path inside the output
 							// folder, but dest starts with that folder.

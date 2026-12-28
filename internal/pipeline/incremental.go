@@ -170,6 +170,10 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 			}
 		}
 
+		// The pages of a conflict: once it's gone, each has to be at its
+		// address again (issue #1758).
+		inConflict := previousCache.ConflictPages()
+
 		if untrackedPartial {
 			pagesToRender = allPages
 		} else {
@@ -181,6 +185,10 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				}
 				// Page invalidated by dependency change? (issue #1100)
 				if depInvalidated[page.RelPath] {
+					pagesToRender = append(pagesToRender, page)
+					continue
+				}
+				if inConflict[page.RelPath] {
 					pagesToRender = append(pagesToRender, page)
 					continue
 				}
@@ -484,7 +492,8 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 		// Cascade recovery renders every page (issue #1306): a plugin may
 		// have built this one from pages that had no folder data.
-		if cascadeRecovered || listsStale || untrackedPartial || layoutInvalidated[p.RelPath] {
+		if cascadeRecovered || listsStale || untrackedPartial || layoutInvalidated[p.RelPath] ||
+			previousCache.ConflictPages()[p.RelPath] {
 			renderRelPaths[p.RelPath] = true
 			continue
 		}
@@ -942,8 +951,12 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 	// So do the paths that plugins added in the last full build: a rebuild
 	// doesn't run onBeforeValidation (issue #1561).
-	if claimErr == nil {
-		claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
+	claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
+	// Without the claims of every folder, there's no full list: alloy dev would
+	// take a path that's missing for a free one (issue #1769).
+	var pageClaims []validation.OutputPathEntry
+	if claimErr != nil {
+		claimEntries, pageClaims = nil, claimEntries
 	}
 	var claimConflicts []error
 	// A term that lost its last page gets no page from the regeneration,
@@ -967,8 +980,12 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 	if claimErr != nil {
 		claimConflicts = append(claimConflicts, claimErr)
-	} else if conflicts, _ := validation.DetectConflicts(claimEntries); len(conflicts) > 0 {
-		claimConflicts = append(claimConflicts, formatConflicts(conflicts))
+	} else {
+		conflicts, _ := validation.DetectConflicts(claimEntries)
+		if len(conflicts) > 0 {
+			claimConflicts = append(claimConflicts, formatConflicts(conflicts))
+		}
+		buildCache.SetConflictPages(conflictPages(allPages, conflicts))
 	}
 
 	// The page manifest lists the whole site, not only the pages this
@@ -1016,6 +1033,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		Cache:            buildCache,
 		SiteData:         templateData,
 		OutputClaims:     claimEntries,
+		PageClaims:       pageClaims,
 		CopyOrigins:      claimOrigins,
 		Errors:           errs,
 		BrokenLinks:      broken,
@@ -1050,7 +1068,8 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 // incremental rebuild — pages, their alternate formats and aliases, plus every
 // copy source. BuildIncremental copies none of the copy sources itself (the dev
 // watcher does), so the claim set it hands back has to describe the whole
-// output directory for the watcher's own checks to stay accurate.
+// output directory for the watcher's own checks to stay accurate. With an error,
+// it returns the claims of the pages alone.
 func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthroughs []string) ([]validation.OutputPathEntry, map[string]string, error) {
 	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
 	contentLabel := validation.SourceDirLabel(cfg.ProjectRoot, contentDir)
@@ -1064,27 +1083,8 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 
 	var entries []validation.OutputPathEntry
 	for _, page := range pages {
-		if !output.ShouldWrite(page.URL) {
-			continue
-		}
-		outPath := output.ComputeOutputPath(page.URL)
-		entries = append(entries, validation.OutputPathEntry{
-			Path: outPath, Source: pageSource(page, ""),
-		})
-		for _, format := range page.Outputs {
-			if format == "html" {
-				continue
-			}
-			entries = append(entries, validation.OutputPathEntry{
-				Path:   formatOutputPath(outPath, format),
-				Source: pageSource(page, " ("+format+")"),
-			})
-		}
-		aliases, _ := permalink.ResolveAliases(page)
-		for _, alias := range aliases {
-			entries = append(entries, validation.OutputPathEntry{
-				Path: output.ComputeOutputPath(alias), Source: pageSource(page, " (alias)"),
-			})
+		for _, c := range pageClaims(page) {
+			entries = append(entries, validation.OutputPathEntry{Path: c.Path, Source: pageSource(page, c.Source)})
 		}
 	}
 
@@ -1104,7 +1104,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("collecting output paths: %w", err)
+		return entries, nil, fmt.Errorf("collecting output paths: %w", err)
 	}
 	origins := make(map[string]string, len(copyClaims))
 	for _, c := range copyClaims {
@@ -1112,6 +1112,52 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		origins[c.Path] = c.Origin
 	}
 	return entries, origins, nil
+}
+
+// pageClaims returns the output paths that a page claims: its own, its other
+// formats' and its aliases'. Source has only what comes after the page's name.
+func pageClaims(page *content.Page) []validation.OutputPathEntry {
+	if !output.ShouldWrite(page.URL) {
+		return nil
+	}
+	outPath := output.ComputeOutputPath(page.URL)
+	claims := []validation.OutputPathEntry{{Path: outPath}}
+	for _, format := range page.Outputs {
+		if format == "html" {
+			continue
+		}
+		claims = append(claims, validation.OutputPathEntry{
+			Path: formatOutputPath(outPath, format), Source: " (" + format + ")",
+		})
+	}
+	aliases, _ := permalink.ResolveAliases(page)
+	for _, alias := range aliases {
+		claims = append(claims, validation.OutputPathEntry{
+			Path: output.ComputeOutputPath(alias), Source: " (alias)",
+		})
+	}
+	return claims
+}
+
+// conflictPages returns the source paths of the pages that claim a path in
+// conflicts (issue #1758).
+func conflictPages(pages []*content.Page, conflicts []validation.Conflict) map[string]bool {
+	if len(conflicts) == 0 {
+		return nil
+	}
+	paths := make(map[string]bool, len(conflicts))
+	for _, c := range conflicts {
+		paths[c.Path] = true
+	}
+	named := make(map[string]bool)
+	for _, page := range pages {
+		for _, c := range pageClaims(page) {
+			if paths[c.Path] {
+				named[page.RelPath] = true
+			}
+		}
+	}
+	return named
 }
 
 // AfterFullBuild brings a reused PipelineState in line with a full Build
