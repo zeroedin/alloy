@@ -2491,7 +2491,7 @@ Alloy uses liquidgo v5 (`github.com/Notifuse/liquidgo/v5`, v5.14.8 or later), wh
 - It's in every environment Alloy builds: the engine's, which partials use too, and the one behind `RenderTemplate`.
 - In everything else it's liquidgo's `assign`: the same values, the same scope, the same errors, and a block with nothing but an `assign` still writes nothing.
 
-**Why not a fork.** Until v0.13.0 the library came through a `replace` to `zeroedin/liquidgo`, whose one change was to skip the score. That had two costs:
+**Why not a fork.** Before #1811 the library came through a `replace` to `zeroedin/liquidgo`, whose one change was to skip the score. That had two costs:
 
 - `go install github.com/zeroedin/alloy@latest` refuses a module with a `replace` (issue #1804). `go.mod` must have no `replace` and no `exclude`.
 - `govulncheck` looks up a replaced module by the replacement's path, so an advisory for `github.com/Notifuse/liquidgo` would not have been reported. A fork with its own module path has the same gap.

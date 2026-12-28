@@ -22,7 +22,7 @@ import (
 // library's API. The first two groups fail on the old fork and pass after
 // the port. The guards pass on both and must keep passing.
 //
-// See PLAN.md → "Liquid library: liquidgo v5 (issue #1363)".
+// See PLAN.md → "Liquid library: liquidgo v5".
 
 var _ = Describe("Alloy runs on liquidgo v5 (issue #1363)", func() {
 	newEngine := func() template.TemplateEngine {
