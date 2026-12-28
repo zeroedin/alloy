@@ -108,6 +108,10 @@ type BuildResult struct {
 	// of the static, asset, or passthrough sources, the watcher does.
 	OutputClaims []validation.OutputPathEntry
 
+	// PageClaims is what the pages claim when BuildIncremental can't read every
+	// folder that files are copied from, so OutputClaims is nil (issue #1769).
+	PageClaims []validation.OutputPathEntry
+
 	// CopyOrigins maps each copied output path to the project-relative source
 	// file that produces it, so a watcher can tell a path it already owns from
 	// one another source claims.
