@@ -589,6 +589,18 @@ Before #1672, such a page was written to `_site/https:/x.example/a/`, and the si
 
 A `minor` changeset with a migration note, since a build that passed can now fail: use a path, or `permalink: false` for a page that shouldn't be written.
 
+### A URL stays in the output directory (issue #1773)
+
+A page's URL and its aliases say where Alloy writes, so they may not leave the output directory (issue #1254). `/../out/` and `/x/../../out/` do, and stop the build before the output is cleaned or anything is written. The error names the page and the URL, and says that it writes outside the output directory.
+
+That goes for each way to get a URL: a `permalink` in front matter or `_data.yaml`, with tokens, a template or neither; a `slug` in a pattern; the pages that pagination makes, `pagination.path` included; `aliases`; a page that a plugin adds in `onPagesReady`; a taxonomy's name and permalink; and a language's code. For the ones that come from the config file, the error shows the value, since no page is at fault. On a site with languages, the URL is checked before the language's prefix is added: `permalink: /../about/` in `content/fr/` is an error, not `/about/`.
+
+A URL with `.` or `..` in it that stays inside is cleaned up: `/x/../about/` is `/about/` in `page.url`, the sitemap, links and conflicts. The same goes for an alias. Only a part of the URL that is `.` or `..` counts, so `/v1..v2/` stays as it is.
+
+In `alloy dev`, a rebuild with such a URL shows the error in the overlay and writes nothing outside, as with other build errors.
+
+Before #1773, the page was written outside the output directory and the build passed. An alias could replace the project's own files. A `minor` changeset with a migration note, since a build that passed can now fail: use a path inside the site. To write files elsewhere, copy them from `_site` after the build.
+
 ### `permalink: false`
 
 Process the page (include it in collections, make its data available) but don't write an output file. Useful for data-only pages that feed into other pages via collections:
@@ -756,6 +768,8 @@ sitemap:
   priority: 0.5
 ```
 Per-page override via front matter: `sitemap: { priority: 0.8 }` or `sitemap: false` to exclude a single page.
+
+**A page's address in the sitemap (issue #1779).** `sitemap.xml` lists each page where it is. A page at a file, such as `/f.html` or `/feed.xml`, has no slash at the end. Any other has one, also when its `permalink` doesn't. A page with `permalink: false` isn't written, so it isn't listed. A `permalink` without a slash at the start gets one: `about/` is `/about/`, in `page.url` and everywhere else too. Before #1779, the sitemap had `https://example.com/f.html/`, `https://example.comabout/`, and the homepage for a page with `permalink: false`. A `patch` changeset.
 
 A whole number counts as well: `priority: 1` gives `<priority>1.0</priority>`, as `1.0` does, in every front matter format (issue #1689). Before #1689, it was ignored. A `patch` changeset.
 
@@ -1120,6 +1134,10 @@ WEATHER_KEY=abc123 alloy build
 
 **Checking the output for leaked values.** A key can still reach a page if the service sends it back in its reply. After a build, and after each rebuild or recopied file in `alloy dev` and `alloy serve`, Alloy checks every file in the output, pages and copied files alike, on a site with no pages too, for the value of each variable named in `headers`. It looks at the files' names too, and for the value escaped for HTML, JSON or a URL. The check runs before `onBuildComplete`, so a plugin that deploys the site never gets one with a key in it. A match fails the build with a message that names the output file and the variable, never the value: `alloy serve` stops, and `alloy dev` shows a build error. Copying a file there keeps the last rebuild's error on the page. Values shorter than 8 characters aren't looked for, so a value such as `1` doesn't match everywhere. Keys that have to be in a page, such as a Google Maps browser key, go in a data file or front matter like any other value: they aren't named in `headers`, so the check doesn't see them. The check can't tell a key from a common word: with `X-Env: ${DEPLOY_ENV}` set to `production`, every page with that word fails the build. A value that isn't secret goes straight in the config.
 
+**A key in a broken link (issue #1757).** A broken link warning prints the link as the page has it, and a partial rebuild in `alloy dev` checks the links before the output. So the warning and `.alloy/build-errors.json` have `${NAME}` in place of the value of each variable named in `headers`, as errors do, in every form the output check looks for. The output check's own error doesn't change. No changeset: both features are new in v0.13.0.
+
+**A key in any other error (issue #1777).** The service can send a key back, and it can then be in a page's URL, or in a message from a plugin. So every error and warning of a build or rebuild has `${NAME}` in place of the value of each variable named in `headers`: in the terminal, in `.alloy/build-errors.json` and in `alloy dev`'s overlay, in the message, the file, the page and the markup. That includes a conflict, and a permalink that isn't a path or leaves the output directory. `url` and `linkedFrom` in `.alloy/page-manifest.json` have `${NAME}` too, since a rebuild in `alloy dev` writes that file even when the output check then fails. As everywhere, a value shorter than 8 characters isn't replaced. No changeset: `headers` is new in v0.13.0.
+
 Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
 
 ### Plugin Sources
@@ -1318,6 +1336,25 @@ Before #1715, the line came first, and a change in between was missed. A `patch`
 
 **Waiting for `onDevServerStart` (issue #1721).** `alloy dev` can't go on until that hook ends in a JavaScript plugin, with or without Node, so it prints no address before then. When the hook runs past `plugins.timeout`, `alloy dev` prints a warning right away, at startup and when it loads an edited plugin again. The warning names the plugin's file, the hook and the time limit, and says that `alloy dev` waits for it. A `.wasm` plugin is different: `alloy dev` goes on while its hook still runs, so its warning doesn't say that. Before #1721, nothing showed.
 
+**Folders added while the server runs (issue #1673).** When a folder is copied, moved or renamed in a `static`, `assets` or passthrough folder, the output has what a build of the same files makes, in `alloy dev` and `alloy serve`:
+
+- **A new folder:** its files are copied, and those in its folders. The watcher watches them from then on.
+- **A folder moved out or renamed:** the files it had are removed from the output.
+- **Conflicts:** each file is checked as if it was added alone. Only a file with a conflict is left out.
+- **Excluded folders:** a file is left out when `exclude` names a folder it is in, as in a build. This also goes for an edit to a file in a folder that was there at startup. With a glob in `from`, `exclude` is checked against each file's own path only, in a build too, so that does not change.
+
+The system reports only the folder, not the files that were in it already. Before #1673, Alloy tried to copy the folder as a file. That left an empty file with its name in the output, and none of its files.
+
+A `patch` changeset.
+
+**Site folders that appear while the server runs (issue #1691).** `alloy dev` and `alloy serve` use a folder from the moment it's there, whether or not it was there at startup. That goes for every folder they watch: the `structure.*` folders, and those under `passthrough` and `watch`.
+
+- **A folder created later,** such as a first `data/` or `static/`: its files count as changed, and later edits in it are seen.
+- **A folder moved away and back,** as a sync or a branch change can do: the same. The error that a missing `content/` gives in `alloy dev` goes away once it's back.
+- **Nothing else changes:** files elsewhere in the project, such as in `_site/` or `.alloy/`, still don't start a rebuild.
+
+Before #1691, only the folders that were there at startup were watched, and only a restart helped. A `patch` changeset.
+
 ### Watch Directories (issue #530)
 
 Plugin filters may read files from directories outside the standard content tree (e.g., `elements/rh-*/docs/*.md` for component documentation). These directories are invisible to the file watcher, so changes never trigger rebuilds during `alloy serve`.
@@ -1397,12 +1434,17 @@ If two or more sources target the same output path, the build fails immediately 
 - In `alloy serve`, a conflict is fatal, as it is in `alloy build`: the server prints it and exits 1 (see "Error Handling → `alloy serve`").
 - **Recopy conflicts are judged when the batch settles (issue #1339).** The watcher hands the server a batch of changes in the order they happened. A conflict counts only if it is still there once the whole batch is applied, as a build of the final files would see it. A copy that was blocked by a claim freed later in the same batch (for example, `assets/site.css` created just before `static/site.css` is deleted) is retried and written. A conflict whose source file no longer exists at the end of the batch (created and deleted in the same batch) is dropped, even if another source still owns the path: nothing is left to copy. Only conflicts that remain stop `alloy serve` or show in the `alloy dev` overlay. This rule covers one batch; for later ones, see the next point.
 - **A conflict that a later change resolves (issue #1674).** After each batch, the `alloy dev` overlay shows the copy conflicts that are still there, from this batch and from earlier ones. Deleting the file that caused a conflict removes that one, without a rebuild. The others stay. Before #1674, a conflict stayed until the next rebuild, or until another conflict replaced it. A `patch` changeset.
+- **A page's address after a conflict (issue #1758).** When page A takes page B's address with an alias or a permalink, one of them is written there. Once A is fixed or deleted, the next rebuild writes B at its address again, and B's broken links count again. It renders only the pages that were in the conflict, not the whole site. Before #1758, A stayed at B's address until B was edited. A `patch` changeset.
+
+- **A blocked file when a folder can't be read (issue #1769).** When a rebuild in `alloy dev` can't read every folder it copies from, it can't tell which paths are free. A copy that's blocked then stays blocked, and the page stays as it is, until a rebuild can read them all. No changeset: the bug came with #1674, which isn't released.
+
+- **A copied file's address after a conflict (issue #1783).** When a page takes the address of a file from `static/`, `assets/` or a passthrough entry, `alloy dev` reports the conflict and writes the page there. Once the page moves or is deleted, that rebuild copies the file to its address again. It copies only the files that were in the conflict. Before #1783, the page's HTML stayed there until a restart. A `patch` changeset.
 
 **Lifecycle hooks:**
 
 Two plugin hooks surround the validation pass:
 
-- **`onBeforeValidation`** — Plugins can register additional output paths (e.g., a plugin that generates a `_headers` file or `_redirects` file for Netlify). Payload: `{ outputPaths: ["about/index.html", "blog/index.html", ...] }` — array of all computed output file paths. Return: `{ addOutputs: { "_redirects": "plugin:netlify-redirects" } }` — map of output-file-path → source-label. Added paths feed into conflict detection. Runs immediately before `DetectConflicts()` (after output path computation, after `onPagesReady`, after taxonomy collection and pagination). Return without `addOutputs` key is a no-op (observation only). Unrecognized return keys produce an error. `addOutputs` value must be a map — non-map produces an error. This hook is additive only — plugins cannot remove or modify existing output paths.
+- **`onBeforeValidation`** — Plugins can register additional output paths (e.g., a plugin that generates a `_headers` file or `_redirects` file for Netlify). Payload: `{ outputPaths: ["about/index.html", "blog/index.html", ...] }` — array of all computed output file paths. Return: `{ addOutputs: { "_redirects": "plugin:netlify-redirects" } }` — map of output-file-path → source-label. Added paths feed into conflict detection. Runs immediately before `DetectConflicts()` (after output path computation, after `onPagesReady`, after taxonomy collection and pagination). Return without `addOutputs` key is a no-op (observation only). Unrecognized return keys produce an error. `addOutputs` value must be a map — non-map produces an error. This hook is additive only — plugins cannot remove or modify existing output paths. A path is relative to the output folder: `feed.json`, `./feed.json` and `/feed.json` are the same file, in the conflict check, the broken link check and `onAfterValidation`'s `outputPaths` (issue #1729).
 - **`onAfterValidation`** — Plugins receive the validated output manifest and the site data cascade. Payload: `{ outputPaths: ["about/index.html", ...], cascade: { ...site data... } }`. `outputPaths` is read-only (includes plugin-added paths from `onBeforeValidation`). `cascade` is mutable — changes are applied back to site data. Return: `{ cascade: { ...modified data... } }` — merged into `siteData`. Changes to `outputPaths` in the return are ignored. Return without `cascade` key is a no-op (observation only). Unrecognized return keys produce an error (even alongside recognized keys like `cascade`). Fires immediately after conflict detection passes. This is the point where plugins can inspect what pages will be built, inject data into the cascade for templates, compute derived values, or validate the merged dataset. The cascade is trustworthy here — validation has passed, all pages are confirmed valid.
 
 ```javascript
@@ -2008,6 +2050,7 @@ A page's data is merged from global data files, each folder's `_data.yaml`, its 
 - **Cost:** Alloy works it out only after a failure, by running the failing page's cascade again with tracking on, so a build that passes pays nothing in time or memory.
 - **When it can't trace it,** for example because a hook gives a different result the second time, it leaves `values` empty and the terminal says `Alloy couldn't trace where the values on this line came from.`
 - **Never the wrong source (issue #1720):** when a template or partial gives `page` another meaning, the value isn't the page's, so Alloy says that it couldn't trace it. That goes for `increment` and `decrement`, a loop, `render … with … as page`, a partial that two callers give different values, and `{% include 'cards/page' %}`, where Liquid sets a variable named after the partial.
+- **A slug that is a number (issue #1736):** `page.slug` is always text, so the number `123` from a hook counts as the same value as the text that the template gets.
 
 Depends on #1542. Docs: the error output in the CLI docs, and a line in `docs/content/content/data-cascade.md`. A `minor` changeset.
 
@@ -2039,6 +2082,7 @@ A page at `content/blog/2024/march/post.md` inherits from the nearest ancestor `
   ```
 - Front matter always wins over directory data, which wins over global data
 - **Both rules hold at every level (issue #1680).** An object in front matter or `_data.yaml` merges with an object from a data file, a source or a data hook, at every depth, and the higher level's keys win. It replaces a list or a single value at a lower level. The merge makes a new object for the page: `site.data` and the other pages keep theirs. Before #1680, the lower level won in all these cases: with `name: Data` in `data/author.yaml` and `author: {name: Ana}` in front matter, `page.author.name` was `Data`. A build error names the file each value of a merged object came from (issue #1543). A `minor` changeset with a migration note, since a page can show other values than before.
+- **The file of an object with nothing in it (issue #1770).** A build error names the file of an empty object too, such as `{}` in `data/author.yaml`: `page.author.size came from data/author.yaml`. That goes for data files, `_data.yaml` and front matter, at every depth. An empty object still doesn't replace the keys of a lower level, and when another file gives the object its keys, the error names only that file. No changeset: these messages aren't released.
 
 ### Performance: Layered Lookup, Not Deep Copy
 
@@ -2293,6 +2337,8 @@ The template receives a `taxonomy` object that indicates whether it's rendering 
   {% endfor %}
 {% endif %}
 ```
+
+**A term's URL (issue #1778).** `term.url` in `taxonomy.terms` is the URL of the term's page, the same as `page.url` there: with the taxonomy's `permalink`, and with the prefix of the language that the index page is in. Before #1778, it was always `/<taxonomy>/<term>/`, so those links were broken. A `patch` changeset.
 
 The content pages themselves are unaffected — they render with their own layouts as usual. Having `tags: ["javascript"]` in front matter doesn't change how that page renders. It only determines which taxonomy collections the page appears in.
 
@@ -3641,7 +3687,10 @@ Validation normalizes paths via `filepath.Clean` before the traversal check and 
 | `passthrough[N].from` | reads | May leave the project — absolute and `../relative` stay supported for cross-project asset sharing (§1h) |
 | `passthrough[N].to` | writes | Must resolve inside the output directory |
 | `build.output` | writes | Must resolve inside the project root |
+| A page's URL and `aliases` | writes | Must resolve inside the output directory (§1b, issue #1773) |
 | `structure.*` | reads | Unchanged |
+
+**An absolute `build.output` (issue #1784).** An absolute path inside the project means the same as the relative one: `alloy build` writes there, `alloy dev` and `alloy serve` serve the pages from there and copy changed files there. Before #1784, the two servers put the project's path in front of it a second time, so every page was a 404. A `patch` changeset.
 
 **The write half of this rule is source-independent; the read half is not.** A path Alloy writes to is bounded whether the value came from a config file or a plugin — the plugin path already enforced that via `validateOnConfigPath`, and the config-file path now enforces the same thing, so the two stop disagreeing about which writes are legal.
 
@@ -4353,6 +4402,8 @@ Docs: a row in the `.alloy/` table in `docs/content/getting-started/project-stru
   - `ComponentChange` → SSR re-render of affected pages
   - All change types trigger a browser reload via WebSocket after the rebuild/recopy completes.
 - **Passthrough targeted recopy** — `RecopyPassthroughFile(changedPath, cfg)` finds the matching passthrough mapping, computes the output path, and copies only the changed file. Does not re-run the pipeline or recopy the entire passthrough directory.
+- **A file in more than one passthrough entry (issue #1761).** A changed or deleted file is copied or removed for each entry that takes it, as in a build. An entry that excludes the file, by its folder's name (`fonts`) or by a pattern (`fonts/**`), doesn't keep the others from getting it. Each copy is checked for conflicts by itself. Before #1761, only the first entry whose folder the file is in counted. A `patch` changeset.
+- **Every form of `from` (issue #1782).** A changed or deleted passthrough file is copied or removed whatever way `from` is written: `vendor`, `vendor/`, `./vendor`, a pattern such as `./vendor/**/*.js`, or a single file such as `robots.txt`. A file in `static/` or `assets/` that an entry for a folder above it takes too, such as `from: .`, is copied for that entry as well. `alloy serve` does the same. Before #1782, `alloy dev` copied only for `vendor`, and neither command for a single file. A `patch` changeset.
 - **`alloy dev` picks up `_data.yaml` edits (issue #1306)**: Adding, editing or deleting a `_data.yaml` or `_data.yml` in the content directory takes effect on the next incremental rebuild, with no restart. That rebuild re-renders every page in that folder and its subfolders; for the root `content/_data.yaml`, that is every page. If any `_data.yaml` can't be parsed, the cascade can't load: that rebuild warns and doesn't fail, and the pages it renders get no folder data, as in a fresh `alloy build`. The first rebuild that loads the cascade again (once the file is fixed) renders every page, once, so no page keeps the missing folder data. Whether a recovery is due follows what the build that rendered the pages saw, startup and full rebuilds included, not a later read of the files, which may already see the fix (issue #1324). Whenever a page is rendered, by a full or an incremental rebuild, it uses the folder data currently on disk, the same as a fresh `alloy build`. Pages elsewhere that show these pages through a collection or taxonomy are not re-rendered. That is the same as for a front matter edit today, and is part of the read-tracking work under "Future", not this rule. Before #1306, `alloy dev` read the cascade once at startup, so edits were ignored until a restart. #717 had fixed the same gap for `data/` only. A `_data.yaml` sits in the content directory, so the watcher reports it as a `ContentChange`, not a `DataChange`.
 - **Dev mode (`alloy dev`)**: Writes to `_site/` and serves from there, same as serve mode. The difference is dev mode runs Phase 1 only (no SSR), includes drafts, and uses incremental rebuilds for faster iteration. Static, asset, and passthrough files are copied to `_site/` during the initial build and recopied on change. Content-colocated non-content files (SVGs, images, JS in `content/`) are also copied to `_site/` during the build, ensuring relative references like `<img src="./photo.png">` resolve correctly.
 - **Serve mode (`alloy serve`)**: Writes to `_site/` and serves from disk. Production-like output including SSR. Must have the same file watcher setup as `alloy dev` — watches all directories, dispatches rebuilds by change type, triggers browser reload.
@@ -4538,6 +4589,10 @@ Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the
 **Checked with a standard validator:** every `go test` compiles both schemas with `santhosh-tekuri/jsonschema` (v6, which passes the official JSON Schema test suite for draft 2020-12), and checks that the docs site's own `alloy.config.yaml` is valid, a typo isn't, and a page with built-in and custom fields is valid. It's a test-only dependency, so no Node is needed anywhere: editors read the schema themselves, and Alloy checks the config in Go as before.
 
 Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
+
+**Empty values (issue #1733):** the config schema rejects an empty value where the build stops for one: `title`, `watch[].from` and `passthrough[].from`. `baseURL` already has a pattern.
+
+**More empty values (issue #1759):** the same goes for a path in `data.files`, a source's `url`, `endpoint` and `plugin`, and `ssr.command`. `ssr` needs a `command`. A source that leaves its `url`, `endpoint` or `plugin` out still passes the schema, since which one it needs depends on its `type`; the build stops for it.
 
 ### Build Progress Output
 
@@ -5085,6 +5140,8 @@ Not checked: links to other sites, `mailto:`, `tel:`, `javascript:` and `data:` 
 **With a `baseURL` path,** such as `https://example.com/docs`, a site link starts with `/docs/`, which is removed before checking. A root link outside it, such as `/elsewhere/`, belongs to something else on the host and isn't checked.
 
 **Resolving:** the `?query` and `#fragment` are dropped and `%`-encoding is decoded. The path matches when the output has that file, or `<path>/index.html`. A link to a folder works with or without a trailing slash. A link to a file with one, such as `/logo.svg/`, goes nowhere: servers give 404 for it (issue #1719).
+
+**Aliases (issue #1728):** an alias has its page's HTML at another URL, so a relative link can go nowhere from the alias only. That is a warning with the alias's URL and the page's file. A link with the same target from both counts once, for the page. `linkedFrom` in the page manifest doesn't list aliases.
 
 **Valid targets:** every kind of output: pages, aliases, taxonomy and paginated pages, other formats (`/post/index.json`), and files from `static/`, `assets/`, passthrough and content folders.
 

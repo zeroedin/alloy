@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zeroedin/alloy/internal/builderr"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/fetch"
 )
@@ -64,6 +65,53 @@ func sendsHeaders(src *config.SourceConfig) bool {
 	return src != nil && len(src.Headers) > 0 && (src.Type == "rest" || src.Type == "graphql")
 }
 
+// headerVariables returns the environment variables that sources send in their
+// headers, with their values as they are now.
+func headerVariables(cfg *config.Config) []fetch.Variable {
+	var variables []fetch.Variable
+	for _, src := range cfg.Sources {
+		if !sendsHeaders(src) {
+			continue
+		}
+		_, used, _ := fetch.ExpandHeaders(src.Headers, os.LookupEnv)
+		variables = append(variables, used...)
+	}
+	return variables
+}
+
+// HideHeaderValues returns err with ${NAME} in place of the value of a variable
+// that a source sends in its headers, wherever err is shown: a service can send
+// a key back, and a page's URL or a plugin's message can have it (issue #1777).
+func HideHeaderValues(cfg *config.Config, err error) error {
+	variables := headerVariables(cfg)
+	if len(variables) == 0 {
+		return err
+	}
+	return builderr.Hide(err, func(text string) string { return fetch.RedactText(text, variables) })
+}
+
+// HideHeaderValuesInLog does the same for every line that's logged from now on,
+// the warnings among them.
+func HideHeaderValuesInLog(cfg *config.Config) {
+	if variables := headerVariables(cfg); len(variables) > 0 {
+		log.SetOutput(&hidingWriter{log.Writer(), variables})
+	}
+}
+
+// hidingWriter writes to out, with ${NAME} in place of each variable's value.
+// log gives it one whole message at a time.
+type hidingWriter struct {
+	out       io.Writer
+	variables []fetch.Variable
+}
+
+func (w *hidingWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(w.out, fetch.RedactText(string(p), w.variables)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
 // secretForm is one way the value of a variable can be written in a file.
 type secretForm struct {
 	variable string
@@ -76,15 +124,8 @@ type secretForm struct {
 // path counts too. The error names the files and the variables, and never
 // shows a value. Without such a variable, no file is read.
 func CheckOutput(cfg *config.Config) error {
-	var variables []fetch.Variable
+	variables := headerVariables(cfg)
 	var forms []secretForm
-	for _, src := range cfg.Sources {
-		if !sendsHeaders(src) {
-			continue
-		}
-		_, used, _ := fetch.ExpandHeaders(src.Headers, os.LookupEnv)
-		variables = append(variables, used...)
-	}
 	for _, v := range variables {
 		for _, form := range v.Forms() {
 			forms = append(forms, secretForm{v.Name, []byte(form)})

@@ -1,11 +1,7 @@
 package cmd
 
 import (
-	"io/fs"
 	"log"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -22,18 +18,8 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 		return nil
 	}
 
-	watchDirs := server.WatchDirs(cfg)
-	for _, dir := range watchDirs {
-		absDir := dir
-		if cfg.ProjectRoot != "" && !filepath.IsAbs(dir) {
-			absDir = filepath.Join(cfg.ProjectRoot, dir)
-		}
-		if info, err := os.Stat(absDir); err == nil && info.IsDir() {
-			if err := addRecursiveWatch(watcher, absDir); err != nil {
-				log.Printf("warning: watching %s: %v", dir, err)
-			}
-		}
-	}
+	changes := takeEvents(watcher)
+	folders := newWatchedFolders(watcher, cfg.ProjectRoot, server.WatchDirs(cfg), server.UnwatchedDirs(cfg))
 
 	debouncer := server.NewDebouncer(
 		time.Duration(srv.DebounceInterval())*time.Millisecond,
@@ -47,7 +33,7 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 
 		for {
 			select {
-			case event, ok := <-watcher.Events:
+			case event, ok := <-changes:
 				if !ok {
 					return
 				}
@@ -55,26 +41,19 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 					continue
 				}
 
-				relPath := event.Name
-				if cfg.ProjectRoot != "" {
-					if r, err := filepath.Rel(cfg.ProjectRoot, event.Name); err == nil && !strings.HasPrefix(r, "..") {
-						relPath = r
-					}
+				// A folder counts as a change for each file in it
+				// (issue #1673).
+				changed, removed := folders.change(event)
+				if len(changed)+len(removed) == 0 {
+					continue
 				}
-
-				changeType := server.ClassifyChange(relPath, cfg)
-				pending = append(pending, server.ChangeEvent{
-					Path:       relPath,
-					ChangeType: changeType,
-					IsRemove:   event.Op&(fsnotify.Remove|fsnotify.Rename) != 0,
-				})
-
-				if event.Op&fsnotify.Create != 0 {
-					if info, err := os.Stat(event.Name); err == nil && info.IsDir() {
-						if err := addRecursiveWatch(watcher, event.Name); err != nil {
-							log.Printf("warning: watching %s: %v", event.Name, err)
-						}
-					}
+				for i, path := range append(removed, changed...) {
+					path = folders.rel(path)
+					pending = append(pending, server.ChangeEvent{
+						Path:       path,
+						ChangeType: server.ClassifyChange(path, cfg),
+						IsRemove:   i < len(removed),
+					})
 				}
 
 				timer.Reset(time.Duration(srv.DebounceInterval()) * time.Millisecond)
@@ -89,7 +68,35 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 
 				events, scope := debouncer.Debounce(events)
 				dispatch(events, scope)
+			}
+		}
+	}()
 
+	return watcher
+}
+
+// takeEvents returns watcher's events, and logs its errors. It takes them as
+// soon as they come: on Windows, watching a folder or leaving it waits until
+// they're taken, so the loop that does so for an event can't take them itself.
+func takeEvents(watcher *fsnotify.Watcher) <-chan fsnotify.Event {
+	events := make(chan fsnotify.Event)
+	go func() {
+		defer close(events)
+		var queue []fsnotify.Event
+		for {
+			var out chan<- fsnotify.Event // nil, so never ready, without an event
+			var first fsnotify.Event
+			if len(queue) > 0 {
+				out, first = events, queue[0]
+			}
+			select {
+			case event, ok := <-watcher.Events:
+				if !ok {
+					return
+				}
+				queue = append(queue, event)
+			case out <- first:
+				queue = queue[1:]
 			case err, ok := <-watcher.Errors:
 				if !ok {
 					return
@@ -98,18 +105,5 @@ func startWatcher(cfg *config.Config, srv *server.Server, dispatch watcherDispat
 			}
 		}
 	}()
-
-	return watcher
-}
-
-func addRecursiveWatch(watcher *fsnotify.Watcher, root string) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			return watcher.Add(path)
-		}
-		return nil
-	})
+	return events
 }

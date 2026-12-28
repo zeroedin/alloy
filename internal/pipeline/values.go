@@ -414,11 +414,7 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 		}
 		return nil
 	}
-	set, ok := valueAt(page.FrontMatter, keys)
-	if keys[0] == "slug" {
-		set = content.SlugText(set)
-	}
-	if !ok || !sameValue(set, value) {
+	if set, ok := pageDataAt(page, keys); !ok || !sameValue(set, value) {
 		return nil // Alloy worked it out, such as page.url
 	}
 	if fromFile {
@@ -448,6 +444,16 @@ func (t *valueTracer) pageValue(keys []interface{}, value interface{}) []builder
 		return t.contentHook(keys, value)
 	}
 	return nil
+}
+
+// pageDataAt returns the value keys lead to in page's data, as a template gets
+// it: a slug that is a number is text there (issue #1736).
+func pageDataAt(page *content.Page, keys []interface{}) (interface{}, bool) {
+	v, ok := valueAt(page.FrontMatter, keys)
+	if len(keys) == 1 && keys[0] == "slug" {
+		v = content.SlugText(v)
+	}
+	return v, ok
 }
 
 // readFile reads the page's file again into own and raw. It reports whether
@@ -491,6 +497,11 @@ type layerValue struct {
 	value interface{}
 }
 
+// emptyIn is the key that inLayer adds to an object with nothing in it, for
+// the layerValue with its file (issue #1770). Merging then keeps the keys that
+// another layer gives the object. No file has a key like it.
+const emptyIn = "\x00empty in"
+
 // inLayer returns v with a layerValue for each value in it that merging
 // replaces whole: everything but an object.
 func inLayer(file string, v interface{}) interface{} {
@@ -506,6 +517,9 @@ func inLayer(file string, v interface{}) interface{} {
 		}
 	default:
 		return layerValue{file, v}
+	}
+	if len(out) == 0 {
+		out[emptyIn] = layerValue{file, nil}
 	}
 	return out
 }
@@ -570,7 +584,13 @@ func (t *valueTracer) withoutLayers(v interface{}, files *[]string) interface{} 
 	case map[string]interface{}:
 		out := make(map[string]interface{}, len(v))
 		for k, item := range v {
-			out[k] = t.withoutLayers(item, files)
+			if k != emptyIn {
+				out[k] = t.withoutLayers(item, files)
+			}
+		}
+		if len(out) == 0 {
+			// Its keys would say which files it's from.
+			t.withoutLayers(v[emptyIn], files)
 		}
 		return out
 	}
@@ -644,7 +664,7 @@ func (t *valueTracer) contentHook(keys []interface{}, value interface{}) []build
 	if by == nil {
 		return added
 	}
-	if v, ok := valueAt(page.FrontMatter, keys); !ok || !sameValue(v, value) {
+	if v, ok := pageDataAt(&page, keys); !ok || !sameValue(v, value) {
 		return nil
 	}
 	return []builderr.Value{*by}

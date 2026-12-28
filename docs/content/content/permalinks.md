@@ -216,6 +216,15 @@ This writes the same HTML to `_site/about/index.html`, `_site/about-us/index.htm
 
 Aliases are validated during the pre-build conflict detection pass. If an alias collides with another page's output path, the build fails with a clear error.
 
+A relative link leads somewhere else from an alias, since the alias is at another address. With `aliases: ["/who/is/this/"]` on `/about/`, the image `![me](me.png)` shows on the page but not on the alias, and the build [warns about it](/cli/#broken-links):
+
+```text
+warning: broken link to /who/is/this/me.png, from 1 page
+  /who/is/this/ (content/about/index.md): me.png
+```
+
+Start the link from the root of the site instead: `![me](/about/me.png)`.
+
 ## Trailing slashes
 
 All permalinks should end with a trailing slash. Alloy writes pages as `path/index.html`, so `/about/` becomes `_site/about/index.html`. This produces clean URLs that work with any static file server.

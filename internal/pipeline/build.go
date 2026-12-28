@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -107,6 +108,10 @@ type BuildResult struct {
 	// of the static, asset, or passthrough sources, the watcher does.
 	OutputClaims []validation.OutputPathEntry
 
+	// PageClaims is what the pages claim when BuildIncremental can't read every
+	// folder that files are copied from, so OutputClaims is nil (issue #1769).
+	PageClaims []validation.OutputPathEntry
+
 	// CopyOrigins maps each copied output path to the project-relative source
 	// file that produces it, so a watcher can tell a path it already owns from
 	// one another source claims.
@@ -159,6 +164,7 @@ type RenderContext struct {
 // It writes .alloy/build-errors.json, whether or not the build passed.
 func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	result, err := runBuild(cfg, opts...)
+	err = HideHeaderValues(cfg, err)
 	if cfg.ProjectRoot != "" {
 		WriteBuildErrors(cfg.ProjectRoot, brokenLinks(result, err), err)
 	}
@@ -654,9 +660,11 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 				if !ok {
 					return fmt.Errorf("onBeforeValidation addOutputs must be a map, got %T", addOutputsVal)
 				}
-				for path, source := range addOutputsMap {
+				for file, source := range addOutputsMap {
+					// ./feed.json and /feed.json are feed.json (issue #1729).
+					file = strings.TrimPrefix(path.Clean(filepath.ToSlash(file)), "/")
 					pluginOutputs = append(pluginOutputs, validation.OutputPathEntry{
-						Path:   path,
+						Path:   file,
 						Source: fmt.Sprintf("%v", source),
 					})
 				}
@@ -688,7 +696,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		AssetsDir:           assetsDir,
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
-		ManagedDirs:         managedPassthroughDirs(cfg),
+		ManagedDirs:         static.ManagedDirs(cfg),
 		ContentPassthroughs: contentPassthroughs,
 	})
 	if err != nil {
@@ -799,16 +807,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			return nil, fmt.Errorf("processing asset files: %w", err)
 		}
 		if len(cfg.Passthrough) > 0 {
-			managedDirs := []string{
-				cfg.Structure.Content,
-				cfg.Structure.Layouts,
-				cfg.Structure.Assets,
-				cfg.Structure.Static,
-				cfg.Structure.Data,
-				cfg.Structure.Plugins,
-				".alloy",
-			}
-			if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, managedDirs); err != nil {
+			if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, static.ManagedDirs(cfg)); err != nil {
 				return nil, fmt.Errorf("copying passthrough files: %w", err)
 			}
 		}
@@ -830,7 +829,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			OutputClaims: outputEntries,
 			CopyOrigins:  copyOrigins,
 		}
-		writePageManifest(cfg.ProjectRoot, nil)
+		writePageManifest(cfg, nil)
 		return r, nil
 	}
 
@@ -1136,7 +1135,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		return nil, fmt.Errorf("processing asset files: %w", err)
 	}
 	if len(cfg.Passthrough) > 0 {
-		if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, managedPassthroughDirs(cfg)); err != nil {
+		if err := static.CopyPassthroughWithValidation(cfg.Passthrough, cfg.ProjectRoot, outputDir, static.ManagedDirs(cfg)); err != nil {
 			reportEndStage(reporter)
 			return nil, fmt.Errorf("copying passthrough files: %w", err)
 		}
@@ -1251,7 +1250,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 
 	// A failed build returned above, so the last good manifest stays in place.
-	writePageManifest(cfg.ProjectRoot, manifest)
+	writePageManifest(cfg, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {
@@ -1369,6 +1368,9 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 	// A page whose URL wasn't resolved here, such as one onPagesReady
 	// added, gets its slug now, so lists of pages have it (issue #1569).
 	for _, page := range pages {
+		if err := cleanURLs(page); err != nil {
+			return nil, nil, err
+		}
 		if page.Slug == "" {
 			page.Slug = permalink.ResolveSlug(page)
 		}
@@ -1378,6 +1380,9 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
 		bc.Taxonomies = collection.BuildTaxonomies(pages, cfg.Taxonomies)
+		if err := checkTaxonomyURLs(cfg, bc.Taxonomies); err != nil {
+			return nil, nil, err
+		}
 		bc.TaxonomiesCtx = buildTaxonomiesContext(bc.Taxonomies, &bc.listMaps)
 		if cfg.Verbose {
 			for taxName, tc := range bc.Taxonomies {
@@ -1420,7 +1425,7 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 	if err != nil {
 		return "", err
 	}
-	return url, permalink.CheckPath(url)
+	return sitePath(url)
 }
 
 // withLanguagePrefix puts prefix, a language's OutputPrefix, in front of a
@@ -1588,20 +1593,29 @@ func validateOutputDir(cfg *config.Config) error {
 		managedDirs = append(managedDirs, cfg.Structure.Data)
 	}
 
-	outputClean := filepath.Clean(cfg.Build.Output)
+	// The same folder can be written in more than one way, such as
+	// "/home/me/site/content" and "content", so full paths are compared
+	// (issue #1784).
+	projectDir, outputDir := resolveDir(cfg.ProjectRoot, "."), resolveDir(cfg.ProjectRoot, cfg.Build.Output)
 	for _, managed := range managedDirs {
-		managedClean := filepath.Clean(managed)
-		// Check for exact match or parent/child nesting — not substring.
-		// "my_content_site" must NOT match "content", but "content" and
-		// "content/output" must match.
-		if outputClean == managedClean ||
-			strings.HasPrefix(outputClean, managedClean+string(filepath.Separator)) ||
-			strings.HasPrefix(managedClean, outputClean+string(filepath.Separator)) {
-			return fmt.Errorf("output directory %q conflicts with managed directory %q", outputClean, managedClean)
+		managedDir := resolveDir(cfg.ProjectRoot, managed)
+		// With a content folder such as ".", every output directory is in it.
+		if isInDir(projectDir, managedDir) {
+			continue
+		}
+		if isInDir(outputDir, managedDir) || isInDir(managedDir, outputDir) {
+			return fmt.Errorf("output directory %q conflicts with managed directory %q", filepath.Clean(cfg.Build.Output), filepath.Clean(managed))
 		}
 	}
 
 	return nil
+}
+
+// isInDir reports whether path is dir, or in it. "my_content_site" isn't in
+// "content", and "content/output" is.
+func isInDir(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // assetHookFn returns a per-asset hook callback for ProcessAssets. If no
@@ -1660,22 +1674,6 @@ func extractAssetContent(result interface{}) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// managedPassthroughDirs lists the directories Alloy manages itself. A
-// passthrough whose source resolves inside one of these is skipped rather than
-// copied, so both the copy stage and output path claim collection must apply
-// the same list or a skipped mapping gets reported as conflicting.
-func managedPassthroughDirs(cfg *config.Config) []string {
-	return []string{
-		cfg.Structure.Content,
-		cfg.Structure.Layouts,
-		cfg.Structure.Assets,
-		cfg.Structure.Static,
-		cfg.Structure.Data,
-		cfg.Structure.Plugins,
-		".alloy",
-	}
 }
 
 // formatConflicts renders every output path conflict with every source that

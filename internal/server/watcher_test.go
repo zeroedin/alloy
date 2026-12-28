@@ -575,7 +575,7 @@ var _ = Describe("File Watcher", func() {
 	// _site/<to>/<relative-path> — not the entire directory.
 
 	Describe("Passthrough targeted recopy", func() {
-		It("RecopyPassthroughFile copies single file to correct output path", func() {
+		It("PassthroughOutputs maps a file to its output path", func() {
 			cfg := &config.Config{
 				Title: "Recopy Test",
 				Build: config.BuildConfig{Output: "_site"},
@@ -583,14 +583,12 @@ var _ = Describe("File Watcher", func() {
 					{From: "vendor/js", To: "js/vendor"},
 				},
 			}
-			outputPath, err := server.RecopyPassthroughFile("vendor/js/lib.min.js", cfg)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(outputPath).To(Equal("_site/js/vendor/lib.min.js"),
+			Expect(server.PassthroughOutputs("vendor/js/lib.min.js", cfg)).To(Equal([]string{"_site/js/vendor/lib.min.js"}),
 				"recopy must map vendor/js/lib.min.js → _site/js/vendor/lib.min.js — "+
 					"relative path within from: is preserved under to:")
 		})
 
-		It("RecopyPassthroughFile handles nested subdirectories", func() {
+		It("PassthroughOutputs handles nested subdirectories", func() {
 			cfg := &config.Config{
 				Title: "Recopy Test",
 				Build: config.BuildConfig{Output: "_site"},
@@ -598,13 +596,11 @@ var _ = Describe("File Watcher", func() {
 					{From: "../design-system/dist", To: "elements"},
 				},
 			}
-			outputPath, err := server.RecopyPassthroughFile("../design-system/dist/components/card/card.js", cfg)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(outputPath).To(Equal("_site/elements/components/card/card.js"),
+			Expect(server.PassthroughOutputs("../design-system/dist/components/card/card.js", cfg)).To(Equal([]string{"_site/elements/components/card/card.js"}),
 				"nested subdirectory structure within from: must be preserved in output")
 		})
 
-		It("RecopyPassthroughFile returns error for unmatched path", func() {
+		It("PassthroughOutputs returns nothing for a path that no entry takes", func() {
 			cfg := &config.Config{
 				Title: "Recopy Test",
 				Build: config.BuildConfig{Output: "_site"},
@@ -612,12 +608,11 @@ var _ = Describe("File Watcher", func() {
 					{From: "vendor/js", To: "js/vendor"},
 				},
 			}
-			_, err := server.RecopyPassthroughFile("content/index.md", cfg)
-			Expect(err).To(HaveOccurred(),
-				"RecopyPassthroughFile must error when path doesn't match any passthrough mapping")
+			Expect(server.PassthroughOutputs("content/index.md", cfg)).To(BeEmpty(),
+				"PassthroughOutputs must return nothing when path doesn't match any passthrough mapping")
 		})
 
-		It("RecopyPassthroughFile skips files matching exclude patterns (issue #547)", func() {
+		It("PassthroughOutputs skips files matching exclude patterns (issue #547)", func() {
 			cfg := &config.Config{
 				Title: "Recopy Exclude Test",
 				Build: config.BuildConfig{Output: "_site"},
@@ -625,24 +620,19 @@ var _ = Describe("File Watcher", func() {
 					{From: "elements", To: "assets/elements", Exclude: []string{"*.html", "demo/"}},
 				},
 			}
-			_, err := server.RecopyPassthroughFile("elements/rh-button/demo.html", cfg)
-			Expect(err).To(HaveOccurred(),
-				"RecopyPassthroughFile must reject files matching an exclude pattern — "+
+			Expect(server.PassthroughOutputs("elements/rh-button/demo.html", cfg)).To(BeEmpty(),
+				"PassthroughOutputs must reject files matching an exclude pattern — "+
 					"*.html should match demo.html at any depth (issue #547)")
 
-			_, err = server.RecopyPassthroughFile("elements/demo/example.js", cfg)
-			Expect(err).To(HaveOccurred(),
-				"RecopyPassthroughFile must reject files under an excluded directory — "+
+			Expect(server.PassthroughOutputs("elements/demo/example.js", cfg)).To(BeEmpty(),
+				"PassthroughOutputs must reject files under an excluded directory — "+
 					"demo/ should exclude the entire demo/ tree (issue #547)")
 
-			outputPath, err := server.RecopyPassthroughFile("elements/rh-button/rh-button.js", cfg)
-			Expect(err).NotTo(HaveOccurred(),
-				"RecopyPassthroughFile must accept non-excluded files (issue #547)")
-			Expect(outputPath).To(Equal("_site/assets/elements/rh-button/rh-button.js"),
+			Expect(server.PassthroughOutputs("elements/rh-button/rh-button.js", cfg)).To(Equal([]string{"_site/assets/elements/rh-button/rh-button.js"}),
 				"non-excluded files must map to correct output path (issue #547)")
 		})
 
-		It("RecopyPassthroughFile with glob from rejects non-matching and excluded files (issue #547)", func() {
+		It("PassthroughOutputs with glob from rejects non-matching and excluded files (issue #547)", func() {
 			cfg := &config.Config{
 				Title: "Recopy Glob Test",
 				Build: config.BuildConfig{Output: "_site"},
@@ -651,20 +641,15 @@ var _ = Describe("File Watcher", func() {
 				},
 			}
 
-			_, err := server.RecopyPassthroughFile("elements/rh-button/rh-button.html", cfg)
-			Expect(err).To(HaveOccurred(),
-				"RecopyPassthroughFile must reject files that don't match the from glob — "+
+			Expect(server.PassthroughOutputs("elements/rh-button/rh-button.html", cfg)).To(BeEmpty(),
+				"PassthroughOutputs must reject files that don't match the from glob — "+
 					".html does not match **/*.{js,css} (issue #547)")
 
-			_, err = server.RecopyPassthroughFile("elements/rh-button/rh-button.min.js", cfg)
-			Expect(err).To(HaveOccurred(),
-				"RecopyPassthroughFile must reject files matching exclude even if they match the from glob — "+
+			Expect(server.PassthroughOutputs("elements/rh-button/rh-button.min.js", cfg)).To(BeEmpty(),
+				"PassthroughOutputs must reject files matching exclude even if they match the from glob — "+
 					"*.min.js is excluded (issue #547)")
 
-			outputPath, err := server.RecopyPassthroughFile("elements/rh-button/rh-button.js", cfg)
-			Expect(err).NotTo(HaveOccurred(),
-				"RecopyPassthroughFile must accept files matching glob and not excluded (issue #547)")
-			Expect(outputPath).To(Equal("_site/assets/elements/rh-button/rh-button.js"),
+			Expect(server.PassthroughOutputs("elements/rh-button/rh-button.js", cfg)).To(Equal([]string{"_site/assets/elements/rh-button/rh-button.js"}),
 				"glob from must preserve path relative to glob root in output (issue #547)")
 		})
 	})

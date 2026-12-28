@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -85,9 +86,9 @@ var _ = Describe("alloy dev says when it waits for onDevServerStart (issue #1721
 			}
 			plugin(runtime, slow)
 			out := dev()
-			Eventually(out, 30*time.Second).Should(gbytes.Say(warning))
-			Expect(string(out.Contents())).NotTo(ContainSubstring("Serving at"), "the warning says why the address isn't there yet")
-			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+			Eventually(func() string { return string(out.Contents()) }, 30*time.Second, 100*time.Millisecond).Should(MatchRegexp(`Serving at http://localhost:\d+`))
+			before, _, _ := strings.Cut(string(out.Contents()), "Serving at")
+			Expect(before).To(MatchRegexp(warning), "the warning says why the address isn't there yet")
 		},
 		Entry("for a Node plugin", nodeRuntime),
 		Entry("for a plugin without Node", ""),
