@@ -99,4 +99,20 @@ var _ = Describe("An object in front matter wins over a data file (issue #1680)"
 		Expect(out).To(ContainSubstring("page.author.years came from content/index.md, line 3"))
 		Expect(out).To(ContainSubstring("page.author.posts came from data/author.yaml, line 2"))
 	})
+
+	DescribeTable("names the file of an object with nothing in it in a build error (issue #1770)",
+		func(value, rel, body string) {
+			write("data/author.yaml", "name: Data\n")
+			write("content/index.md", "---\ntitle: Home\n---\n")
+			write("layouts/default.liquid", "{{ 10 | divided_by: "+value+".size }}")
+			write(rel, body)
+			out, err := build()
+			Expect(err).To(HaveOccurred(), "the build must fail:\n%s", out)
+			Expect(out).To(ContainSubstring(value+".size came from "+rel), "the output:\n%s", out)
+		},
+		Entry("in a data file", "page.author", "data/author.yaml", "{}\n"),
+		Entry("inside another object", "page.author.links", "data/author.yaml", "name: Data\nlinks: {}\n"),
+		Entry("in a folder's _data.yaml", "page.team", "content/_data.yaml", "team: {}\n"),
+		Entry("in front matter", "page.team", "content/index.md", "---\nteam: {}\n---\n"),
+	)
 })

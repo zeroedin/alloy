@@ -2068,6 +2068,7 @@ A page at `content/blog/2024/march/post.md` inherits from the nearest ancestor `
   ```
 - Front matter always wins over directory data, which wins over global data
 - **Both rules hold at every level (issue #1680).** An object in front matter or `_data.yaml` merges with an object from a data file, a source or a data hook, at every depth, and the higher level's keys win. It replaces a list or a single value at a lower level. The merge makes a new object for the page: `site.data` and the other pages keep theirs. Before #1680, the lower level won in all these cases: with `name: Data` in `data/author.yaml` and `author: {name: Ana}` in front matter, `page.author.name` was `Data`. A build error names the file each value of a merged object came from (issue #1543). A `minor` changeset with a migration note, since a page can show other values than before.
+- **The file of an object with nothing in it (issue #1770).** A build error names the file of an empty object too, such as `{}` in `data/author.yaml`: `page.author.size came from data/author.yaml`. That goes for data files, `_data.yaml` and front matter, at every depth. An empty object still doesn't replace the keys of a lower level, and when another file gives the object its keys, the error names only that file. No changeset: these messages aren't released.
 
 ### Performance: Layered Lookup, Not Deep Copy
 
