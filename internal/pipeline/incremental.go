@@ -36,6 +36,7 @@ import (
 // unless contentMap gives the content.
 func BuildIncremental(cfg *config.Config, contentMap map[string]string, previousCache *cache.Cache, changedFiles []string, opts ...BuildOptions) (*BuildResult, error) {
 	result, err := runBuildIncremental(cfg, contentMap, previousCache, changedFiles, opts...)
+	err = HideHeaderValues(cfg, err)
 	if contentMap == nil && cfg.ProjectRoot != "" {
 		errs := []error{err}
 		if result != nil {
@@ -43,7 +44,7 @@ func BuildIncremental(cfg *config.Config, contentMap map[string]string, previous
 			// output path conflicts.
 			errs = append(errs, result.Errors...)
 		} else if len(opts) == 1 {
-			errs = append(errs, opts[0].PipelineState.RecheckData(cfg))
+			errs = append(errs, HideHeaderValues(cfg, opts[0].PipelineState.RecheckData(cfg)))
 		}
 		WriteBuildErrors(cfg.ProjectRoot, brokenLinks(result, err), errs...)
 	}
@@ -1014,6 +1015,10 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	if ps.dataErr != nil {
 		errs = append(errs, ps.dataErr)
 	}
+	errs = append(errs, claimConflicts...)
+	for i := range errs {
+		errs[i] = HideHeaderValues(cfg, errs[i])
+	}
 
 	result := &BuildResult{
 		OutputDir:        cfg.Build.Output,
@@ -1030,7 +1035,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		OutputClaims:     claimEntries,
 		PageClaims:       pageClaims,
 		CopyOrigins:      claimOrigins,
-		Errors:           append(errs, claimConflicts...),
+		Errors:           errs,
 		BrokenLinks:      broken,
 	}
 
@@ -1038,7 +1043,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 
 	// A rebuild with a claim conflict keeps the last good manifest.
 	if fsMode && len(claimConflicts) == 0 {
-		writePageManifest(cfg.ProjectRoot, manifest)
+		writePageManifest(cfg, manifest)
 	}
 
 	if ps.Hooks != nil && ps.Hooks.HasHooks(plugin.OnBuildComplete) {

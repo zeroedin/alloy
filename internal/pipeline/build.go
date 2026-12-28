@@ -164,6 +164,7 @@ type RenderContext struct {
 // It writes .alloy/build-errors.json, whether or not the build passed.
 func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	result, err := runBuild(cfg, opts...)
+	err = HideHeaderValues(cfg, err)
 	if cfg.ProjectRoot != "" {
 		WriteBuildErrors(cfg.ProjectRoot, brokenLinks(result, err), err)
 	}
@@ -837,7 +838,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			OutputClaims: outputEntries,
 			CopyOrigins:  copyOrigins,
 		}
-		writePageManifest(cfg.ProjectRoot, nil)
+		writePageManifest(cfg, nil)
 		return r, nil
 	}
 
@@ -1258,7 +1259,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 
 	// A failed build returned above, so the last good manifest stays in place.
-	writePageManifest(cfg.ProjectRoot, manifest)
+	writePageManifest(cfg, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {
