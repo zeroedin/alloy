@@ -30,7 +30,8 @@ jobs:
           # Keep in step with release.yml so CI tests the Go that ships.
           go-version: '1.26'
           check-latest: true
-      - run: go test -race ./...
+      # The integration specs take about 10 minutes, which is go test's default limit.
+      - run: go test -race -timeout 30m ./...
 
   govulncheck:
     runs-on: ubuntu-latest
