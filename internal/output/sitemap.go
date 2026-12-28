@@ -41,8 +41,16 @@ func GenerateSitemap(pages []*content.Page, cfg config.SitemapConfig, baseURL st
 			}
 		}
 
-		// Normalize: ensure consistent trailing slash on all URLs
-		loc := strings.TrimRight(baseURL+page.URL, "/") + "/"
+		if !ShouldWrite(page.URL) {
+			continue
+		}
+
+		// Where the page is: a file as it is, and a folder with one slash at
+		// the end (issue #1779).
+		loc := baseURL + page.URL
+		if ComputeOutputPath(page.URL) != strings.TrimPrefix(page.URL, "/") {
+			loc = strings.TrimRight(loc, "/") + "/"
+		}
 		if seen[loc] {
 			continue
 		}

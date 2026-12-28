@@ -106,7 +106,7 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 		termURL, _ := permalink.Clean(strings.ReplaceAll(permalinkPattern, ":slug", termSlug))
 
 		termPage := &content.Page{
-			URL:  termURL,
+			URL:  permalink.FromRoot(termURL),
 			Slug: termSlug,
 			Kind: "taxonomy_term",
 			FrontMatter: map[string]interface{}{
