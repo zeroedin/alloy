@@ -934,18 +934,19 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// not fatal — the dev server surfaces it in the overlay and keeps serving,
 	// per PLAN.md's dev-mode rules.
 	claimEntries, claimOrigins, claimErr := incrementalClaims(cfg, allPages, incrementalPassthroughs)
-	// Without the claims of every folder, there are none: alloy dev would take
-	// a path that's missing for a free one (issue #1769).
-	if claimErr == nil {
-		// Taxonomy pages claim their paths too, as in Build: a content page on
-		// a term's URL is a conflict, whether or not this rebuild wrote the
-		// term.
-		for _, lt := range langTaxonomies {
-			claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
-		}
-		// So do the paths that plugins added in the last full build: a rebuild
-		// doesn't run onBeforeValidation (issue #1561).
-		claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
+	// Taxonomy pages claim their paths too, as in Build: a content page on a
+	// term's URL is a conflict, whether or not this rebuild wrote the term.
+	for _, lt := range langTaxonomies {
+		claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
+	}
+	// So do the paths that plugins added in the last full build: a rebuild
+	// doesn't run onBeforeValidation (issue #1561).
+	claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
+	// Without the claims of every folder, there's no full list: alloy dev would
+	// take a path that's missing for a free one (issue #1769).
+	var pageClaims []validation.OutputPathEntry
+	if claimErr != nil {
+		claimEntries, pageClaims = nil, claimEntries
 	}
 	var claimConflicts []error
 	// A term that lost its last page gets no page from the regeneration,
@@ -1014,6 +1015,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		Cache:            buildCache,
 		SiteData:         templateData,
 		OutputClaims:     claimEntries,
+		PageClaims:       pageClaims,
 		CopyOrigins:      claimOrigins,
 		Errors:           append(errs, claimConflicts...),
 		BrokenLinks:      broken,
@@ -1048,7 +1050,8 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 // incremental rebuild — pages, their alternate formats and aliases, plus every
 // copy source. BuildIncremental copies none of the copy sources itself (the dev
 // watcher does), so the claim set it hands back has to describe the whole
-// output directory for the watcher's own checks to stay accurate.
+// output directory for the watcher's own checks to stay accurate. With an error,
+// it returns the claims of the pages alone.
 func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthroughs []string) ([]validation.OutputPathEntry, map[string]string, error) {
 	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
 	contentLabel := validation.SourceDirLabel(cfg.ProjectRoot, contentDir)
@@ -1102,7 +1105,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("collecting output paths: %w", err)
+		return entries, nil, fmt.Errorf("collecting output paths: %w", err)
 	}
 	origins := make(map[string]string, len(copyClaims))
 	for _, c := range copyClaims {
