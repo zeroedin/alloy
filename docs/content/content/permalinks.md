@@ -22,6 +22,20 @@ With this directory data, a post at `content/blog/my-post.md` with `date: 2026-0
 
 There is no site-level `permalinks:` config key. URL patterns are section-level data set in `_data.yaml` -- sections own their own URL structure.
 
+## A permalink is a path
+
+A page is part of your site, so its permalink has to be a path, such as `/about/`. An address on another site stops the build:
+
+```text
+Error: permalink resolution: about.md: permalink "https://example.com/about/" must be a path, such as "/about/": "https:" at its start makes it an address on another site
+  file:   content/about.md
+  page:   content/about.md
+```
+
+This includes the address of your own site: write `/about/`, not `https://example.com/about/`.
+
+A permalink that starts with `//` stops the build too, since browsers read `//about/` as a site called `about`. You can get one from a pattern with an empty part. With `permalink: "/:section/:slug/"` in `content/_data.yaml`, the page `content/about.md` isn't in a section, so it gets `//about/`. Give that page a permalink of its own, or move the pattern into the `_data.yaml` of each section.
+
 ## Available tokens
 
 Tokens in permalink patterns are replaced with values from the page's front matter and metadata:

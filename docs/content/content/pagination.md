@@ -67,6 +67,40 @@ pagination:
 
 Change the segment word to match your locale or preference: `path: "p"` produces `/articles/p/2/`, `path: "seite"` produces `/articles/seite/2/`. The first page always outputs at the base permalink with no segment.
 
+### Other formats and aliases
+
+[`outputs`](/content/front-matter/#outputs) applies to every page of the list, and [`aliases`](/content/front-matter/#aliases) to the first page only, since an alias is one URL:
+
+```yaml
+# content/articles.md
+---
+layout: article-list
+pagination:
+  data: collections.articles
+  perPage: 2
+  as: articles
+permalink: "/articles/"
+outputs: ["html", "json"]
+aliases: ["/posts/"]
+---
+```
+
+With three articles, Alloy writes:
+
+```
+_site/articles/index.html
+_site/articles/index.json
+_site/articles/page/2/index.html
+_site/articles/page/2/index.json
+_site/posts/index.html              # the same as /articles/
+```
+
+Each format needs a layout, here `layouts/article-list.json.liquid`. It can use the same variables as the HTML layout:
+
+```liquid
+{"page": {{ pagination.pageNumber }}, "titles": {{ articles | map: "title" | json }}}
+```
+
 ## Virtual pages from data
 
 When `perPage` is omitted or set to `1`, Alloy creates one output page per item. This turns a single template and a data source into many pages:
@@ -86,6 +120,37 @@ permalink: "/team/{{ member.slug }}/"
 ```
 
 Given `data/team.yaml` with 20 entries, this produces 20 pages at `/team/alice/`, `/team/bob/`, and so on. No individual content files needed.
+
+### URLs from the data
+
+The whole `permalink` can come from the item, for example when your data already has a URL for each product:
+
+```yaml
+# data/products.yaml
+- name: Shoes
+  url: /shoes/
+- name: Red hats
+  url: /hats/red/
+```
+
+```yaml
+# content/products.md
+---
+pagination:
+  data: site.data.products
+  as: product
+title: "{{ product.name }}"
+permalink: "{{ product.url }}"
+---
+```
+
+Alloy writes `_site/shoes/index.html` and `_site/hats/red/index.html`. An item without a URL stops the build:
+
+```text
+Error: pagination for products.md: item 3: template permalink "{{ product.url }}" rendered to empty string for products.md
+  file:   content/products.md
+  page:   content/products.md
+```
 
 ### Data sources
 
