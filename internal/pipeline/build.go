@@ -108,6 +108,10 @@ type BuildResult struct {
 	// of the static, asset, or passthrough sources, the watcher does.
 	OutputClaims []validation.OutputPathEntry
 
+	// PageClaims is what the pages claim when BuildIncremental can't read every
+	// folder that files are copied from, so OutputClaims is nil (issue #1769).
+	PageClaims []validation.OutputPathEntry
+
 	// CopyOrigins maps each copied output path to the project-relative source
 	// file that produces it, so a watcher can tell a path it already owns from
 	// one another source claims.
@@ -160,6 +164,7 @@ type RenderContext struct {
 // It writes .alloy/build-errors.json, whether or not the build passed.
 func Build(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	result, err := runBuild(cfg, opts...)
+	err = HideHeaderValues(cfg, err)
 	if cfg.ProjectRoot != "" {
 		WriteBuildErrors(cfg.ProjectRoot, brokenLinks(result, err), err)
 	}
@@ -824,7 +829,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			OutputClaims: outputEntries,
 			CopyOrigins:  copyOrigins,
 		}
-		writePageManifest(cfg.ProjectRoot, nil)
+		writePageManifest(cfg, nil)
 		return r, nil
 	}
 
@@ -1245,7 +1250,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	}
 
 	// A failed build returned above, so the last good manifest stays in place.
-	writePageManifest(cfg.ProjectRoot, manifest)
+	writePageManifest(cfg, manifest)
 
 	// Log any plugin timeout warnings
 	for _, w := range ps.Hooks.Warnings() {
@@ -1363,6 +1368,9 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 	// A page whose URL wasn't resolved here, such as one onPagesReady
 	// added, gets its slug now, so lists of pages have it (issue #1569).
 	for _, page := range pages {
+		if err := cleanURLs(page); err != nil {
+			return nil, nil, err
+		}
 		if page.Slug == "" {
 			page.Slug = permalink.ResolveSlug(page)
 		}
@@ -1372,6 +1380,9 @@ func applyBatchContext(pages []*content.Page, cfg *config.Config, ps *PipelineSt
 	bc.Collections = buildCollectionsContext(pages, permalinkCfg, collectionNames(cfg), cfg.Collections, &bc.listMaps)
 	if cfg.Taxonomies != nil {
 		bc.Taxonomies = collection.BuildTaxonomies(pages, cfg.Taxonomies)
+		if err := checkTaxonomyURLs(cfg, bc.Taxonomies); err != nil {
+			return nil, nil, err
+		}
 		bc.TaxonomiesCtx = buildTaxonomiesContext(bc.Taxonomies, &bc.listMaps)
 		if cfg.Verbose {
 			for taxName, tc := range bc.Taxonomies {
@@ -1414,7 +1425,7 @@ func resolvePagePermalink(page *content.Page, ps *PipelineState, renderer permal
 	if err != nil {
 		return "", err
 	}
-	return url, permalink.CheckPath(url)
+	return sitePath(url)
 }
 
 // withLanguagePrefix puts prefix, a language's OutputPrefix, in front of a

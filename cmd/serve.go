@@ -79,6 +79,7 @@ func newServeCommand() *cobra.Command {
 
 			// Production server always excludes drafts
 			cfg.IncludeDrafts = false
+			pipeline.HideHeaderValuesInLog(cfg)
 
 			// Set up progress reporter for build
 			var reporter pipeline.ProgressReporter
@@ -182,7 +183,7 @@ func newServeCommand() *cobra.Command {
 					for i, b := range stillBlocked {
 						msgs[i] = fmt.Sprintf("output path conflict: %s is claimed by %s and %s", b.claimPath, b.existing, b.source)
 					}
-					fail(errors.New(strings.Join(msgs, "\n")))
+					fail(pipeline.HideHeaderValues(cfg, errors.New(strings.Join(msgs, "\n"))))
 					return
 				}
 

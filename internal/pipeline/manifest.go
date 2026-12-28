@@ -14,6 +14,7 @@ import (
 	"github.com/zeroedin/alloy/internal/collection"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/fetch"
 	"github.com/zeroedin/alloy/internal/i18n"
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
@@ -176,10 +177,35 @@ func encodePageManifest(pages []manifestPage) ([]byte, error) {
 // Every successful build writes it, one with no pages too, so a site whose
 // last page is deleted doesn't keep listing it. A failure is only a warning:
 // the site itself is built.
-func writePageManifest(projectRoot string, pages []manifestPage) {
-	if err := replacePageManifest(projectRoot, pages); err != nil {
+func writePageManifest(cfg *config.Config, pages []manifestPage) {
+	if err := replacePageManifest(cfg.ProjectRoot, hideInManifest(cfg, pages)); err != nil {
 		log.Printf("warning: writing .alloy/page-manifest.json: %v", err)
 	}
+}
+
+// hideInManifest returns pages with ${NAME} in place of the value of a variable
+// that a source sends in its headers. alloy dev writes the manifest before
+// CheckOutput finds the value in the site (issue #1777).
+func hideInManifest(cfg *config.Config, pages []manifestPage) []manifestPage {
+	variables := headerVariables(cfg)
+	if len(variables) == 0 {
+		return pages
+	}
+	hide := func(text string) string { return fetch.RedactText(text, variables) }
+	hideAll := func(texts []string) []string {
+		var hidden []string
+		for _, text := range texts {
+			hidden = append(hidden, hide(text))
+		}
+		return hidden
+	}
+	hidden := slices.Clone(pages)
+	for i := range hidden {
+		p := &hidden[i]
+		p.URL, p.Source = hide(p.URL), hide(p.Source)
+		p.Aliases, p.Outputs, p.LinkedFrom = hideAll(p.Aliases), hideAll(p.Outputs), hideAll(p.LinkedFrom)
+	}
+	return hidden
 }
 
 func replacePageManifest(projectRoot string, pages []manifestPage) error {

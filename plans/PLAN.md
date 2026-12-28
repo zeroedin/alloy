@@ -589,6 +589,18 @@ Before #1672, such a page was written to `_site/https:/x.example/a/`, and the si
 
 A `minor` changeset with a migration note, since a build that passed can now fail: use a path, or `permalink: false` for a page that shouldn't be written.
 
+### A URL stays in the output directory (issue #1773)
+
+A page's URL and its aliases say where Alloy writes, so they may not leave the output directory (issue #1254). `/../out/` and `/x/../../out/` do, and stop the build before the output is cleaned or anything is written. The error names the page and the URL, and says that it writes outside the output directory.
+
+That goes for each way to get a URL: a `permalink` in front matter or `_data.yaml`, with tokens, a template or neither; a `slug` in a pattern; the pages that pagination makes, `pagination.path` included; `aliases`; a page that a plugin adds in `onPagesReady`; a taxonomy's name and permalink; and a language's code. For the ones that come from the config file, the error shows the value, since no page is at fault. On a site with languages, the URL is checked before the language's prefix is added: `permalink: /../about/` in `content/fr/` is an error, not `/about/`.
+
+A URL with `.` or `..` in it that stays inside is cleaned up: `/x/../about/` is `/about/` in `page.url`, the sitemap, links and conflicts. The same goes for an alias. Only a part of the URL that is `.` or `..` counts, so `/v1..v2/` stays as it is.
+
+In `alloy dev`, a rebuild with such a URL shows the error in the overlay and writes nothing outside, as with other build errors.
+
+Before #1773, the page was written outside the output directory and the build passed. An alias could replace the project's own files. A `minor` changeset with a migration note, since a build that passed can now fail: use a path inside the site. To write files elsewhere, copy them from `_site` after the build.
+
 ### `permalink: false`
 
 Process the page (include it in collections, make its data available) but don't write an output file. Useful for data-only pages that feed into other pages via collections:
@@ -1122,6 +1134,8 @@ WEATHER_KEY=abc123 alloy build
 
 **A key in a broken link (issue #1757).** A broken link warning prints the link as the page has it, and a partial rebuild in `alloy dev` checks the links before the output. So the warning and `.alloy/build-errors.json` have `${NAME}` in place of the value of each variable named in `headers`, as errors do, in every form the output check looks for. The output check's own error doesn't change. No changeset: both features are new in v0.13.0.
 
+**A key in any other error (issue #1777).** The service can send a key back, and it can then be in a page's URL, or in a message from a plugin. So every error and warning of a build or rebuild has `${NAME}` in place of the value of each variable named in `headers`: in the terminal, in `.alloy/build-errors.json` and in `alloy dev`'s overlay, in the message, the file, the page and the markup. That includes a conflict, and a permalink that isn't a path or leaves the output directory. `url` and `linkedFrom` in `.alloy/page-manifest.json` have `${NAME}` too, since a rebuild in `alloy dev` writes that file even when the output check then fails. As everywhere, a value shorter than 8 characters isn't replaced. No changeset: `headers` is new in v0.13.0.
+
 Docs: "External data sources" and the comparison table in `docs/content/content/data-files.md`, the `sources` section of the configuration page, and "Data Source Plugins" in `docs/content/plugins/node.md`. They say how to set a variable, that Alloy doesn't read a `.env` file, and that keys don't belong in the site's files. They also say that a value that isn't secret goes straight in the config. The "Security" section of `docs/content/plugins/node.md` warns that whatever a Node plugin returns to a template can end up in the public HTML, so a filter that returns `process.env.WEATHER_KEY` prints the key, and the output check can't see that. A `minor` changeset.
 
 ### Plugin Sources
@@ -1418,6 +1432,9 @@ If two or more sources target the same output path, the build fails immediately 
 - In `alloy serve`, a conflict is fatal, as it is in `alloy build`: the server prints it and exits 1 (see "Error Handling → `alloy serve`").
 - **Recopy conflicts are judged when the batch settles (issue #1339).** The watcher hands the server a batch of changes in the order they happened. A conflict counts only if it is still there once the whole batch is applied, as a build of the final files would see it. A copy that was blocked by a claim freed later in the same batch (for example, `assets/site.css` created just before `static/site.css` is deleted) is retried and written. A conflict whose source file no longer exists at the end of the batch (created and deleted in the same batch) is dropped, even if another source still owns the path: nothing is left to copy. Only conflicts that remain stop `alloy serve` or show in the `alloy dev` overlay. This rule covers one batch; for later ones, see the next point.
 - **A conflict that a later change resolves (issue #1674).** After each batch, the `alloy dev` overlay shows the copy conflicts that are still there, from this batch and from earlier ones. Deleting the file that caused a conflict removes that one, without a rebuild. The others stay. Before #1674, a conflict stayed until the next rebuild, or until another conflict replaced it. A `patch` changeset.
+- **A page's address after a conflict (issue #1758).** When page A takes page B's address with an alias or a permalink, one of them is written there. Once A is fixed or deleted, the next rebuild writes B at its address again, and B's broken links count again. It renders only the pages that were in the conflict, not the whole site. Before #1758, A stayed at B's address until B was edited. A `patch` changeset.
+
+- **A blocked file when a folder can't be read (issue #1769).** When a rebuild in `alloy dev` can't read every folder it copies from, it can't tell which paths are free. A copy that's blocked then stays blocked, and the page stays as it is, until a rebuild can read them all. No changeset: the bug came with #1674, which isn't released.
 
 **Lifecycle hooks:**
 
@@ -2053,6 +2070,7 @@ A page at `content/blog/2024/march/post.md` inherits from the nearest ancestor `
   ```
 - Front matter always wins over directory data, which wins over global data
 - **Both rules hold at every level (issue #1680).** An object in front matter or `_data.yaml` merges with an object from a data file, a source or a data hook, at every depth, and the higher level's keys win. It replaces a list or a single value at a lower level. The merge makes a new object for the page: `site.data` and the other pages keep theirs. Before #1680, the lower level won in all these cases: with `name: Data` in `data/author.yaml` and `author: {name: Ana}` in front matter, `page.author.name` was `Data`. A build error names the file each value of a merged object came from (issue #1543). A `minor` changeset with a migration note, since a page can show other values than before.
+- **The file of an object with nothing in it (issue #1770).** A build error names the file of an empty object too, such as `{}` in `data/author.yaml`: `page.author.size came from data/author.yaml`. That goes for data files, `_data.yaml` and front matter, at every depth. An empty object still doesn't replace the keys of a lower level, and when another file gives the object its keys, the error names only that file. No changeset: these messages aren't released.
 
 ### Performance: Layered Lookup, Not Deep Copy
 
@@ -3655,6 +3673,7 @@ Validation normalizes paths via `filepath.Clean` before the traversal check and 
 | `passthrough[N].from` | reads | May leave the project — absolute and `../relative` stay supported for cross-project asset sharing (§1h) |
 | `passthrough[N].to` | writes | Must resolve inside the output directory |
 | `build.output` | writes | Must resolve inside the project root |
+| A page's URL and `aliases` | writes | Must resolve inside the output directory (§1b, issue #1773) |
 | `structure.*` | reads | Unchanged |
 
 **The write half of this rule is source-independent; the read half is not.** A path Alloy writes to is bounded whether the value came from a config file or a plugin — the plugin path already enforced that via `validateOnConfigPath`, and the config-file path now enforces the same thing, so the two stop disagreeing about which writes are legal.
@@ -4556,6 +4575,8 @@ Alloy publishes [JSON Schemas](https://json-schema.org/) (draft 2020-12) for the
 Docs: the command in `docs/content/cli/index.md`, and on the configuration page, how to add the schema to an editor (for example `# yaml-language-server: $schema=https://alloyssg.dev/schema/v0.13.0/config.json`). The release checklist in `CLAUDE.md` gets the step that adds the release's schema files. A `minor` changeset.
 
 **Empty values (issue #1733):** the config schema rejects an empty value where the build stops for one: `title`, `watch[].from` and `passthrough[].from`. `baseURL` already has a pattern.
+
+**More empty values (issue #1759):** the same goes for a path in `data.files`, a source's `url`, `endpoint` and `plugin`, and `ssr.command`. `ssr` needs a `command`. A source that leaves its `url`, `endpoint` or `plugin` out still passes the schema, since which one it needs depends on its `type`; the build stops for it.
 
 ### Build Progress Output
 

@@ -51,6 +51,11 @@ type Cache struct {
 	// onBeforeValidation, which only a full build runs (issue #1561). It's
 	// replaced, never changed.
 	pluginOutputs []validation.OutputPathEntry
+
+	// conflictPages holds the source paths of the pages whose output paths
+	// conflicted in the build which produced this cache (issue #1758). It's
+	// replaced, never changed.
+	conflictPages map[string]bool
 }
 
 // New creates an empty cache with no entries.
@@ -158,6 +163,7 @@ func (c *Cache) Clone() *Cache {
 	cloned.contentHooksFailed = c.contentHooksFailed
 	cloned.linkedPages, cloned.draftOutputs, cloned.unwritten = c.linkedPages, c.draftOutputs, c.unwritten
 	cloned.pluginOutputs = c.pluginOutputs
+	cloned.conflictPages = c.conflictPages
 	return cloned
 }
 
@@ -252,6 +258,19 @@ func (c *Cache) SetPluginOutputs(entries []validation.OutputPathEntry) {
 // change it.
 func (c *Cache) PluginOutputs() []validation.OutputPathEntry {
 	return c.pluginOutputs
+}
+
+// SetConflictPages records the pages, by source path, whose output paths
+// conflicted (issue #1758). Only one page is written to such a path, so the
+// next incremental rebuild renders them all again.
+func (c *Cache) SetConflictPages(pages map[string]bool) {
+	c.conflictPages = pages
+}
+
+// ConflictPages returns what SetConflictPages recorded. The caller must not
+// change it.
+func (c *Cache) ConflictPages() map[string]bool {
+	return c.conflictPages
 }
 
 // HashContent computes a SHA-256 hex digest of the given content bytes.

@@ -53,9 +53,9 @@ func pageError(page *content.Page, err error) error {
 	return &builderr.Error{Stage: builderr.StageRender, Page: pageFile(page), Err: err}
 }
 
-// frontMatterTemplateError adds page to err, from a template in page's front
-// matter. Its line isn't known: Liquid counts from the start of the value.
-func frontMatterTemplateError(page *content.Page, err error) error {
+// frontMatterError adds page to err, from a value in page's front matter. Its
+// line isn't known: for a template, Liquid counts from the start of the value.
+func frontMatterError(page *content.Page, err error) error {
 	file := pageFile(page)
 	return &builderr.Error{Stage: builderr.StageRender, File: file, Page: file, Err: err}
 }
@@ -65,7 +65,7 @@ func frontMatterTemplateError(page *content.Page, err error) error {
 // set it too.
 func permalinkError(page *content.Page, err error) error {
 	if s, ok := page.FrontMatter["permalink"].(string); ok && s != "" {
-		return frontMatterTemplateError(page, err)
+		return frontMatterError(page, err)
 	}
 	return pageError(page, err)
 }
