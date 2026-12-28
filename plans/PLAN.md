@@ -1893,7 +1893,7 @@ Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 
 **Data from onAfterValidation in alloy dev (issue #1681).** When a data file changes, the rebuild loads the data again and runs both hooks that can change it, in the order of a full build: `onDataFetched`, then `onAfterValidation`. The second gets the new data as `cascade`, and the site's output paths as the rebuild knows them as `outputPaths`. If it fails, the rebuild warns and goes on with the data it has, as for `onDataFetched`. Before #1681, only `onDataFetched` ran, so what `onAfterValidation` had added to `site.data` was gone until the next full rebuild. A `patch` changeset.
 
-**A data file edit doesn't re-render every page (decided in #1288 and #1326).** After an edit in `data/`, `alloy dev` re-renders only the pages paginated over `site.data`. Any other page that prints the data keeps the old value until it renders again, or until `alloy dev` is restarted. This is deliberate:
+**A data file edit doesn't re-render every page (decided in #1288 and #1326).** After an edit in `data/`, `alloy dev` re-renders only the pages paginated over `site.data`, and those for which a plugin named the file in `addDependencies`. Any other page that prints the data keeps the old value until it renders again, or until `alloy dev` is restarted. This is deliberate:
 
 - **Rendering every page is too slow to force on a site.** With SSR or heavy plugins, it can take more than 16 seconds for each edit. A timing on a plain blog doesn't show that.
 - **Tracking which page reads which data is too complex** for what it saves (#1326).
@@ -4232,7 +4232,7 @@ When a component source file changes (detected by file watcher or definition has
 | A blog post's content | Re-render that post | Re-SSR that page | 1 |
 | A Liquid layout | Re-render pages using that layout | Re-SSR affected pages | N (layout users) |
 | `<ds-button>` component def | Skip entirely | Re-SSR all pages using `<ds-button>` (via component tracking) | 0 re-rendered, M re-SSR'd |
-| Global data file | Re-render the pages paginated over `site.data` (decided in #1288) | Re-SSR those pages | N (paginated pages) |
+| Global data file | Re-render the pages paginated over `site.data`, or whose `addDependencies` name the file (decided in #1288) | Re-SSR those pages | N (those pages) |
 
 ### Markdown Library: goldmark
 
