@@ -15,8 +15,9 @@ import (
 // says where a file is written, so one that leaves the directory stops the
 // build before anything is written.
 
-// sitePath returns the clean form of url, a permalink's result. It returns an
-// error when url isn't a path on this site or leaves the output directory.
+// sitePath returns the clean form of url, a permalink's result, with a slash at
+// its start. It returns an error when url isn't a path on this site or leaves
+// the output directory.
 func sitePath(url string) (string, error) {
 	if err := permalink.CheckPath(url); err != nil {
 		return url, err
@@ -25,7 +26,7 @@ func sitePath(url string) (string, error) {
 	if err != nil {
 		return url, fmt.Errorf("permalink %w", err)
 	}
-	return url, nil
+	return permalink.FromRoot(url), nil
 }
 
 // cleanURLs cleans the URL and the aliases of page, and returns an error for
@@ -35,7 +36,7 @@ func cleanURLs(page *content.Page) error {
 	if err != nil {
 		return pageError(page, fmt.Errorf("%s: URL %w", pageName(page), err))
 	}
-	page.URL = url
+	page.URL = permalink.FromRoot(url)
 	if len(page.Aliases) == 0 {
 		return nil
 	}

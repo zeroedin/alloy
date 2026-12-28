@@ -144,6 +144,16 @@ func Clean(url string) (string, error) {
 	return cleaned, nil
 }
 
+// FromRoot returns url with a slash at its start, so that it's the same address
+// on every page: about/ is /about/ (issue #1779). An empty URL, of a page that
+// isn't written, stays empty.
+func FromRoot(url string) string {
+	if url == "" || strings.HasPrefix(url, "/") {
+		return url
+	}
+	return "/" + url
+}
+
 func isSeparator(r rune) bool { return r == '/' || r == '\\' }
 
 func isDots(part string) bool { return part == "." || part == ".." }
