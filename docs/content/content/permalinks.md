@@ -239,6 +239,22 @@ warning: broken link to /who/is/this/me.png, from 1 page
 
 Start the link from the root of the site instead: `![me](/about/me.png)`.
 
+## URLs stay in the site
+
+A page's URL can't lead outside the output directory. A `permalink` or an alias that goes above the site's root stops the build before anything is deleted or written. With `permalink: /../out/` in `content/about.md`:
+
+```text
+Error: permalink resolution: about.md: permalink "/../out/" writes outside the output directory
+  file:   content/about.md
+  page:   content/about.md
+```
+
+To put files somewhere else, copy them from `_site` after the build.
+
+A URL with `.` or `..` in it that stays inside is cleaned up: `permalink: /blog/../about/` gives the page `/about/`.
+
+On a site with [languages](/advanced/i18n/), a permalink stays in its language's folder too: `/../about/` in `content/fr/` is an error.
+
 ## Trailing slashes
 
 All permalinks should end with a trailing slash. Alloy writes pages as `path/index.html`, so `/about/` becomes `_site/about/index.html`. This produces clean URLs that work with any static file server.
