@@ -17,6 +17,7 @@ import (
 	"github.com/zeroedin/alloy/internal/cache"
 	"github.com/zeroedin/alloy/internal/config"
 	"github.com/zeroedin/alloy/internal/content"
+	"github.com/zeroedin/alloy/internal/fetch"
 	"github.com/zeroedin/alloy/internal/links"
 	"github.com/zeroedin/alloy/internal/output"
 	"github.com/zeroedin/alloy/internal/permalink"
@@ -150,6 +151,7 @@ func CheckLinks(cfg *config.Config, c *cache.Cache, claims []validation.OutputPa
 	}
 
 	var broken []builderr.Warning
+	var bases []string // the <base> that each broken link starts from
 	fine := make(map[unique.Handle[links.Link]]bool)
 	for _, page := range pages {
 		for _, h := range page.Links {
@@ -170,9 +172,44 @@ func CheckLinks(cfg *config.Config, c *cache.Cache, claims []validation.OutputPa
 				Target: link.Target,
 				Draft:  draft,
 			})
+			bases = append(bases, link.Base)
 		}
 	}
+	hideHeaderValues(cfg, broken, bases)
 	return broken
+}
+
+// hideHeaderValues puts ${NAME} in the broken links in place of the value of a
+// variable that a source sends in its headers. alloy dev lists them before
+// CheckOutput finds the value in the page (issue #1757). bases has the <base>
+// that each link starts from, or "".
+func hideHeaderValues(cfg *config.Config, broken []builderr.Warning, bases []string) {
+	variables := headerVariables(cfg)
+	if len(broken) == 0 || len(variables) == 0 {
+		return
+	}
+	hide := func(text string) string { return fetch.RedactText(text, variables) }
+	// A target is decoded, ends at a ?, and loses a folder to each .., so it
+	// can have such a value in a form that hide doesn't know, or a part of it.
+	changes := slices.ContainsFunc(variables, func(v fetch.Variable) bool {
+		return strings.ContainsAny(v.Value, "/?#% \t")
+	})
+	for i := range broken {
+		b := &broken[i]
+		url, link, target := hide(b.URL), hide(b.Link), hide(b.Target)
+		if changes {
+			// The link's own path, when a value is in it or in what it starts
+			// from: the page's URL or its <base>.
+			own := link
+			if end := strings.IndexAny(own, "?#"); end >= 0 {
+				own = own[:end]
+			}
+			if url != b.URL || hide(bases[i]) != bases[i] || !strings.HasPrefix(b.Link, own) {
+				target = own
+			}
+		}
+		b.URL, b.Link, b.Target = url, link, target
+	}
 }
 
 // addLinkedFrom gives each page in the manifest the URLs of the other pages
@@ -244,7 +281,9 @@ func draftOutputs(pages []*content.Page, ps *PipelineState, layoutsDir string, p
 		// source page has no URL (issue #1675).
 		aliases, _ := permalink.ResolveAliases(page)
 		for _, alias := range aliases {
-			outputs[output.ComputeOutputPath(alias)] = true
+			if alias, err := permalink.Clean(alias); err == nil {
+				outputs[output.ComputeOutputPath(alias)] = true
+			}
 		}
 		if url != "" && pageHasNonHTMLOutput(page) {
 			page.URL = url

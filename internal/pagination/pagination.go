@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/zeroedin/alloy/internal/permalink"
 )
 
 // PaginationContext holds pagination state for a single paginated page.
@@ -17,7 +19,9 @@ type PaginationContext struct {
 	Items        []interface{}
 }
 
-// Paginate splits data into pages and returns pagination contexts and output paths.
+// Paginate splits data into pages and returns pagination contexts and output
+// paths. It returns an error when pathSegment, the site's pagination.path,
+// takes a page outside the output directory (issue #1773).
 func Paginate(data []interface{}, perPage int, basePath string, pathSegment string) ([]PaginationContext, []string, error) {
 	if len(data) == 0 {
 		return nil, nil, nil
@@ -42,7 +46,11 @@ func Paginate(data []interface{}, perPage int, basePath string, pathSegment stri
 	paths := make([]string, totalPages)
 	paths[0] = basePath
 	for i := 1; i < totalPages; i++ {
-		paths[i] = fmt.Sprintf("%s%s/%d/", basePath, pathSegment, i+1)
+		url, err := permalink.Clean(fmt.Sprintf("%s%s/%d/", basePath, pathSegment, i+1))
+		if err != nil {
+			return nil, nil, fmt.Errorf("pagination.path %q: URL %w", pathSegment, err)
+		}
+		paths[i] = url
 	}
 
 	// Build contexts

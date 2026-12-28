@@ -1,6 +1,7 @@
 package output
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,9 +30,22 @@ func (dc *DirectoryCache) EnsureDir(dir string) error {
 	return nil
 }
 
+// pathIn returns the full path of relPath in outputDir, and an error when it's
+// outside. The build checks every URL before it writes, so this is the last
+// guard (issue #1773). A slash at the start is dropped, as Join does.
+func pathIn(outputDir, relPath string) (string, error) {
+	if !filepath.IsLocal(strings.TrimLeft(relPath, `/\`)) {
+		return "", fmt.Errorf("%q is outside the output directory", relPath)
+	}
+	return filepath.Join(outputDir, relPath), nil
+}
+
 // WriteFile writes content to the output directory at the given relative path.
 func WriteFile(outputDir, relPath string, content []byte) error {
-	fullPath := filepath.Join(outputDir, relPath)
+	fullPath, err := pathIn(outputDir, relPath)
+	if err != nil {
+		return err
+	}
 
 	// Create intermediate directories
 	dir := filepath.Dir(fullPath)
@@ -45,7 +59,10 @@ func WriteFile(outputDir, relPath string, content []byte) error {
 // WriteFileCached is like WriteFile but uses a DirectoryCache to skip
 // redundant os.MkdirAll calls when many files share the same directory.
 func WriteFileCached(outputDir, relPath string, content []byte, dc *DirectoryCache) error {
-	fullPath := filepath.Join(outputDir, relPath)
+	fullPath, err := pathIn(outputDir, relPath)
+	if err != nil {
+		return err
+	}
 	dir := filepath.Dir(fullPath)
 	if err := dc.EnsureDir(dir); err != nil {
 		return err
