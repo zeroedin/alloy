@@ -1841,14 +1841,14 @@ The second row is a documented limit, not an aspiration. Preserving output acros
 
 The case this ordering protects is narrow but total. A conflicting file added during `alloy dev` is handled by the incremental path, which never cleans, so the site keeps serving and the error appears in the console. But a plugin edit while that conflict is unresolved escalates to the full build — and before this change, that emptied the output directory and left the running server answering 404 for every page, over a collision between two content files the plugin edit had nothing to do with.
 
-In dev mode, after the initial full build, the file watcher triggers incremental rebuilds on changes. Alloy tracks **actual data reads** to determine the minimum set of pages to rebuild. The pipeline function `BuildIncremental(cfg, contentMap, previousCache, changedFiles)` accepts a previous build cache and only rebuilds affected pages. **Disk output (issue #581)**: `BuildIncremental` must write rendered pages to the output directory using the same page-writing logic as `Build()`. Only changed pages are written — asset/passthrough copying is handled by existing watches. Integration test coverage in `internal/pipeline/build_test.go`.
+In dev mode, after the initial full build, the file watcher triggers incremental rebuilds on changes. Alloy renders the changed pages and those that depend on a changed file, as below. It doesn't track which page reads which data (see "A data file edit doesn't re-render every page"). The pipeline function `BuildIncremental(cfg, contentMap, previousCache, changedFiles)` accepts a previous build cache and only rebuilds affected pages. **Disk output (issue #581)**: `BuildIncremental` must write rendered pages to the output directory using the same page-writing logic as `Build()`. Only changed pages are written — asset/passthrough copying is handled by existing watches. Integration test coverage in `internal/pipeline/build_test.go`.
 
 **Content-hash change detection** (SHA-256, stored in `.alloy/cache.json`):
 - On incremental rebuild, skip unchanged files entirely (no re-parse, no re-render)
 - Config changes trigger full rebuild
 - `BuildResult.PagesSkipped` reports how many pages were skipped via cache
 
-**Shared data changes** — When global data files (`data/`), directory data (`_data.yaml`), or collections change, all pages that could be affected are rebuilt. Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
+**Shared data changes** — A change in a `_data.yaml` re-renders every page in its folder and subfolders (issue #1306), and one that changes a collection re-renders the site's pages, as below (issue #1320). An edit in `data/` re-renders only some pages (see "A data file edit doesn't re-render every page"). Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
 
 **List and tag pages stay current (issue #1320).** On a site that has a collection or a taxonomy, an incremental rebuild re-renders every page and regenerates the taxonomy pages, as a full build does, when either of these happens:
 
