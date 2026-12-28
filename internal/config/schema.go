@@ -34,7 +34,7 @@ var schemaForms = map[string]string{
 // list. A new key needs an entry here. Descriptions are plain text on one
 // line, since editors show them as they are.
 var schemaKeys = map[string]schema.Node{
-	"title":       {Description: "Site title. Templates have it as site.title."},
+	"title":       {Description: "Site title. Templates have it as site.title.", Pattern: `[\s\S]`}, // any character, a line break too
 	"baseURL":     {Description: "The site's full URL, with http:// or https://. Used for absolute URLs and the sitemap.", Pattern: "^https?://"},
 	"language":    {Description: "The site's language code. Templates have it as site.language."},
 	"timezone":    {Description: "The time zone dates are read and shown in, as an IANA name such as America/Los_Angeles."},
@@ -91,30 +91,31 @@ var schemaKeys = map[string]schema.Node{
 
 	"data":              {Description: "Data files outside the data directory."},
 	"data.files":        {Description: "YAML, TOML or JSON files to load into site.data, by the name they get there."},
-	"data.files.<name>": {Description: "Path of the data file, relative to the project root."},
+	"data.files.<name>": {Description: "Path of the data file, relative to the project root.", Pattern: `[\s\S]`},
 
 	"sources":        {Description: "Data to fetch from REST APIs, GraphQL endpoints and plugins for each build."},
 	"sources.<name>": {Description: "A data source.", Required: []string{"type"}},
 	"sources.<name>.type": {Description: "Where the data comes from: a REST API, a GraphQL endpoint or a plugin.",
 		Enum: []string{"rest", "graphql", "plugin"}},
-	"sources.<name>.url":            {Description: "URL to fetch. For type rest."},
-	"sources.<name>.endpoint":       {Description: "URL of the GraphQL endpoint. For type graphql."},
+	"sources.<name>.url":            {Description: "URL to fetch. For type rest.", Pattern: `[\s\S]`},
+	"sources.<name>.endpoint":       {Description: "URL of the GraphQL endpoint. For type graphql.", Pattern: `[\s\S]`},
 	"sources.<name>.query":          {Description: "GraphQL query. For type graphql."},
 	"sources.<name>.headers":        {Description: "Request headers. For types rest and graphql."},
 	"sources.<name>.headers.<name>": {Description: "The header's value. ${NAME} in it reads an environment variable."},
-	"sources.<name>.plugin":         {Description: "Name of the plugin's source handler. For type plugin."},
+	"sources.<name>.plugin":         {Description: "Name of the plugin's source handler. For type plugin.", Pattern: `[\s\S]`},
 	"sources.<name>.cache":          {Description: "How many seconds to reuse the fetched data. Without it, every build fetches the data."},
 	"sources.<name>.as":             {Description: "The data's name in site.data. Without it, the source's own name."},
 
 	"passthrough":           {Description: "Files outside the static directory to copy to the output."},
 	"passthrough[]":         {Required: []string{"from"}},
-	"passthrough[].from":    {Description: "File, directory or glob pattern to copy, relative to the project root."},
+	"passthrough[].from":    {Description: "File, directory or glob pattern to copy, relative to the project root.", Pattern: `[\s\S]`},
 	"passthrough[].to":      {Description: "Where to copy it in the output directory. \".\" is the directory itself."},
 	"passthrough[].exclude": {Description: "Glob patterns of files to leave out."},
 
-	"watch":        {Description: "Directories outside the project's own that alloy dev and alloy serve watch."},
-	"watch[]":      {Required: []string{"from", "type"}},
-	"watch[].from": {Description: "Directory or glob pattern to watch. It can't be inside one of the project's own directories."},
+	"watch":   {Description: "Directories outside the project's own that alloy dev and alloy serve watch."},
+	"watch[]": {Required: []string{"from", "type"}},
+	"watch[].from": {Description: "Directory or glob pattern to watch. It can't be inside one of the project's own directories.",
+		Pattern: `[^/\\]`}, // Validate counts slashes alone as empty
 	"watch[].type": {Description: "What a change there counts as.", Enum: []string{"content", "layout", "data"}},
 
 	"sitemap":            {Description: "Options for sitemap.xml, or false for no sitemap.", Default: true},
@@ -136,8 +137,8 @@ var schemaKeys = map[string]schema.Node{
 	"languages.<name>.strings":        {Description: "Text for shared layouts. Templates have it as site.language.strings."},
 	"languages.<name>.strings.<name>": {Description: "The text in this language."},
 
-	"ssr":         {Description: "Server-side rendering of custom elements with a command.", Experimental: true},
-	"ssr.command": {Description: "Command that reads a page's HTML and writes it back rendered."},
+	"ssr":         {Description: "Server-side rendering of custom elements with a command.", Experimental: true, Required: []string{"command"}},
+	"ssr.command": {Description: "Command that reads a page's HTML and writes it back rendered.", Pattern: `[\s\S]`},
 	"ssr.mode": {Description: "exec starts the command for each page. stream starts it once and sends it one page at a time.",
 		Enum: []string{"exec", "stream"}, Default: "exec"},
 	"ssr.timeout": {Description: "How long a page can take, with a unit, such as 10s or 500ms.", Default: "30s"},
