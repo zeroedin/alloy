@@ -10,6 +10,7 @@ A standard Alloy project follows this directory layout:
 ```
 my-site/
 ├── alloy.config.yaml          # Site config (YAML, TOML, or JSON)
+├── alloy.lock                 # The Alloy version that built the site (auto-generated, commit it)
 ├── content/                   # Content files (Markdown, HTML)
 │   ├── index.md               # Site root page -> /
 │   ├── about.html             # Standalone page -> /about/
@@ -168,6 +169,10 @@ Optional directory for plugin files. Alloy detects the plugin tier from the file
 - `.js` files with `runtime: "node"` run as Node subprocess (Tier 3)
 
 The Node bridge is only spawned when the project has Tier 3 plugins.
+
+## `alloy.lock`
+
+`alloy build` creates this file with the version of Alloy that built the site. Commit it: with another version, Alloy stops before it builds. See [Upgrading Alloy](/upgrade/#record-the-new-version).
 
 ## `.alloy/`
 
