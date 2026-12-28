@@ -497,6 +497,10 @@ func newDevCommand() *cobra.Command {
 						if incrResult != nil {
 							if incrResult.OutputClaims != nil {
 								outputClaims = incrResult.OutputClaims
+							} else {
+								// The other claims stay as they were, since
+								// which paths are free isn't known.
+								outputClaims = addClaims(outputClaims, incrResult.PageClaims)
 							}
 							if incrResult.CopyOrigins != nil {
 								copyOrigins = incrResult.CopyOrigins
@@ -810,6 +814,20 @@ func recordClaim(claims []validation.OutputPathEntry, origins map[string]string,
 		}
 	}
 	return append(claims, validation.OutputPathEntry{Path: relPath, Source: source}), origins
+}
+
+// addClaims returns claims with those of more that it doesn't have yet.
+func addClaims(claims, more []validation.OutputPathEntry) []validation.OutputPathEntry {
+	known := make(map[validation.OutputPathEntry]bool, len(claims))
+	for _, c := range claims {
+		known[c] = true
+	}
+	for _, c := range more {
+		if !known[c] {
+			claims = append(claims, c)
+		}
+	}
+	return claims
 }
 
 // releaseClaim drops the claim a removed source held, so a different source may

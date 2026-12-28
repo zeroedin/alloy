@@ -1432,6 +1432,8 @@ If two or more sources target the same output path, the build fails immediately 
 - **A conflict that a later change resolves (issue #1674).** After each batch, the `alloy dev` overlay shows the copy conflicts that are still there, from this batch and from earlier ones. Deleting the file that caused a conflict removes that one, without a rebuild. The others stay. Before #1674, a conflict stayed until the next rebuild, or until another conflict replaced it. A `patch` changeset.
 - **A page's address after a conflict (issue #1758).** When page A takes page B's address with an alias or a permalink, one of them is written there. Once A is fixed or deleted, the next rebuild writes B at its address again, and B's broken links count again. It renders only the pages that were in the conflict, not the whole site. Before #1758, A stayed at B's address until B was edited. A `patch` changeset.
 
+- **A blocked file when a folder can't be read (issue #1769).** When a rebuild in `alloy dev` can't read every folder it copies from, it can't tell which paths are free. A copy that's blocked then stays blocked, and the page stays as it is, until a rebuild can read them all. No changeset: the bug came with #1674, which isn't released.
+
 **Lifecycle hooks:**
 
 Two plugin hooks surround the validation pass:
