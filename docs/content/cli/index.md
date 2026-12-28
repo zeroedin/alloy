@@ -326,8 +326,8 @@ A page's data can come from front matter, a folder's `_data.yaml`, a data file o
 - It covers `page.…`, `site.data.…` and the variable that [pagination's `as`](/content/pagination/) names.
 - Only the source that the page used is named. A value in both `_data.yaml` and front matter names the front matter.
 - YAML files give the line. TOML, JSON and CSV give only the file.
-- A value that a plugin set names the plugin and the hook: `page.updated was set by plugins/dates.js in onContentLoaded`. To find the hook, Alloy runs the site's data and content hooks once more after the failure, so what they log can show twice.
-- A value that isn't set anywhere isn't listed.
+- A value that a plugin set names the plugin and the hook: `page.updated was set by plugins/dates.js in onContentLoaded`. To find the hook, Alloy can run the site's data or content hooks again after the failure, up to once for each value on the line, so what they log can show several times.
+- A value that isn't set anywhere, such as a field with a typo in its name, is listed too: `page.perMinute isn't set`.
 - When none of the values can be traced, the error says `Alloy couldn't trace where the values on this line came from.` That's the case for a value that Alloy works out itself, such as `page.url`, and for data from [`sources`](/configuration/#sources).
 
 ### For editors and CI
@@ -370,7 +370,7 @@ Every build, and every rebuild in `alloy dev`, also writes `.alloy/build-errors.
 | `file`, `line` | The file that failed, from the project root with forward slashes, and the line in it. For a hook, `file` is the plugin's. |
 | `page` | The content file of the page being built. |
 | `markup` | The line that failed. |
-| `values` | [Where the values on that line came from](#where-a-value-came-from). Each has a `name`, and either `file` and `line` or `plugin` and `hook`. |
+| `values` | [Where the values on that line came from](#where-a-value-came-from). Each has a `name`, and either `file` and `line`, `plugin` and `hook`, or `"unset": true` for a value that isn't set. |
 
 - Only `message` is always there. The others are left out when they aren't known.
 - A plugin's error is written as is, so keep keys, and replies from a service that could repeat one, out of it.
@@ -411,7 +411,7 @@ warning: broken link to /blog/spring/ (a draft), from 1 page
 ```
 
 - **What's checked:** the addresses in `<a>`, `<img>`, `<source>`, `<link>` and `<script>`, `srcset` included. They can be paths, relative links, or full links that start with the site's `baseURL`. Links to other sites and to a `#section` aren't checked.
-- **What a link can lead to:** everything the build writes or copies: pages, aliases, tag pages, other formats, and files such as images and stylesheets.
+- **What a link can lead to:** everything the build writes or copies: pages, aliases, tag pages, other formats, and files such as images and stylesheets. A page's address works with and without the slash at the end, such as `/about/` and `/about`. A file's address works only without it: web servers give a 404 for `/logo.svg/`.
 - **Drafts:** `alloy build` leaves them out, so a link to one is broken. `alloy dev` builds them, so there the link works.
 - **Files a plugin writes by itself:** return their paths as `addOutputs` from [`onBeforeValidation`](/hooks/#onbeforevalidation), or add them to `links.ignore`.
 

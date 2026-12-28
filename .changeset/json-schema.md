@@ -33,7 +33,7 @@ In `alloy.config.json`, it's a key that Alloy ignores:
 "$schema": "https://alloyssg.dev/schema/v0.13.0/config.json"
 ```
 
-- The config schema has every key, with its type, its default and a description. It flags keys that Alloy doesn't know, and marks experimental ones with `x-alloy-experimental`.
+- The config schema has every key, with its type, a description, and its default if it has one. It flags keys that Alloy doesn't know, and marks experimental ones with `x-alloy-experimental`.
 - The front matter schema describes the built-in fields. Your own fields are always allowed.
 
 Builds don't use the schemas, so a site that builds today still does.

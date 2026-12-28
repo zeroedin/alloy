@@ -27,4 +27,4 @@ The lines show in the terminal and in the browser with `alloy dev`. In `.alloy/b
 ]
 ```
 
-A value a plugin sets has `plugin` and `hook` in place of `file` and `line`, and one that isn't set has `"unset": true`. To find that hook, Alloy runs the site's data and content hooks once more after the failure, so what they log can show twice. A build that passes isn't affected.
+A value a plugin sets has `plugin` and `hook` in place of `file` and `line`, and one that isn't set has `"unset": true`. To find that hook, Alloy can run the site's data or content hooks again after the failure, up to once for each value on the line, so what they log can show several times. A build that passes isn't affected.
