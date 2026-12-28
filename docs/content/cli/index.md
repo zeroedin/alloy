@@ -326,7 +326,7 @@ A page's data can come from front matter, a folder's `_data.yaml`, a data file o
 - It covers `page.…`, `site.data.…` and the variable that [pagination's `as`](/content/pagination/) names.
 - Only the source that the page used is named. A value in both `_data.yaml` and front matter names the front matter.
 - YAML files give the line. TOML, JSON and CSV give only the file.
-- A value that a plugin set names the plugin and the hook: `page.updated was set by plugins/dates.js in onContentLoaded`. To find the hook, Alloy runs the site's data or content hooks again after the failure, once for each such value on the line, so what they log can show several times.
+- A value that a plugin set names the plugin and the hook: `page.updated was set by plugins/dates.js in onContentLoaded`. To find the hook, Alloy can run the site's data or content hooks again after the failure, up to once for each value on the line, so what they log can show several times.
 - A value that isn't set anywhere, such as a field with a typo in its name, is listed too: `page.perMinute isn't set`.
 - When none of the values can be traced, the error says `Alloy couldn't trace where the values on this line came from.` That's the case for a value that Alloy works out itself, such as `page.url`, and for data from [`sources`](/configuration/#sources).
 

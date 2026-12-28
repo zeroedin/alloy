@@ -92,7 +92,7 @@ Exclude patterns follow gitignore normalization rules:
 
 Patterns without `/` match names at any depth. Patterns ending with `/` match entire directory trees. Patterns containing `/` match against the relative path as-is.
 
-To leave out a folder, end its name with a `/`, such as `private/`. The bare name, `private`, only works when `from` is a folder. With a glob in `from`, such as `shared/**/*`, each file is compared by itself, so the files in `private` are still copied.
+To leave out a folder, end its name with a `/`. With `from: shared` or `from: "shared/**/*"`, `private/` leaves out `shared/private/`, but not `shared/team/private/`. For a folder at any depth, use `**/private/`. The bare name, `private`, leaves out a folder at any depth too, but only when `from` is a folder. With a glob in `from`, each file is compared by itself, so the files in `private` are still copied.
 
 ## Combining Glob and Exclude
 
