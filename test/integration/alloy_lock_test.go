@@ -38,9 +38,7 @@ var _ = Describe("alloy.lock records the Alloy version that built the site (issu
 	// alloyAt builds the binary with the given version, as a release does.
 	alloyAt := func(version string) string {
 		GinkgoHelper()
-		bin, err := gexec.Build("github.com/zeroedin/alloy", "-ldflags", "-X github.com/zeroedin/alloy/cmd.Version="+version)
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		bin := buildAlloy("-ldflags", "-X github.com/zeroedin/alloy/cmd.Version="+version)
 		return bin
 	}
 

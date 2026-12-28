@@ -69,9 +69,7 @@ export default function(alloy) {
 		if _, err := exec.LookPath("node"); err != nil {
 			Skip("node is not installed")
 		}
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 
 		root := GinkgoT().TempDir()
 		post := func(title string) string {

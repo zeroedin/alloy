@@ -7,7 +7,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── One page per item, by language (issue #1658) ────────────────────────
@@ -21,10 +20,7 @@ var _ = Describe("One page per item on a site with languages (issue #1658)", fun
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	// build builds a site with a team page in English and French, one page

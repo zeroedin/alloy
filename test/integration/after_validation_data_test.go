@@ -61,9 +61,7 @@ var _ = Describe("alloy dev keeps what onAfterValidation adds (issue #1681)", fu
 
 	start := func(plugin string) {
 		GinkgoHelper()
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 
 		root = GinkgoT().TempDir()
 		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")

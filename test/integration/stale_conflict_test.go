@@ -31,10 +31,7 @@ var _ = Describe("A conflict that a later change resolves (issue #1674)", func()
 	)
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		root = GinkgoT().TempDir()
 	})
 

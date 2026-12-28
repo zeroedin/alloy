@@ -7,7 +7,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── A passthrough entry that copies the site into itself (issue #1690) ──
@@ -21,10 +20,7 @@ var _ = Describe("A passthrough entry that copies the site into itself (issue #1
 	var binary, root string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		// ".." is then a folder of its own, not the system's temporary one.
 		root = filepath.Join(GinkgoT().TempDir(), "site")
 	})

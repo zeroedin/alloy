@@ -29,10 +29,7 @@ var _ = Describe("a slug in a _data.yaml doesn't reach page.slug (issue #1572)",
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	write := func(root, rel, body string) {

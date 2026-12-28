@@ -29,10 +29,7 @@ var _ = Describe("alloy dev rebuilds on a multilingual site (issue #1625)", func
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	const layout = "<p>[{{ page.url }}] [{{ page.lang }}] [{{ site.language.code }}] {{ content }}</p>\n" +

@@ -32,10 +32,7 @@ var _ = Describe("alloy dev --datetime previews the site at a given moment (issu
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	write := func(root, rel, body string) {

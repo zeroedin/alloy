@@ -48,10 +48,7 @@ var _ = Describe("A plugin that fails to load (issue #1468)", func() {
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	write := func(root, rel, body string) {

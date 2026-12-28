@@ -11,7 +11,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── A source that fails to fetch fails the build (issue #1576) ─────────
@@ -64,10 +63,7 @@ var _ = Describe("a source that fails to fetch fails the build (issue #1576)", f
 	)
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		srv = newFailingSourceServer()
 		DeferCleanup(srv.Close)
 	})

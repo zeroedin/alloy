@@ -31,10 +31,7 @@ var _ = Describe("A URL that leaves the output directory (issue #1773)", func() 
 	// The project is a few folders down, so what leaves it still ends up in
 	// the spec's own folder.
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		top = GinkgoT().TempDir()
 		root = filepath.Join(top, "a", "b", "site")
 	})

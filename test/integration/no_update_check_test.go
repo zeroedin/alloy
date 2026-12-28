@@ -38,12 +38,8 @@ var _ = Describe("--no-update-check turns the update check off for one run (issu
 	var binary string
 
 	BeforeEach(func() {
-		var err error
 		// A release version, so a newer one in the cache is an update.
-		binary, err = gexec.Build("github.com/zeroedin/alloy",
-			"-ldflags", "-X github.com/zeroedin/alloy/cmd.Version=0.12.1")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy("-ldflags", "-X github.com/zeroedin/alloy/cmd.Version=0.12.1")
 	})
 
 	write := func(path, body string) {

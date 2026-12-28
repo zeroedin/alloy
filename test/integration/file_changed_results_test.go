@@ -38,10 +38,7 @@ var _ = Describe("alloy dev and a JS plugin's onFileChanged result (issue #1500)
 		if _, err := exec.LookPath("node"); err != nil {
 			Skip("node is not installed")
 		}
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	write := func(root, rel, body string) {

@@ -50,9 +50,7 @@ var _ = Describe("alloy dev shows a broken data file (issue #1608)", func() {
 	// Each spec starts alloy dev on a good site, waits until the watcher
 	// has picked up an edit, then breaks data/team.yaml.
 	BeforeEach(func() {
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 
 		root = GinkgoT().TempDir()
 		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")

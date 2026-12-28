@@ -148,9 +148,7 @@ var _ = Describe("alloy dev keeps sources after a data file edit (issue #1402)",
 		write("data/clash.json", `{"a":"file"}`)
 		write("plugins/hooks.js", hooks)
 
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())
@@ -309,9 +307,7 @@ var _ = Describe("alloy dev keeps sources when it starts with no pages (issue #1
 		write("layouts/default.liquid", "TEAM[{{ site.data.team.name }}] PRODUCTS[{{ site.data.products.name }}] {{ content }}")
 		write("data/team.json", `{"name":"T1"}`)
 
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())

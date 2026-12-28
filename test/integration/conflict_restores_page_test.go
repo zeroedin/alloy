@@ -50,9 +50,7 @@ var _ = Describe("A page's address after a conflict (issue #1758)", func() {
 	}
 
 	BeforeEach(func() {
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 		root = GinkgoT().TempDir()
 		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")
 		write("layouts/default.liquid", "<html><body>{{ content }}</body></html>")

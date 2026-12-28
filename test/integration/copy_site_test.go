@@ -19,9 +19,7 @@ type copySite struct{ binary, root, base string }
 
 func newCopySite(config string) *copySite {
 	GinkgoHelper()
-	binary, err := gexec.Build("github.com/zeroedin/alloy")
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(gexec.CleanupBuildArtifacts)
+	binary := buildAlloy()
 	s := &copySite{binary: binary, root: GinkgoT().TempDir()}
 	s.write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n"+config)
 	s.write("layouts/default.liquid", "<html><body>{{ content }}</body></html>")

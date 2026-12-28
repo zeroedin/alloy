@@ -24,9 +24,7 @@ import (
 var _ = Describe("A file in more than one passthrough entry (issue #1761)", func() {
 	DescribeTable("copies a changed file for each entry that takes it",
 		func(command, exclude string) {
-			binary, err := gexec.Build("github.com/zeroedin/alloy")
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(gexec.CleanupBuildArtifacts)
+			binary := buildAlloy()
 			root := GinkgoT().TempDir()
 			write := func(rel, body string) {
 				GinkgoHelper()
