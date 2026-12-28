@@ -7,7 +7,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── Tags whose slugs start the same way (issue #1623) ──────────────────
@@ -22,10 +21,7 @@ var _ = Describe("Tags whose slugs start the same way (issue #1623)", func() {
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	// build builds a site with one post for each tag.

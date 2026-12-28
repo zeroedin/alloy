@@ -8,7 +8,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── Build errors say when a value isn't set (issue #1686) ───────────────
@@ -30,10 +29,7 @@ var _ = Describe("Build errors say when a value isn't set (issue #1686)", func()
 	var binary, root string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		root = GinkgoT().TempDir()
 	})
 

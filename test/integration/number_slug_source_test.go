@@ -8,7 +8,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── A build error names the plugin that set a slug to a number (#1736) ────
@@ -22,10 +21,7 @@ var _ = Describe("A build error names the source of a slug that is a number (iss
 	var binary, root string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		root = GinkgoT().TempDir()
 	})
 

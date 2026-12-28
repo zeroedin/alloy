@@ -7,7 +7,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── An unknown filter in a rendered partial fails the build (#1607) ────
@@ -22,10 +21,7 @@ var _ = Describe("an unknown filter in a partial fails the build (issue #1607)",
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	// build makes a site with the given layout and partials, and builds it.

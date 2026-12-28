@@ -26,10 +26,7 @@ var _ = Describe("Files next to pages on a site with languages (issue #1655)", f
 	var binary, root string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		root = GinkgoT().TempDir()
 	})
 

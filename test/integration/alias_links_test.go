@@ -8,7 +8,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── Relative links on an alias (issue #1728) ──────────────────────────────
@@ -21,10 +20,7 @@ var _ = Describe("Relative links on an alias (issue #1728)", func() {
 	var binary, root string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 		root = GinkgoT().TempDir()
 	})
 

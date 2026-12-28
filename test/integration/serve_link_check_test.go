@@ -66,9 +66,7 @@ var _ = Describe("alloy serve checks links after a copied file changes (issue #1
 	// and waits until the watcher copies a changed file.
 	start := func(configExtra string) {
 		GinkgoHelper()
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 
 		root = GinkgoT().TempDir()
 		write("alloy.config.yaml", "title: X\nbaseURL: https://example.com\n"+configExtra)

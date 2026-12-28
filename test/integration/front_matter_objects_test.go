@@ -7,7 +7,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── An object in front matter wins over a data file (issue #1680) ───────
@@ -43,10 +42,7 @@ var _ = Describe("An object in front matter wins over a data file (issue #1680)"
 	}
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 
 		root = GinkgoT().TempDir()
 		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")

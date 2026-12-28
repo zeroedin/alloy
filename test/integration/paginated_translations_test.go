@@ -8,7 +8,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/onsi/gomega/gexec"
 )
 
 // ── Translations of a paginated page (issue #1657) ──────────────────────
@@ -24,10 +23,7 @@ var _ = Describe("Translations of a paginated page (issue #1657)", func() {
 	var binary string
 
 	BeforeEach(func() {
-		var err error
-		binary, err = gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary = buildAlloy()
 	})
 
 	const paginated = "pagination:\n  data: site.data.%\n  perPage: 1\n  as: item\n"

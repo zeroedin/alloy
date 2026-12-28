@@ -80,9 +80,7 @@ var _ = Describe("onConfig on a rebuild (issue #1640)", func() {
 
 	start := func(command string) {
 		GinkgoHelper()
-		binary, err := gexec.Build("github.com/zeroedin/alloy")
-		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(gexec.CleanupBuildArtifacts)
+		binary := buildAlloy()
 
 		root = GinkgoT().TempDir()
 		write("alloy.config.yaml", "title: X\nbaseURL: http://localhost\n")
