@@ -1841,14 +1841,14 @@ The second row is a documented limit, not an aspiration. Preserving output acros
 
 The case this ordering protects is narrow but total. A conflicting file added during `alloy dev` is handled by the incremental path, which never cleans, so the site keeps serving and the error appears in the console. But a plugin edit while that conflict is unresolved escalates to the full build — and before this change, that emptied the output directory and left the running server answering 404 for every page, over a collision between two content files the plugin edit had nothing to do with.
 
-In dev mode, after the initial full build, the file watcher triggers incremental rebuilds on changes. Alloy tracks **actual data reads** to determine the minimum set of pages to rebuild. The pipeline function `BuildIncremental(cfg, contentMap, previousCache, changedFiles)` accepts a previous build cache and only rebuilds affected pages. **Disk output (issue #581)**: `BuildIncremental` must write rendered pages to the output directory using the same page-writing logic as `Build()`. Only changed pages are written — asset/passthrough copying is handled by existing watches. Integration test coverage in `internal/pipeline/build_test.go`.
+In dev mode, after the initial full build, the file watcher triggers incremental rebuilds on changes. Alloy renders the changed pages and those that depend on a changed file, as below. It doesn't track which page reads which data (see "A data file edit doesn't re-render every page"). The pipeline function `BuildIncremental(cfg, contentMap, previousCache, changedFiles)` accepts a previous build cache and only rebuilds affected pages. **Disk output (issue #581)**: `BuildIncremental` must write rendered pages to the output directory using the same page-writing logic as `Build()`. Only changed pages are written — asset/passthrough copying is handled by existing watches. Integration test coverage in `internal/pipeline/build_test.go`.
 
 **Content-hash change detection** (SHA-256, stored in `.alloy/cache.json`):
 - On incremental rebuild, skip unchanged files entirely (no re-parse, no re-render)
 - Config changes trigger full rebuild
 - `BuildResult.PagesSkipped` reports how many pages were skipped via cache
 
-**Shared data changes** — When global data files (`data/`), directory data (`_data.yaml`), or collections change, all pages that could be affected are rebuilt. Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
+**Shared data changes** — A change in a `_data.yaml` re-renders every page in its folder and subfolders (issue #1306), and one that changes a collection re-renders the site's pages, as below (issue #1320). An edit in `data/` re-renders only some pages (see "A data file edit doesn't re-render every page"). Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
 
 **List and tag pages stay current (issue #1320).** On a site that has a collection or a taxonomy, an incremental rebuild re-renders every page and regenerates the taxonomy pages, as a full build does, when either of these happens:
 
@@ -1892,6 +1892,14 @@ Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 **Data file changes and PipelineState (issue #717)** — In dev mode, `PipelineState` is created at server startup, and again each time a successful full rebuild reloads the plugins (issue #1474). Each one is reused across the `BuildIncremental` calls that follow it. `PipelineState.SiteData` is loaded from `cfg.Structure.Data` at creation time. When data files change on disk during a dev session, `BuildIncremental` must re-load site data from disk and update `PipelineState.SiteData` before `processPagination` runs. Without this, paginated virtual pages that reference `site.data.*` use stale data — new items are invisible, modified values don't appear, and removed items persist as ghost pages. Data file changes must also invalidate all paginated pages whose `pagination.data` references the changed data source, forcing re-rendering even when the source template's content hash is unchanged. **Error resilience (issue #1018)**: when `loadSiteData` returns an error during the data reload (e.g., a missing external data file or an external-vs-directory key collision), `BuildIncremental` logs the error as a warning and preserves the previous `ps.SiteData` — pages continue rendering with stale data rather than crashing or producing empty output.
 
 **Data from onAfterValidation in alloy dev (issue #1681).** When a data file changes, the rebuild loads the data again and runs both hooks that can change it, in the order of a full build: `onDataFetched`, then `onAfterValidation`. The second gets the new data as `cascade`, and the site's output paths as the rebuild knows them as `outputPaths`. If it fails, the rebuild warns and goes on with the data it has, as for `onDataFetched`. Before #1681, only `onDataFetched` ran, so what `onAfterValidation` had added to `site.data` was gone until the next full rebuild. A `patch` changeset.
+
+**A data file edit doesn't re-render every page (decided in #1288 and #1326).** After an edit in `data/`, `alloy dev` re-renders only the pages paginated over `site.data`, and those for which a plugin named the file in `addDependencies`. Any other page that prints the data keeps the old value until it renders again, or until `alloy dev` is restarted. This is deliberate:
+
+- **Rendering every page is too slow to force on a site.** With SSR or heavy plugins, it can take more than 16 seconds for each edit. A timing on a plain blog doesn't show that.
+- **Tracking which page reads which data is too complex** for what it saves (#1326).
+- **A restart is the way to see it on every page.** The docs say so.
+
+Don't open this again as a bug.
 
 **Sources stay after a data file edit (issue #1402).** When a data file changes in `alloy dev`, the rebuild reloads the data files from disk, as above, and keeps every source (plugin, REST and GraphQL) as it was last fetched. `site.data` after the reload holds both:
 
@@ -4224,7 +4232,7 @@ When a component source file changes (detected by file watcher or definition has
 | A blog post's content | Re-render that post | Re-SSR that page | 1 |
 | A Liquid layout | Re-render pages using that layout | Re-SSR affected pages | N (layout users) |
 | `<ds-button>` component def | Skip entirely | Re-SSR all pages using `<ds-button>` (via component tracking) | 0 re-rendered, M re-SSR'd |
-| Global data file | Re-render all pages that could be affected | Re-SSR only if Phase 1 output changed | N (all potential readers) |
+| Global data file | Re-render the pages paginated over `site.data`, or whose `addDependencies` name the file (decided in #1288) | Re-SSR those pages | N (those pages) |
 
 ### Markdown Library: goldmark
 
