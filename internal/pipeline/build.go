@@ -1591,20 +1591,29 @@ func validateOutputDir(cfg *config.Config) error {
 		managedDirs = append(managedDirs, cfg.Structure.Data)
 	}
 
-	outputClean := filepath.Clean(cfg.Build.Output)
+	// The same folder can be written in more than one way, such as
+	// "/home/me/site/content" and "content", so full paths are compared
+	// (issue #1784).
+	projectDir, outputDir := resolveDir(cfg.ProjectRoot, "."), resolveDir(cfg.ProjectRoot, cfg.Build.Output)
 	for _, managed := range managedDirs {
-		managedClean := filepath.Clean(managed)
-		// Check for exact match or parent/child nesting — not substring.
-		// "my_content_site" must NOT match "content", but "content" and
-		// "content/output" must match.
-		if outputClean == managedClean ||
-			strings.HasPrefix(outputClean, managedClean+string(filepath.Separator)) ||
-			strings.HasPrefix(managedClean, outputClean+string(filepath.Separator)) {
-			return fmt.Errorf("output directory %q conflicts with managed directory %q", outputClean, managedClean)
+		managedDir := resolveDir(cfg.ProjectRoot, managed)
+		// With a content folder such as ".", every output directory is in it.
+		if isInDir(projectDir, managedDir) {
+			continue
+		}
+		if isInDir(outputDir, managedDir) || isInDir(managedDir, outputDir) {
+			return fmt.Errorf("output directory %q conflicts with managed directory %q", filepath.Clean(cfg.Build.Output), filepath.Clean(managed))
 		}
 	}
 
 	return nil
+}
+
+// isInDir reports whether path is dir, or in it. "my_content_site" isn't in
+// "content", and "content/output" is.
+func isInDir(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // assetHookFn returns a per-asset hook callback for ProcessAssets. If no
