@@ -1517,6 +1517,8 @@ No throwaway was tried. Where to look:
 
 **A file in more than one passthrough entry (issue #1761)** — `RecopyPassthroughFile` (`internal/server/watcher.go`) returns the path for the first entry that matches, and an error when that one excludes the file. Look at every entry, and have `cmd/dev.go` and `cmd/serve.go` copy or remove the file for each path. Two entries can give the same path: use it once. Spec: PLAN.md → "A file in more than one passthrough entry (issue #1761)". Tests: `test/integration/passthrough_every_entry_test.go` (all 4 fail before the change). A throwaway that tried each entry by itself passed them. A `patch` changeset.
 
+**A page's address after a conflict (issue #1758)** — in `internal/pipeline/incremental.go`: remember which pages the conflicts of a rebuild name, and render those again in the next one, whether or not their files changed. Keep them in the build cache, as `contentHooksFailed` is, so they last until a rebuild without the conflict. Spec: PLAN.md → "A page's address after a conflict (issue #1758)". Tests: `test/integration/conflict_restores_page_test.go` (all 5 fail before the change). A throwaway of this passed them. A `patch` changeset.
+
 ### WALKING SKELETON MILESTONE
 At this point, `alloy build` works end-to-end on test fixtures.
 
