@@ -131,7 +131,7 @@ The `type` field determines what kind of rebuild occurs:
 | `layout` | Layout change -- rebuild pages using affected layouts |
 | `data` | Data change -- rebuild pages that could be affected |
 
-A directory should not appear in both `watch:` and `passthrough:`. If it does, the watch classification takes precedence and the passthrough recopy behavior is skipped.
+A directory can be in both `watch:` and `passthrough:`. An edit in it then rebuilds the pages and updates the copy.
 
 ## Output Path Conflicts
 

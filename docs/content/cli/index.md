@@ -60,6 +60,7 @@ Key behaviors:
 - **Build errors show in the browser.** After a failed rebuild, the error shows on every page, including pages that are missing because the build failed. Those still return 404, and every page reloads once the error is fixed.
 - **A broken data file shows there too.** The rebuild doesn't fail: the pages keep the last good data, and the error stays until the file is fixed or deleted, whatever else you edit in the meantime. On a multilingual site the rebuild does fail: no page changes until the file is fixed.
 - **A failed full rebuild is followed by a full one.** A full rebuild (the startup build, more than 10 changed files, a plugin or component change, or any rebuild of a multilingual site) empties `_site` before it renders, so when it fails most of the site is gone. The next rebuild is full too, whatever changed, so when it reports `rebuild complete` the whole site is back.
+- **A conflict doesn't stop the server.** When two pages or files want the same address, `alloy build` [stops](/assets/passthrough/#output-path-conflicts). `alloy dev` shows the error in the browser and keeps running, and one of the two is at that address until you fix the conflict.
 - **Live reload works over HTTPS.** `alloy dev` serves plain HTTP. If a reverse proxy, a tunnel or a hosted development environment puts HTTPS in front of it, pages still reload after a change. The proxy has to pass WebSocket connections to `/_alloy/ws` through to `alloy dev`.
 - **Port auto-increment.** If the default port (3000) is occupied, Alloy tries up to 10 consecutive ports before failing.
 - **Concurrent process detection.** Alloy writes a lockfile at `.alloy/server.lock` on startup. If another Alloy process is already watching the same directory, a warning prints with the conflicting PID, port, and a `kill` command. Startup continues -- it does not block or fail.
@@ -261,6 +262,18 @@ Error: invalid --base-url "staging.example.com": must start with http:// or http
 ```
 
 The config still needs its own `baseURL`. The flag overrides it, and doesn't stand in for a missing one.
+
+#### Deploy previews
+
+Most previews don't need the flag: a link such as `/about/` works at any address. Use it when a preview needs full addresses of its own, such as in a feed or a sharing image. Hosts put the preview's address in an environment variable. On Netlify:
+
+```toml
+# netlify.toml
+[context.deploy-preview]
+  command = "alloy build --base-url $DEPLOY_PRIME_URL"
+```
+
+On Cloudflare Pages, the variable is `$CF_PAGES_URL`. On Vercel, it's `$VERCEL_URL`, which leaves out the `https://`, so write `--base-url https://$VERCEL_URL`.
 
 ### `--verbose` flag
 
