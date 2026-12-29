@@ -1,7 +1,9 @@
 package collection
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -100,8 +102,9 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 	}
 	pages = append(pages, indexPage)
 
-	// Per-term pages
-	for term, termPages := range taxonomy.Terms {
+	// Per-term pages, by name, so that each build gives them in the same
+	// order (issue #1814). BuildTaxonomyPageContext gives each its pages.
+	for _, term := range slices.Sorted(maps.Keys(taxonomy.Terms)) {
 		termSlug := slugify(term)
 		termURL, _ := permalink.Clean(strings.ReplaceAll(permalinkPattern, ":slug", termSlug))
 
@@ -116,7 +119,6 @@ func GenerateTaxonomyPages(taxonomy *TaxonomyCollection, cfg *config.TaxonomyCon
 		if cfg.Layout != "" {
 			termPage.Layout = cfg.Layout
 		}
-		_ = termPages // pages are accessible via BuildTaxonomyPageContext
 		pages = append(pages, termPage)
 	}
 

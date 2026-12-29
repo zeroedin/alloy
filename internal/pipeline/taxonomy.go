@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/zeroedin/alloy/internal/collection"
 	"github.com/zeroedin/alloy/internal/content"
@@ -9,9 +11,14 @@ import (
 	tmpl "github.com/zeroedin/alloy/internal/template"
 )
 
+// generateTaxonomyPages renders the pages of every taxonomy, in order of the
+// taxonomies' names. The sitemap keeps that order, and an error names the first
+// taxonomy that has it (issue #1814).
 func generateTaxonomyPages(taxonomies map[string]*collection.TaxonomyCollection, layoutsDir string, rc *RenderContext, langCtx *i18n.LanguageContext) ([]*content.Page, error) {
 	cfg := rc.Cfg
-	for taxName, tc := range taxonomies {
+	names := slices.Sorted(maps.Keys(taxonomies))
+	for _, taxName := range names {
+		tc := taxonomies[taxName]
 		taxCfg := cfg.Taxonomies[taxName]
 		if taxCfg != nil && !taxCfg.ShouldRender() {
 			continue
@@ -30,7 +37,8 @@ func generateTaxonomyPages(taxonomies map[string]*collection.TaxonomyCollection,
 	}
 
 	var result []*content.Page
-	for taxName, tc := range taxonomies {
+	for _, taxName := range names {
+		tc := taxonomies[taxName]
 		taxCfg := cfg.Taxonomies[taxName]
 		if !taxCfg.ShouldRender() {
 			continue
