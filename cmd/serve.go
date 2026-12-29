@@ -290,8 +290,7 @@ func newServeCommand() *cobra.Command {
 // copyChangedFileToOutput copies or removes a changed file everywhere a build
 // copies it to.
 func copyChangedFileToOutput(ev server.ChangeEvent, cfg *config.Config, claims []validation.OutputPathEntry, origins map[string]string, blocked *[]blockedCopy) []validation.OutputPathEntry {
-	outputs, _ := server.CopyOutputs(ev.Path, cfg) // a change in content/ is a full build
-	for _, dest := range outputs {
+	for _, dest := range server.CopyOutputs(ev.Path, cfg) {
 		dest = inProject(cfg, dest)
 		// Claims are keyed by the path inside the output folder.
 		destRel, err := filepath.Rel(inProject(cfg, server.OutputDir(cfg)), dest)

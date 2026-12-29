@@ -243,9 +243,7 @@ func newDevCommand() *cobra.Command {
 					// Of any type: content/ has files that are copied, and a
 					// passthrough entry for a folder above content/ or
 					// layouts/ takes the files in there too.
-					outputs, gone := server.CopyOutputs(ev.Path, cfg)
-					for i, dest := range append(outputs, gone...) {
-						isGone := i >= len(outputs)
+					for _, dest := range server.CopyOutputs(ev.Path, cfg) {
 						destPath := inProject(cfg, dest)
 						// Whether this event may touch the destination depends on
 						// who else claims it (issue #1238). A path this very file
@@ -257,16 +255,13 @@ func newDevCommand() *cobra.Command {
 						if rel, relErr := filepath.Rel(outputDir, destPath); relErr == nil {
 							claimPath = filepath.ToSlash(rel)
 						}
-						if isGone && copyOrigins[claimPath] != source {
-							continue // it had no copy
-						}
 						_, clash := recopyBlockedBy(outputClaims, copyOrigins, claimPath, source)
 						// More than one claim: the last rebuild reported it.
 						if claimCount(outputClaims, claimPath) > 1 {
 							conflictChanged = true
 						}
 
-						if ev.IsRemove || isGone {
+						if ev.IsRemove {
 							// Deleting a file that lost a conflict must not remove
 							// the output the winning source owns — this file was
 							// never the one written there.
@@ -505,7 +500,19 @@ func newDevCommand() *cobra.Command {
 								outputClaims = addClaims(outputClaims, incrResult.PageClaims)
 							}
 							if incrResult.CopyOrigins != nil {
+								originsBefore := copyOrigins
 								copyOrigins = incrResult.CopyOrigins
+								// A file can stop being a copy and still be
+								// there, such as an HTML document that gets
+								// front matter and becomes a page (issue #1825).
+								for claimPath := range originsBefore {
+									if _, copied := copyOrigins[claimPath]; copied || claimCount(outputClaims, claimPath) > 0 {
+										continue
+									}
+									if err := removeCopy(filepath.Join(outputDir, filepath.FromSlash(claimPath)), claimPath); err != nil {
+										log.Printf("warning: recopy remove %s: %v", claimPath, err)
+									}
+								}
 							}
 							for claimPath, source := range copiesToRestore(claimsBefore, outputClaims, copyOrigins) {
 								srcPath := filepath.FromSlash(source)
