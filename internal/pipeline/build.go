@@ -996,6 +996,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			taxonomyPages = append(taxonomyPages, taxPages...)
 		}
 	}
+	buildCache.SetPageOutputs(pageOutputPaths(pages)) // the taxonomy pages' are apart
 	pages = append(pages, taxonomyPages...)
 	reportEndStage(reporter)
 

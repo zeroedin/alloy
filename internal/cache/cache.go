@@ -28,6 +28,11 @@ type Cache struct {
 	// (issue #1347).
 	taxonomyOutputs []string
 
+	// pageOutputs holds the output paths of every page in the last build, so a
+	// rebuild can delete those that no page has any more (issue #1824). It's
+	// replaced, never changed.
+	pageOutputs []string
+
 	// cascadeLoadFailed records that the build which produced this cache
 	// couldn't load the _data.yaml cascade, so the pages it rendered have no
 	// folder data (issue #1324).
@@ -159,6 +164,7 @@ func (c *Cache) Clone() *Cache {
 		cloned.frontMatterHashes[k] = v
 	}
 	cloned.taxonomyOutputs = append([]string(nil), c.taxonomyOutputs...)
+	cloned.pageOutputs = c.pageOutputs
 	cloned.cascadeLoadFailed = c.cascadeLoadFailed
 	cloned.contentHooksFailed = c.contentHooksFailed
 	cloned.linkedPages, cloned.draftOutputs, cloned.unwritten = c.linkedPages, c.draftOutputs, c.unwritten
@@ -208,6 +214,18 @@ func (c *Cache) SetTaxonomyOutputs(paths []string) {
 // TaxonomyOutputs returns what SetTaxonomyOutputs recorded.
 func (c *Cache) TaxonomyOutputs() []string {
 	return append([]string(nil), c.taxonomyOutputs...)
+}
+
+// SetPageOutputs records the output paths of every page of the site, and those
+// that pages had before and that are still there (issue #1824).
+func (c *Cache) SetPageOutputs(paths []string) {
+	c.pageOutputs = paths
+}
+
+// PageOutputs returns what SetPageOutputs recorded, or nil if it wasn't called.
+// The caller must not change it.
+func (c *Cache) PageOutputs() []string {
+	return c.pageOutputs
 }
 
 // SetCascadeLoadFailed records whether the build that produced this cache
