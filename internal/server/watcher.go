@@ -8,7 +8,9 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/zeroedin/alloy/internal/config"
+	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/fileutil"
+	"github.com/zeroedin/alloy/internal/i18n"
 	"github.com/zeroedin/alloy/internal/static"
 )
 
@@ -180,9 +182,10 @@ func RebuildScopeForChangeType(ct ChangeType) RebuildScope {
 }
 
 // CopyOutputs returns each output path that a build copies the file at path to:
-// one for a file in static/ or assets/, and those of PassthroughOutputs.
-func CopyOutputs(path string, cfg *config.Config) []string {
-	var outputs []string
+// one for a file in static/ or assets/, those of contentOutputs, and those of
+// PassthroughOutputs. An HTML file in content/ that isn't copied now can have
+// been before: gone is where its copy was then.
+func CopyOutputs(path string, cfg *config.Config) (outputs, gone []string) {
 	for _, dir := range []string{
 		structureDir(cfg.Structure.Assets, "assets"),
 		structureDir(cfg.Structure.Static, "static"),
@@ -191,7 +194,34 @@ func CopyOutputs(path string, cfg *config.Config) []string {
 			outputs = append(outputs, filepath.Join(OutputDir(cfg), rel))
 		}
 	}
-	return append(outputs, PassthroughOutputs(path, cfg)...)
+	if content.IsCopied(resolve(path, cfg.ProjectRoot), cfg.Content.Formats) {
+		outputs = append(outputs, contentOutputs(path, cfg)...)
+	} else if filepath.Ext(path) == ".html" {
+		gone = contentOutputs(path, cfg)
+	}
+	return append(outputs, PassthroughOutputs(path, cfg)...), gone
+}
+
+// contentOutputs returns where a build copies a file in content/ that isn't a
+// page (issue #1825). With languages, it's in the folder of one, and goes where
+// that language's pages go.
+func contentOutputs(path string, cfg *config.Config) []string {
+	dir := structureDir(cfg.Structure.Content, "content")
+	langs, err := i18n.SiteLanguages(cfg, resolve(dir, cfg.ProjectRoot))
+	if err != nil {
+		return nil // the build reports it
+	}
+	if langs == nil {
+		langs = []i18n.LanguageContext{{Root: true}}
+	}
+	var outputs []string
+	for _, lc := range langs {
+		rel, ok := relIn(path, filepath.Join(dir, lc.Code), cfg.ProjectRoot)
+		if ok && rel != "." {
+			outputs = append(outputs, filepath.Join(OutputDir(cfg), i18n.OutputPrefix(lc.Code, lc.Root), rel))
+		}
+	}
+	return outputs
 }
 
 // PassthroughOutputs returns the output path of a changed passthrough file for

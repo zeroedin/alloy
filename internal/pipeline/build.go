@@ -445,7 +445,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// LinkTranslations between passes (no-op for single batch).
 	// Pass 2 (steps 12-15): layout resolution + rendering per batch.
 
-	langContexts, err := siteLanguages(cfg, contentDir)
+	langContexts, err := i18n.SiteLanguages(cfg, contentDir)
 	if err != nil {
 		return nil, err
 	}

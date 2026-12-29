@@ -240,9 +240,12 @@ func newDevCommand() *cobra.Command {
 				conflictChanged := false
 				for _, ev := range events {
 					srcPath := inProject(cfg, ev.Path)
-					// Of any type: a passthrough entry for a folder above
-					// content/ or layouts/ takes the files in there too.
-					for _, dest := range server.CopyOutputs(ev.Path, cfg) {
+					// Of any type: content/ has files that are copied, and a
+					// passthrough entry for a folder above content/ or
+					// layouts/ takes the files in there too.
+					outputs, gone := server.CopyOutputs(ev.Path, cfg)
+					for i, dest := range append(outputs, gone...) {
+						isGone := i >= len(outputs)
 						destPath := inProject(cfg, dest)
 						// Whether this event may touch the destination depends on
 						// who else claims it (issue #1238). A path this very file
@@ -254,13 +257,16 @@ func newDevCommand() *cobra.Command {
 						if rel, relErr := filepath.Rel(outputDir, destPath); relErr == nil {
 							claimPath = filepath.ToSlash(rel)
 						}
+						if isGone && copyOrigins[claimPath] != source {
+							continue // it had no copy
+						}
 						_, clash := recopyBlockedBy(outputClaims, copyOrigins, claimPath, source)
 						// More than one claim: the last rebuild reported it.
 						if claimCount(outputClaims, claimPath) > 1 {
 							conflictChanged = true
 						}
 
-						if ev.IsRemove {
+						if ev.IsRemove || isGone {
 							// Deleting a file that lost a conflict must not remove
 							// the output the winning source owns — this file was
 							// never the one written there.

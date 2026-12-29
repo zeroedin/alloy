@@ -449,7 +449,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 	// Taxonomies per language, as Build groups them (issue #1320). They
 	// come from the same pages as bc.Taxonomies, before pagination.
-	siteLangs, err := siteLanguages(cfg, resolveDir(cfg.ProjectRoot, cfg.Structure.Content))
+	siteLangs, err := i18n.SiteLanguages(cfg, resolveDir(cfg.ProjectRoot, cfg.Structure.Content))
 	if err != nil {
 		return nil, err
 	}

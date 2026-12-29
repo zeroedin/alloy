@@ -2,6 +2,7 @@ package i18n
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -59,6 +60,32 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 	})
 
 	return contexts, nil
+}
+
+// SiteLanguages returns the languages the site is built by, lowest weight
+// first, each from its own folder in contentDir. It returns nil when the site
+// is built as one without languages, from contentDir itself: it has none in
+// its config, or only a root language with no folder there (issue #1624).
+func SiteLanguages(cfg *config.Config, contentDir string) ([]LanguageContext, error) {
+	if len(cfg.Languages) == 0 {
+		return nil, nil
+	}
+	langs, err := BuildLanguageContexts(cfg.Languages)
+	if err != nil {
+		return nil, fmt.Errorf("i18n setup: %w", err)
+	}
+	for _, lc := range langs {
+		if _, err := permalink.Clean("/" + OutputPrefix(lc.Code, lc.Root)); err != nil {
+			return nil, fmt.Errorf("language %q: URL %w", lc.Code, err)
+		}
+	}
+	if len(langs) == 1 && langs[0].Root {
+		info, statErr := os.Stat(filepath.Join(contentDir, langs[0].Code))
+		if statErr != nil || !info.IsDir() {
+			return nil, nil
+		}
+	}
+	return langs, nil
 }
 
 // LinkTranslations connects pages across languages by matching relative paths.
