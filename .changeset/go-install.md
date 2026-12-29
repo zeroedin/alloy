@@ -25,4 +25,4 @@ Alloy's Liquid library is also updated, to liquidgo v5.14.8. This fixes `{% when
 {% endcase %}
 ```
 
-If a template has a second `{% when %}` for a value that was ignored, both now match and both are printed. Remove one of them.
+If a template has a second `{% when %}` for a value that was ignored, such as `{% when "help" %}` here, both now match and both are printed. Keep that value only in the `{% when %}` that should print, and take it out of the other.
