@@ -5096,6 +5096,18 @@ After each phase, verify by:
 | `github.com/BurntSushi/toml` | TOML parsing | MIT |
 | `github.com/gorilla/websocket` | Live reload WebSocket | BSD-3 |
 | `github.com/tetratelabs/wazero` | WASM runtime (Tier 2 plugins + embedded QuickJS) | Apache-2.0 |
+| `github.com/bytedance/sonic` | JSON | Apache-2.0 |
+
+### JSON library: sonic (issue #1815)
+
+Alloy uses sonic v1.16.0 or later. On a Go version that sonic doesn't support, every `alloy` command prints two warnings before it starts, and JSON goes through Go's own, slower library. With v1.15.1 that was the case on Go 1.27, so for anyone who installs Alloy with `go install` and the newest Go.
+
+**When a new Go version comes out**, sonic needs an update that supports it. sonic compiles code while it runs and uses private parts of Go, so before that update is merged:
+
+- read sonic's changes as text before running any of it
+- run the whole suite on the new Go version as well as on the one CI and the releases use
+
+Tests: `test/integration/json_library_test.go`. It only fails when the tests themselves run on a Go version that sonic doesn't support.
 
 ### Licensing
 
