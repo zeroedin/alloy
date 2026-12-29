@@ -2319,6 +2319,8 @@ If no layout is found, the build errors:
         Build aborted.
 ```
 
+**Order of taxonomy pages (issue #1814).** Taxonomies come in order of their name. Each has its index page first, and then its terms by name, as in `taxonomy.terms`. So two builds of the same site give the same `sitemap.xml`, for each language too. When several taxonomies have no layout, the error names the first by name. Before #1814 the order changed from build to build. A `patch` changeset.
+
 **Template context:**
 
 The template receives a `taxonomy` object that indicates whether it's rendering the index or a specific term:
