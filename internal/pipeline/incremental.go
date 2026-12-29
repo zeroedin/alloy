@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -528,11 +531,29 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 
 	// Rebuild pagesToRender from post-pagination allPages so virtual pages
 	// generated from a changed source page are included.
-	pagesToRender = nil
-	for _, p := range allPages {
-		if renderRelPaths[p.RelPath] {
-			pagesToRender = append(pagesToRender, p)
+	// So is a page that has no file at its address yet, or another page's,
+	// whatever changed: one that was deleted and is back with the same text, or
+	// one from a plugin that moved (issue #1824).
+	isAtNewAddress := func(p *content.Page) bool {
+		if !fsMode || loadFailed || previousCache == nil || previousCache.PageOutputs() == nil || !output.ShouldWrite(p.URL) {
+			return false
 		}
+		owner, ok := previousCache.PageOutputs()[output.ComputeOutputPath(p.URL)]
+		return !ok || owner != p.RelPath
+	}
+	pagesToRender = nil
+	moved := make(map[string]bool) // by source path, which paginated pages share
+	for _, p := range allPages {
+		if !renderRelPaths[p.RelPath] {
+			if !isAtNewAddress(p) {
+				continue
+			}
+			if discoveredPaths[p.RelPath] && !moved[p.RelPath] {
+				moved[p.RelPath] = true
+				skipped--
+			}
+		}
+		pagesToRender = append(pagesToRender, p)
 	}
 
 	templateData := ps.TemplateData
@@ -884,32 +905,58 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 	// Taken before writing too: writing releases the pages (issue #1561).
 	read := readLinks(cfg, pagesToRender)
-	dirCache := output.NewDirectoryCache()
-	for _, page := range pagesToRender {
-		if !output.ShouldWrite(page.URL) {
-			page.ReleaseRenderedBody()
-			continue
+	// Re-check output path claims (issue #1238). A conflict here is reported,
+	// not fatal — the dev server surfaces it in the overlay and keeps serving,
+	// per PLAN.md's dev-mode rules.
+	claimEntries, claimOrigins, claimErr := incrementalClaims(cfg, allPages, incrementalPassthroughs)
+	// Taxonomy pages claim their paths too, as in Build: a content page on a
+	// term's URL is a conflict, whether or not this rebuild wrote the term.
+	for _, lt := range langTaxonomies {
+		claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
+	}
+	// So do the paths that plugins added in the last full build: a rebuild
+	// doesn't run onBeforeValidation (issue #1561).
+	claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
+	// Without the claims of every folder, there's no full list: alloy dev would
+	// take a path that's missing for a free one (issue #1769).
+	var pageClaims []validation.OutputPathEntry
+	if claimErr != nil {
+		claimEntries, pageClaims = nil, claimEntries
+	}
+	// A full build empties the output folder first. So delete what was there for
+	// a page that moved or is gone (issue #1824), and for a term that lost its
+	// last page (issue #1347), unless something claims the path now. It's done
+	// before writing, so a page can go to first.html/ after first.html.
+	//
+	// What is still claimed isn't known without this build's claims, or without
+	// folder data, which holds permalinks. Then nothing is deleted. A stale path
+	// that isn't deleted stays recorded, so a later rebuild retries it.
+	removeStale := func(stale []string) []string {
+		if claimErr != nil || loadFailed {
+			return stale
 		}
-		outPath := output.ComputeOutputPath(page.URL)
-		if err := output.WriteFileCached(outputDir, outPath, page.RenderedBody, dirCache); err != nil {
-			return nil, fmt.Errorf("writing output %s: %w", outPath, err)
-		}
-		for format, fmtBody := range page.FormatBodies {
-			fmtPath := formatOutputPath(outPath, format)
-			if err := output.WriteFileCached(outputDir, fmtPath, fmtBody, dirCache); err != nil {
-				return nil, fmt.Errorf("writing %s output %s: %w", format, fmtPath, err)
+		return removeStaleOutputs(outputDir, stale, claimEntries)
+	}
+	if fsMode {
+		pageOutputs := pageOutputPaths(allPages)
+		if previousCache != nil {
+			stale := staleOutputs(slices.Sorted(maps.Keys(previousCache.PageOutputs())), slices.Collect(maps.Keys(pageOutputs)))
+			for _, p := range removeStale(stale) {
+				pageOutputs[p] = ""
 			}
 		}
-		aliases, aliasErr := permalink.ResolveAliases(page)
-		if aliasErr != nil {
-			return nil, fmt.Errorf("resolving aliases for %s: %w", page.RelPath, aliasErr)
+		buildCache.SetPageOutputs(pageOutputs)
+	}
+	if taxonomiesRegenerated {
+		if previousCache != nil {
+			stale := staleOutputs(previousCache.TaxonomyOutputs(), taxOutputs)
+			taxOutputs = append(taxOutputs, removeStale(stale)...)
 		}
-		if len(aliases) > 0 {
-			if err := output.WriteAliasesCached(outputDir, aliases, page.RenderedBody, dirCache); err != nil {
-				return nil, fmt.Errorf("writing aliases for %s: %w", page.RelPath, err)
-			}
-		}
-		page.ReleaseRenderedBody()
+		buildCache.SetTaxonomyOutputs(taxOutputs)
+	}
+
+	if err := writePages(outputDir, pagesToRender); err != nil {
+		return nil, &OutputError{err}
 	}
 
 	// Populate cache hashes and template tracking for rendered pages. A
@@ -941,44 +988,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		capturedContent = renderedContent
 	}
 
-	// Re-check output path claims (issue #1238). A conflict here is reported,
-	// not fatal — the dev server surfaces it in the overlay and keeps serving,
-	// per PLAN.md's dev-mode rules.
-	claimEntries, claimOrigins, claimErr := incrementalClaims(cfg, allPages, incrementalPassthroughs)
-	// Taxonomy pages claim their paths too, as in Build: a content page on a
-	// term's URL is a conflict, whether or not this rebuild wrote the term.
-	for _, lt := range langTaxonomies {
-		claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
-	}
-	// So do the paths that plugins added in the last full build: a rebuild
-	// doesn't run onBeforeValidation (issue #1561).
-	claimEntries = append(claimEntries, buildCache.PluginOutputs()...)
-	// Without the claims of every folder, there's no full list: alloy dev would
-	// take a path that's missing for a free one (issue #1769).
-	var pageClaims []validation.OutputPathEntry
-	if claimErr != nil {
-		claimEntries, pageClaims = nil, claimEntries
-	}
 	var claimConflicts []error
-	// A term that lost its last page gets no page from the regeneration,
-	// but its old output is still there, listing the page that left. A full
-	// build empties the output folder first, so delete it here (issue #1347),
-	// unless something this build claims now writes that path.
-	if taxonomiesRegenerated {
-		// Without this build's claims (claim collection failed), what is
-		// still claimed is unknown, so nothing is deleted. A stale path that
-		// isn't deleted stays recorded, so a later rebuild retries it.
-		var pending []string
-		if previousCache != nil {
-			stale := staleTaxonomyOutputs(previousCache.TaxonomyOutputs(), taxOutputs)
-			if claimErr == nil {
-				pending = removeStaleTaxonomyOutputs(outputDir, stale, claimEntries)
-			} else {
-				pending = stale
-			}
-		}
-		buildCache.SetTaxonomyOutputs(append(taxOutputs, pending...))
-	}
 	if claimErr != nil {
 		claimConflicts = append(claimConflicts, claimErr)
 	} else {
@@ -1138,6 +1148,58 @@ func pageClaims(page *content.Page) []validation.OutputPathEntry {
 		})
 	}
 	return claims
+}
+
+// OutputError is an error that BuildIncremental met while it wrote pages. Files
+// are deleted by then, and some pages are written, so the previous cache doesn't
+// describe the output any more: the next rebuild has to be a full one.
+type OutputError struct{ Err error }
+
+func (e *OutputError) Error() string { return e.Err.Error() }
+func (e *OutputError) Unwrap() error { return e.Err }
+
+// writePages writes each page to outputDir, with its formats and aliases.
+func writePages(outputDir string, pages []*content.Page) error {
+	dirCache := output.NewDirectoryCache()
+	for _, page := range pages {
+		if !output.ShouldWrite(page.URL) {
+			page.ReleaseRenderedBody()
+			continue
+		}
+		outPath := output.ComputeOutputPath(page.URL)
+		if err := output.WriteFileCached(outputDir, outPath, page.RenderedBody, dirCache); err != nil {
+			return fmt.Errorf("writing output %s: %w", outPath, err)
+		}
+		for format, fmtBody := range page.FormatBodies {
+			fmtPath := formatOutputPath(outPath, format)
+			if err := output.WriteFileCached(outputDir, fmtPath, fmtBody, dirCache); err != nil {
+				return fmt.Errorf("writing %s output %s: %w", format, fmtPath, err)
+			}
+		}
+		aliases, aliasErr := permalink.ResolveAliases(page)
+		if aliasErr != nil {
+			return fmt.Errorf("resolving aliases for %s: %w", page.RelPath, aliasErr)
+		}
+		if len(aliases) > 0 {
+			if err := output.WriteAliasesCached(outputDir, aliases, page.RenderedBody, dirCache); err != nil {
+				return fmt.Errorf("writing aliases for %s: %w", page.RelPath, err)
+			}
+		}
+		page.ReleaseRenderedBody()
+	}
+	return nil
+}
+
+// pageOutputPaths returns the output paths that pages claim, each with the
+// source path of its page.
+func pageOutputPaths(pages []*content.Page) map[string]string {
+	paths := make(map[string]string, len(pages))
+	for _, page := range pages {
+		for _, c := range pageClaims(page) {
+			paths[c.Path] = page.RelPath
+		}
+	}
+	return paths
 }
 
 // conflictPages returns the source paths of the pages that claim a path in
@@ -1335,47 +1397,64 @@ func taxonomiesByLanguage(cfg *config.Config, langs []i18n.LanguageContext, page
 	return result
 }
 
-// staleTaxonomyOutputs returns the taxonomy output paths the previous build
-// wrote that this rebuild didn't generate (issue #1347).
-func staleTaxonomyOutputs(previous, current []string) []string {
-	generated := make(map[string]bool, len(current))
+// staleOutputs returns the output paths of the previous build that aren't in
+// current, those of this rebuild.
+func staleOutputs(previous, current []string) []string {
+	kept := make(map[string]bool, len(current))
 	for _, p := range current {
-		generated[p] = true
+		kept[p] = true
 	}
 	var stale []string
 	for _, p := range previous {
-		if !generated[p] {
+		if !kept[p] {
 			stale = append(stale, p)
 		}
 	}
 	return stale
 }
 
-// removeStaleTaxonomyOutputs deletes each stale taxonomy output path, and its
-// folder if that leaves it empty (issue #1347). A path another claim now holds
-// is left alone and forgotten: it isn't a taxonomy page's output any more. It
-// returns the paths it couldn't delete, to retry on a later rebuild.
-func removeStaleTaxonomyOutputs(outputDir string, stale []string, claims []validation.OutputPathEntry) []string {
+// removeStaleOutputs deletes each stale output path, and each folder that this
+// leaves empty (issues #1347, #1824). A path that something claims now is left
+// alone and forgotten: it's that claim's output. It returns the paths it
+// couldn't delete, to retry on a later rebuild.
+func removeStaleOutputs(outputDir string, stale []string, claims []validation.OutputPathEntry) []string {
+	if len(stale) == 0 {
+		return nil
+	}
 	claimed := make(map[string]bool, len(claims))
+	anyCase := make(map[string]string, len(claims))
 	for _, c := range claims {
 		claimed[c.Path] = true
+		anyCase[strings.ToLower(c.Path)] = c.Path
 	}
 	var pending []string
 	for _, rel := range stale {
 		if claimed[rel] {
 			continue
 		}
-		path := filepath.Join(outputDir, filepath.FromSlash(rel))
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("warning: removing stale taxonomy page %s: %v", rel, err)
+		// On a disk that ignores case, /About/ and /about/ are one file.
+		if other, ok := anyCase[strings.ToLower(rel)]; ok && sameFile(outputDir, rel, other) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(outputDir, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("warning: removing %s, which no page has any more: %v", rel, err)
 			pending = append(pending, rel)
 			continue
 		}
-		if dir := filepath.Dir(path); dir != filepath.Clean(outputDir) {
-			_ = os.Remove(dir) // only succeeds when the folder is now empty
+		for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
+			if os.Remove(filepath.Join(outputDir, filepath.FromSlash(dir))) != nil {
+				break // it has other files
+			}
 		}
 	}
 	return pending
+}
+
+// sameFile reports whether the output paths a and b are one file on the disk.
+func sameFile(outputDir, a, b string) bool {
+	infoA, errA := os.Stat(filepath.Join(outputDir, filepath.FromSlash(a)))
+	infoB, errB := os.Stat(filepath.Join(outputDir, filepath.FromSlash(b)))
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 // pagesNotIn returns the pages of all that aren't in some, in order.
