@@ -28,10 +28,10 @@ type Cache struct {
 	// (issue #1347).
 	taxonomyOutputs []string
 
-	// pageOutputs holds the output paths of every page in the last build, so a
-	// rebuild can delete those that no page has any more (issue #1824). It's
-	// replaced, never changed.
-	pageOutputs []string
+	// pageOutputs holds the output paths of every page in the last build, each
+	// with the page's source path, so a rebuild can delete those that no page
+	// has any more (issue #1824). It's replaced, never changed.
+	pageOutputs map[string]string
 
 	// cascadeLoadFailed records that the build which produced this cache
 	// couldn't load the _data.yaml cascade, so the pages it rendered have no
@@ -216,15 +216,16 @@ func (c *Cache) TaxonomyOutputs() []string {
 	return append([]string(nil), c.taxonomyOutputs...)
 }
 
-// SetPageOutputs records the output paths of every page of the site, and those
-// that pages had before and that are still there (issue #1824).
-func (c *Cache) SetPageOutputs(paths []string) {
+// SetPageOutputs records the output paths of every page of the site, each with
+// the page's source path. A path with none is one that a page had before, and
+// that is still there (issue #1824).
+func (c *Cache) SetPageOutputs(paths map[string]string) {
 	c.pageOutputs = paths
 }
 
 // PageOutputs returns what SetPageOutputs recorded, or nil if it wasn't called.
 // The caller must not change it.
-func (c *Cache) PageOutputs() []string {
+func (c *Cache) PageOutputs() map[string]string {
 	return c.pageOutputs
 }
 
