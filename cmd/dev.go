@@ -115,7 +115,9 @@ func newDevCommand() *cobra.Command {
 			// fails most of the site is gone. Until a full build succeeds,
 			// every rebuild is a full one, or a small fix would report
 			// success while the rest of the site still returns 404
-			// (issue #1316). The startup build counts too.
+			// (issue #1316). The startup build counts too. So does an
+			// incremental rebuild that fails while it writes: it has
+			// deleted files by then (issue #1824).
 			fullBuildFailed := initialBuildErr != nil
 			check := &outputCheck{cfg: cfg}
 			check.rebuilt(initialResult)
@@ -475,6 +477,9 @@ func newDevCommand() *cobra.Command {
 					}
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
+						if outputErr := (*pipeline.OutputError)(nil); errors.As(err, &outputErr) {
+							fullBuildFailed = true
+						}
 						errs, shown := rebuildErrors(cfg, err, ps.DataError(), "rebuild")
 						check.failed(errs)
 						shown = append(shown, unreportedConflicts(cfg, conflicts)...)
