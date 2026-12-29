@@ -91,7 +91,7 @@ Every page under `content/blog/` inherits these values. A page's own front matte
 warning: slug in content/blog/_data.yaml has no effect: a page's slug comes from its own front matter, its title or its file name
 ```
 
-`alloy dev` picks up a `_data.yaml` edit without a restart: adding, changing or deleting one re-renders every page in that folder and its subfolders.
+`alloy dev` picks up a `_data.yaml` edit without a restart: adding, changing or deleting one re-renders every page in that folder and its subfolders. Other pages that list those pages, and tag pages, keep the old values, such as an old link after you change `permalink`. Restart `alloy dev` to update them.
 
 ### Inheritance across directories
 
