@@ -1818,6 +1818,14 @@ This needs #1824 and #1825 below: full rebuilds hid both bugs on these sites.
 
 A `patch` changeset.
 
+#### Taxonomy pages after a layout edit (issue #1830)
+
+**After an edit to a taxonomy's layout, `alloy dev` renders the taxonomy pages, and no other page** unless it uses that layout too. After an edit to a partial, or a layout that no page is known to use, every page is rendered, as before, and the taxonomy pages too. With `languages`, that goes for the taxonomy pages of every language.
+
+Before, the taxonomy pages kept the old layout, and every other page was rendered instead: Alloy didn't record the layout as used, so it counted as a partial.
+
+A `patch` changeset.
+
 #### Files next to pages in alloy dev (issue #1825)
 
 **A file in `content/` that isn't a page is copied when it's edited or added, and its copy is deleted with it,** like a file in `static/`, with the same rules for conflicts. `_data.yaml`, `_data.yml` and files whose names start with a dot aren't copied, as in a build. With `languages`, a file goes to its language's address: `content/fr/blog/pic.txt` to `/fr/blog/pic.txt`, and `content/en/blog/pic.txt` to `/blog/pic.txt` when `en` is the root language. Before, an edited one kept its old content until a restart, though the terminal said `rebuild complete`.
