@@ -350,14 +350,8 @@ func renderPageThroughLayouts(page *content.Page, layoutPath, layoutsDir string,
 		return pageError(page, fmt.Errorf("layout chain for %s: %w", page.RelPath, err))
 	}
 
-	if rc.TemplateUsage != nil {
-		for _, lp := range chain {
-			trackedLayout := filepath.ToSlash(filepath.Clean(lp))
-			if relLayout, relErr := filepath.Rel(rc.Cfg.ProjectRoot, lp); relErr == nil {
-				trackedLayout = filepath.ToSlash(relLayout)
-			}
-			rc.TemplateUsage[page.RelPath] = append(rc.TemplateUsage[page.RelPath], trackedLayout)
-		}
+	for _, lp := range chain {
+		rc.trackLayout(page.RelPath, lp)
 	}
 
 	for _, lp := range chain {
@@ -376,6 +370,20 @@ func renderPageThroughLayouts(page *content.Page, layoutPath, layoutsDir string,
 	}
 
 	return nil
+}
+
+// trackLayout records that the page with this source path uses a layout, so an
+// edit to the layout renders the page again. The taxonomy pages have no source
+// path, and share taxonomyPagesKey.
+func (rc *RenderContext) trackLayout(relPath, layoutPath string) {
+	if rc.TemplateUsage == nil {
+		return
+	}
+	tracked := filepath.ToSlash(filepath.Clean(layoutPath))
+	if rel, err := filepath.Rel(rc.Cfg.ProjectRoot, layoutPath); err == nil {
+		tracked = filepath.ToSlash(rel)
+	}
+	rc.TemplateUsage[relPath] = append(rc.TemplateUsage[relPath], tracked)
 }
 
 func parseLayout(path string, engine tmpl.TemplateEngine, layoutCache map[string]tmpl.Template) (tmpl.Template, error) {

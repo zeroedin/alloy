@@ -749,12 +749,14 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// (issue #1360).
 	siteContext.SitePages = tmpl.NewSitePages()
 	// Regenerate the taxonomy pages when list pages are stale (issue #1320),
-	// or when every page re-renders (cascade recovery, no cache), as Build does
-	// after rendering. They are written with the other pages.
+	// when their layout changed (issue #1830), or when every page re-renders (a
+	// partial changed, cascade recovery, no cache), as Build does after
+	// rendering. They are written with the other pages.
 	// With no previous cache every page renders, so the taxonomy pages are
 	// generated too, as in a full build.
 	noCache := fsMode && previousCache == nil
-	taxonomiesRegenerated := (listsStale || cascadeRecovered || noCache) && cfg.Taxonomies != nil && ps.Engine != nil
+	taxonomiesStale := listsStale || layoutInvalidated[taxonomyPagesKey] || untrackedPartial || cascadeRecovered || noCache
+	taxonomiesRegenerated := taxonomiesStale && cfg.Taxonomies != nil && ps.Engine != nil
 	var regeneratedTaxonomies []*content.Page
 	for _, batch := range batches {
 		rc := batch.renderContext(siteContext)
