@@ -25,7 +25,7 @@ require (
 require github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 
 require (
-	github.com/Notifuse/liquidgo/v5 v5.14.5
+	github.com/Notifuse/liquidgo/v5 v5.14.8
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/cloudwego/base64x v0.1.6 // indirect
@@ -50,5 +50,3 @@ require (
 	golang.org/x/tools v0.41.0 // indirect
 	google.golang.org/protobuf v1.36.8 // indirect
 )
-
-replace github.com/Notifuse/liquidgo/v5 => github.com/zeroedin/liquidgo/v5 v5.0.0-20261118023100-954f7614f098

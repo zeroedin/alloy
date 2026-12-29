@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"github.com/Notifuse/liquidgo/v5/liquid"
-	"github.com/Notifuse/liquidgo/v5/liquid/tags"
 )
 
 // liquidEngine adapts Notifuse/liquidgo (v5) to the TemplateEngine interface.
@@ -93,7 +92,7 @@ func (e *liquidEngine) environment() (*liquid.Environment, map[string]bool, erro
 		return e.env, names, nil
 	}
 
-	tagMap := tags.Standard()
+	tagMap := standardTags()
 	for name, ctor := range e.extraTags {
 		tagMap[name] = ctor
 	}
@@ -288,7 +287,7 @@ func getDefaultEnv() *liquid.Environment {
 		for name, fn := range builtinFilters {
 			bridge.funcs[name] = fn
 		}
-		env, err := newAlloyEnvironment(tags.Standard(), bridge)
+		env, err := newAlloyEnvironment(standardTags(), bridge)
 		if err != nil {
 			// The config is fixed in code: an error is a bug, not input.
 			panic(fmt.Sprintf("alloy: building the default Liquid environment: %v", err))
