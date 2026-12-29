@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -529,20 +531,19 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 
 	// Rebuild pagesToRender from post-pagination allPages so virtual pages
 	// generated from a changed source page are included.
-	// So is a page that has no file at its address yet, whatever changed: one
-	// that was deleted and is back with the same text, or one from a plugin
-	// that moved (issue #1824).
-	written := map[string]bool{}
-	checkWritten := fsMode && !loadFailed && previousCache != nil && previousCache.PageOutputs() != nil
-	if checkWritten {
-		for _, p := range previousCache.PageOutputs() {
-			written[p] = true
+	// So is a page that has no file at its address yet, or another page's,
+	// whatever changed: one that was deleted and is back with the same text, or
+	// one from a plugin that moved (issue #1824).
+	isAtNewAddress := func(p *content.Page) bool {
+		if !fsMode || loadFailed || previousCache == nil || previousCache.PageOutputs() == nil || !output.ShouldWrite(p.URL) {
+			return false
 		}
+		owner, ok := previousCache.PageOutputs()[output.ComputeOutputPath(p.URL)]
+		return !ok || owner != p.RelPath
 	}
 	pagesToRender = nil
 	for _, p := range allPages {
-		if renderRelPaths[p.RelPath] ||
-			(checkWritten && output.ShouldWrite(p.URL) && !written[output.ComputeOutputPath(p.URL)]) {
+		if renderRelPaths[p.RelPath] || isAtNewAddress(p) {
 			pagesToRender = append(pagesToRender, p)
 		}
 	}
@@ -931,8 +932,10 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	if fsMode {
 		pageOutputs := pageOutputPaths(allPages)
 		if previousCache != nil {
-			stale := staleOutputs(previousCache.PageOutputs(), pageOutputs)
-			pageOutputs = append(pageOutputs, removeStale(stale)...)
+			stale := staleOutputs(slices.Sorted(maps.Keys(previousCache.PageOutputs())), slices.Collect(maps.Keys(pageOutputs)))
+			for _, p := range removeStale(stale) {
+				pageOutputs[p] = ""
+			}
 		}
 		buildCache.SetPageOutputs(pageOutputs)
 	}
@@ -1163,12 +1166,13 @@ func pageClaims(page *content.Page) []validation.OutputPathEntry {
 	return claims
 }
 
-// pageOutputPaths returns the output paths that pages claim.
-func pageOutputPaths(pages []*content.Page) []string {
-	paths := make([]string, 0, len(pages))
+// pageOutputPaths returns the output paths that pages claim, each with the
+// source path of its page.
+func pageOutputPaths(pages []*content.Page) map[string]string {
+	paths := make(map[string]string, len(pages))
 	for _, page := range pages {
 		for _, c := range pageClaims(page) {
-			paths = append(paths, c.Path)
+			paths[c.Path] = page.RelPath
 		}
 	}
 	return paths
