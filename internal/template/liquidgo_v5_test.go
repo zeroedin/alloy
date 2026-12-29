@@ -22,7 +22,7 @@ import (
 // library's API. The first two groups fail on the old fork and pass after
 // the port. The guards pass on both and must keep passing.
 //
-// See PLAN.md → "Liquid library: liquidgo v5 (issue #1363)".
+// See PLAN.md → "Liquid library: liquidgo v5".
 
 var _ = Describe("Alloy runs on liquidgo v5 (issue #1363)", func() {
 	newEngine := func() template.TemplateEngine {
@@ -55,6 +55,22 @@ var _ = Describe("Alloy runs on liquidgo v5 (issue #1363)", func() {
 		Entry("a number from JSON equals the same integer",
 			`{% if n == 100 %}equal{% else %}different{% endif %}`,
 			map[string]interface{}{"n": float64(100)}, "equal"),
+	)
+
+	// Before liquidgo v5.14.8, a when ignored every value after a second one
+	// in quotes, so "help" matched none of these (issue #1811).
+	DescribeTable("a when matches each of its values",
+		func(when string) {
+			for _, kind := range []string{"docs", "guide", "help"} {
+				Expect(render(`{% case kind %}{% when `+when+` %}book{% else %}other{% endcase %}`,
+					map[string]interface{}{"kind": kind})).To(Equal("book"), "kind is %q", kind)
+			}
+			Expect(render(`{% case kind %}{% when `+when+` %}book{% else %}other{% endcase %}`,
+				map[string]interface{}{"kind": "blog"})).To(Equal("other"))
+		},
+		Entry("separated by commas", `"docs", "guide", "help"`),
+		Entry("separated by or", `"docs" or "guide" or "help"`),
+		Entry("over several lines", "\"docs\",\n\"guide\",\n\"help\""),
 	)
 
 	// ── A for loop costs in step with its output ────────────────────

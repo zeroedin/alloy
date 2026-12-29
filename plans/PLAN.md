@@ -2463,9 +2463,9 @@ Go `html/template` support is removed. This is a wholesale removal: no compatibi
 
 Tests: `internal/pipeline/liquid_only_test.go`, `internal/template/output_safety_test.go`, the "`{{% %}}` has no special meaning" context in `internal/content/markdown_test.go`, and the `.liquid`-only hook tests under `DiscoverRenderHooks` in `internal/template/liquid_test.go`.
 
-### Liquid library: liquidgo v5 (issue #1363)
+### Liquid library: liquidgo v5 (issues #1363 and #1811)
 
-Alloy uses liquidgo v5 (`github.com/Notifuse/liquidgo/v5`, v5.14.5 or later), which ports Shopify Liquid 5.14. It comes through the `zeroedin/liquidgo` fork, which carries one patch: an `{% assign %}` doesn't score its value when no assign limit is set.
+Alloy uses liquidgo v5 (`github.com/Notifuse/liquidgo/v5`, v5.14.8 or later), which ports Shopify Liquid 5.14. It uses upstream's own module, with no `replace` in `go.mod`, and has its own `assign` tag.
 
 1. **Strict parsing.** Templates are parsed in the library's strict mode. Markup that doesn't parse, such as `{{ | broken_syntax }}`, fails the build, as it did before. The library's default mode (lax) would render it as nothing.
 2. **Results follow Shopify's Liquid**, as the library ports it. These results changed from the old fork, and all are corrections:
@@ -2477,6 +2477,7 @@ Alloy uses liquidgo v5 (`github.com/Notifuse/liquidgo/v5`, v5.14.5 or later), wh
    - `contains` on a list compares whole elements
    - `.size` on an object with no `size` key gives its number of keys
    - `case` renders every `when` that matches
+   - a `when` matches each of its values, however many: `{% when "docs", "guide", "help" %}`. Before v5.14.8, the values after a second one in quotes were ignored (issue #1811)
    - `date` follows Ruby's `strftime`
    - a tag or an output can span several lines
 3. **A `for` loop costs in step with its output.** The library writes output to a buffer. The old fork joined it with `+=`, which copied everything written so far on every addition.
@@ -2487,9 +2488,22 @@ Alloy uses liquidgo v5 (`github.com/Notifuse/liquidgo/v5`, v5.14.5 or later), wh
    - Alloy's own filters still take the place of the library's where both define one.
    - `{% include %}` and `{% render %}` still read partials from the layouts directory.
 
-Why keep a fork: without the assign patch, a layout that assigns a large value (`{% assign posts = collections.blog %}`) is about three times slower. Upstream counts the score on purpose, as Ruby does, so the patch can't simply go upstream.
+**Alloy's own `assign` tag (issue #1811).** liquidgo's `{% assign %}` walks the whole value to score it, as Ruby's does, with or without a limit. Alloy sets no limit and never reads the score, and a layout that assigns a collection would walk every page of it for every page of the site.
 
-Measured with a throwaway port, on 1,000-page test sites with the #1360 fix applied. Times are for a title edit, which re-renders every page (rough numbers):
+- The tag parses with liquidgo's `tags.NewAssignTag` and sets the same variable in the same scope. It only leaves out the score.
+- It's in every environment Alloy builds: the engine's, which partials use too, and the one behind `RenderTemplate`.
+- In everything else it's liquidgo's `assign`: the same values, the same scope, the same errors, and a block with nothing but an `assign` still writes nothing.
+
+**Why not a fork.** Before #1811 the library came through a `replace` to `zeroedin/liquidgo`, whose one change was to skip the score. That had two costs:
+
+- `go install github.com/zeroedin/alloy@latest` refuses a module with a `replace` (issue #1804). `go.mod` must have no `replace` and no `exclude`.
+- `govulncheck` looks up a replaced module by the replacement's path, so an advisory for `github.com/Notifuse/liquidgo` would not have been reported. A fork with its own module path has the same gap.
+
+The version doesn't change by itself: `go.mod` names it, and `go.sum` holds its checksum. **To update it**, read the library's changes from the old version to the new one as text before running any of it, then run the whole suite. The specs in `assign_tag_test.go` compare Alloy's tag with the library's own, so they fail when an update changes what `assign` does.
+
+Measured on a generated 1,002-page site whose layout assigns `collections.blog` and a sorted `site.pages`, median of 5 builds: 1.2s with the fork, 5.5s with upstream's own tag, 1.2s with upstream and Alloy's tag. The output was identical in all three.
+
+For the move to v5 (issue #1363), measured with a throwaway port, on 1,000-page test sites with the #1360 fix applied. Times are for a title edit, which re-renders every page (rough numbers):
 
 | Site | Old fork | liquidgo v5 |
 |---|---|---|
@@ -2499,7 +2513,7 @@ Measured with a throwaway port, on 1,000-page test sites with the #1360 fix appl
 
 With that port Alloy's whole test suite passed, and Alloy's docs site came out identical, all 61 files.
 
-Tests: `internal/template/liquidgo_v5_test.go`.
+Tests: `internal/template/liquidgo_v5_test.go`, `internal/template/assign_tag_test.go` and `test/integration/go_install_test.go`.
 
 ### Layout Lookup Order
 
@@ -5074,7 +5088,7 @@ After each phase, verify by:
 
 | Dependency | Purpose | License |
 |---|---|---|
-| `github.com/Notifuse/liquidgo/v5` (through the `zeroedin/liquidgo` fork) | Liquid template engine | MIT |
+| `github.com/Notifuse/liquidgo/v5` | Liquid template engine | MIT |
 | `github.com/yuin/goldmark` | Markdown → HTML | MIT |
 | `github.com/fsnotify/fsnotify` | File watching (dev server) | BSD-3 |
 | `github.com/spf13/cobra` | CLI framework | Apache-2.0 |
