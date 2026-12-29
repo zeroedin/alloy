@@ -542,10 +542,18 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		return !ok || owner != p.RelPath
 	}
 	pagesToRender = nil
+	moved := make(map[string]bool) // by source path, which paginated pages share
 	for _, p := range allPages {
-		if renderRelPaths[p.RelPath] || isAtNewAddress(p) {
-			pagesToRender = append(pagesToRender, p)
+		if !renderRelPaths[p.RelPath] {
+			if !isAtNewAddress(p) {
+				continue
+			}
+			if discoveredPaths[p.RelPath] && !moved[p.RelPath] {
+				moved[p.RelPath] = true
+				skipped--
+			}
 		}
+		pagesToRender = append(pagesToRender, p)
 	}
 
 	templateData := ps.TemplateData
@@ -947,32 +955,8 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		buildCache.SetTaxonomyOutputs(taxOutputs)
 	}
 
-	dirCache := output.NewDirectoryCache()
-	for _, page := range pagesToRender {
-		if !output.ShouldWrite(page.URL) {
-			page.ReleaseRenderedBody()
-			continue
-		}
-		outPath := output.ComputeOutputPath(page.URL)
-		if err := output.WriteFileCached(outputDir, outPath, page.RenderedBody, dirCache); err != nil {
-			return nil, fmt.Errorf("writing output %s: %w", outPath, err)
-		}
-		for format, fmtBody := range page.FormatBodies {
-			fmtPath := formatOutputPath(outPath, format)
-			if err := output.WriteFileCached(outputDir, fmtPath, fmtBody, dirCache); err != nil {
-				return nil, fmt.Errorf("writing %s output %s: %w", format, fmtPath, err)
-			}
-		}
-		aliases, aliasErr := permalink.ResolveAliases(page)
-		if aliasErr != nil {
-			return nil, fmt.Errorf("resolving aliases for %s: %w", page.RelPath, aliasErr)
-		}
-		if len(aliases) > 0 {
-			if err := output.WriteAliasesCached(outputDir, aliases, page.RenderedBody, dirCache); err != nil {
-				return nil, fmt.Errorf("writing aliases for %s: %w", page.RelPath, err)
-			}
-		}
-		page.ReleaseRenderedBody()
+	if err := writePages(outputDir, pagesToRender); err != nil {
+		return nil, &OutputError{err}
 	}
 
 	// Populate cache hashes and template tracking for rendered pages. A
@@ -1164,6 +1148,46 @@ func pageClaims(page *content.Page) []validation.OutputPathEntry {
 		})
 	}
 	return claims
+}
+
+// OutputError is an error that BuildIncremental met while it wrote pages. Files
+// are deleted by then, and some pages are written, so the previous cache doesn't
+// describe the output any more: the next rebuild has to be a full one.
+type OutputError struct{ Err error }
+
+func (e *OutputError) Error() string { return e.Err.Error() }
+func (e *OutputError) Unwrap() error { return e.Err }
+
+// writePages writes each page to outputDir, with its formats and aliases.
+func writePages(outputDir string, pages []*content.Page) error {
+	dirCache := output.NewDirectoryCache()
+	for _, page := range pages {
+		if !output.ShouldWrite(page.URL) {
+			page.ReleaseRenderedBody()
+			continue
+		}
+		outPath := output.ComputeOutputPath(page.URL)
+		if err := output.WriteFileCached(outputDir, outPath, page.RenderedBody, dirCache); err != nil {
+			return fmt.Errorf("writing output %s: %w", outPath, err)
+		}
+		for format, fmtBody := range page.FormatBodies {
+			fmtPath := formatOutputPath(outPath, format)
+			if err := output.WriteFileCached(outputDir, fmtPath, fmtBody, dirCache); err != nil {
+				return fmt.Errorf("writing %s output %s: %w", format, fmtPath, err)
+			}
+		}
+		aliases, aliasErr := permalink.ResolveAliases(page)
+		if aliasErr != nil {
+			return fmt.Errorf("resolving aliases for %s: %w", page.RelPath, aliasErr)
+		}
+		if len(aliases) > 0 {
+			if err := output.WriteAliasesCached(outputDir, aliases, page.RenderedBody, dirCache); err != nil {
+				return fmt.Errorf("writing aliases for %s: %w", page.RelPath, err)
+			}
+		}
+		page.ReleaseRenderedBody()
+	}
+	return nil
 }
 
 // pageOutputPaths returns the output paths that pages claim, each with the
