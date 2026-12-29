@@ -57,6 +57,22 @@ var _ = Describe("Alloy runs on liquidgo v5 (issue #1363)", func() {
 			map[string]interface{}{"n": float64(100)}, "equal"),
 	)
 
+	// Before liquidgo v5.14.8, a when ignored every value after a second one
+	// in quotes, so "help" matched none of these (issue #1811).
+	DescribeTable("a when matches each of its values",
+		func(when string) {
+			for _, kind := range []string{"docs", "guide", "help"} {
+				Expect(render(`{% case kind %}{% when `+when+` %}book{% else %}other{% endcase %}`,
+					map[string]interface{}{"kind": kind})).To(Equal("book"), "kind is %q", kind)
+			}
+			Expect(render(`{% case kind %}{% when `+when+` %}book{% else %}other{% endcase %}`,
+				map[string]interface{}{"kind": "blog"})).To(Equal("other"))
+		},
+		Entry("separated by commas", `"docs", "guide", "help"`),
+		Entry("separated by or", `"docs" or "guide" or "help"`),
+		Entry("over several lines", "\"docs\",\n\"guide\",\n\"help\""),
+	)
+
 	// ── A for loop costs in step with its output ────────────────────
 	// The old library joined output with +=, which copies everything
 	// written so far on every addition. A loop four times as long then

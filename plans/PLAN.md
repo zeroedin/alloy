@@ -2475,6 +2475,7 @@ Alloy uses liquidgo v5 (`github.com/Notifuse/liquidgo/v5`, v5.14.8 or later), wh
    - `contains` on a list compares whole elements
    - `.size` on an object with no `size` key gives its number of keys
    - `case` renders every `when` that matches
+   - a `when` matches each of its values, however many: `{% when "docs", "guide", "help" %}`. Before v5.14.8, the values after a second one in quotes were ignored (issue #1811)
    - `date` follows Ruby's `strftime`
    - a tag or an output can span several lines
 3. **A `for` loop costs in step with its output.** The library writes output to a buffer. The old fork joined it with `+=`, which copied everything written so far on every addition.
