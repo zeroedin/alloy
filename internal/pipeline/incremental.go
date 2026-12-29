@@ -80,23 +80,11 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 
 	var allPages []*content.Page
-	var incrementalPassthroughs []string
-	var fsMode bool
+	var incrementalPassthroughs []static.PlannedCopy
+	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
+	fsMode := contentMap == nil // the content is that of the project directory
 
-	if contentMap == nil {
-		// Filesystem mode: discover content from the real project directory
-		fsMode = true
-		contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
-		var err error
-		// Colocated files are discovered here, not just pages: an incremental
-		// rebuild must re-check the claims it changes (PLAN.md §Pre-Build
-		// Validation, dev mode), and a colocated file claiming a page's output
-		// path is the case that silently loses a page (issue #1238).
-		allPages, incrementalPassthroughs, err = content.DiscoverWithPassthrough(contentDir, cfg.Content.Formats)
-		if err != nil {
-			return nil, fmt.Errorf("content discovery: %w", err)
-		}
-	} else {
+	if !fsMode {
 		// Test mode: create temp directory with content files
 		tmpDir, err := os.MkdirTemp("", "alloy-incremental-*")
 		if err != nil {
@@ -114,12 +102,33 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 			}
 		}
 
-		contentDir := filepath.Join(tmpDir, "content")
-		allPages, err = content.DiscoverWithFormats(contentDir, cfg.Content.Formats)
+		contentDir = filepath.Join(tmpDir, "content")
+	}
+
+	// The site is built by language, as in Build (issue #1823). Which pages to
+	// render is decided for the whole site, so batches goes with allPages.
+	siteLangs, err := i18n.SiteLanguages(cfg, contentDir)
+	if err != nil {
+		return nil, err
+	}
+	langCodes := languageCodes(siteLangs)
+	var batches []*siteBatch
+	for _, batch := range newSiteBatches(siteLangs) {
+		files, err := batch.discover(contentDir, cfg.Content.Formats)
 		if err != nil {
+			if batch.lang != nil && errors.Is(err, fs.ErrNotExist) {
+				continue // a language without a folder
+			}
 			return nil, fmt.Errorf("content discovery: %w", err)
 		}
+		// Colocated files are discovered here, not just pages: an incremental
+		// rebuild must re-check the claims it changes (PLAN.md §Pre-Build
+		// Validation, dev mode), and a colocated file claiming a page's output
+		// path is the case that silently loses a page (issue #1238).
+		incrementalPassthroughs = append(incrementalPassthroughs, files...)
+		batches = append(batches, batch)
 	}
+	allPages = allBatchPages(batches)
 
 	// Front matter hashes of every discovered page, taken before lifecycle
 	// filtering and pagination change the page list (issue #1320).
@@ -298,7 +307,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	lifecycleNow := sitetime.Now()
 	listsStale := false
 	if fsMode && previousCache != nil &&
-		(listInputsChanged(previousCache, frontMatterHashes) ||
+		(len(changedFrontMatter(previousCache, frontMatterHashes)) > 0 ||
 			(hasContentHooks(ps.Hooks) &&
 				contentChanged(previousCache, content.FilterByLifecycle(allPages, lifecycleNow, cfg.IncludeDrafts)))) &&
 		(len(cfg.Collections) > 0 || len(cfg.Taxonomies) > 0 ||
@@ -409,13 +418,16 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 
 	// The output paths of the drafts that alloy dev --no-drafts leaves out
 	// (issue #1561).
-	var drafts map[string]bool
-	if !cfg.IncludeDrafts {
-		drafts = draftOutputs(allPages, ps, layoutsDir, permalinkCfg, func(page *content.Page) (string, error) {
-			return resolvePagePermalink(page, ps, plRenderer)
-		})
+	drafts := make(map[string]bool)
+	for _, batch := range batches {
+		if !cfg.IncludeDrafts {
+			maps.Copy(drafts, draftOutputs(batch.pages, ps, layoutsDir, permalinkCfg, func(page *content.Page) (string, error) {
+				return batch.pageURL(page, ps, plRenderer)
+			}))
+		}
+		batch.pages = content.FilterByLifecycle(batch.pages, lifecycleNow, cfg.IncludeDrafts)
 	}
-	allPages = content.FilterByLifecycle(allPages, lifecycleNow, cfg.IncludeDrafts)
+	allPages = allBatchPages(batches)
 
 	// Re-filter pagesToRender against lifecycle-filtered allPages
 	filtered := make(map[*content.Page]bool, len(allPages))
@@ -430,32 +442,23 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	}
 	pagesToRender = filteredToRender
 
-	for _, page := range allPages {
-		url, err := resolvePagePermalink(page, ps, plRenderer)
-		if err != nil {
-			return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
-		}
-		page.URL = url
-	}
-
-	// Save discovered page RelPaths before onPagesReady can inject virtual
-	// pages. Used after applyBatchContext to identify which pages are virtual.
+	// Discovered page RelPaths, before onPagesReady can inject virtual pages.
+	// Used below to identify which pages are virtual.
 	discoveredPaths := make(map[string]bool, len(allPages))
-	for _, p := range allPages {
-		discoveredPaths[p.RelPath] = true
+	for _, batch := range batches {
+		for _, page := range batch.pages {
+			url, err := batch.pageURL(page, ps, plRenderer)
+			if err != nil {
+				return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
+			}
+			page.URL = url
+			discoveredPaths[page.RelPath] = true
+		}
+		if err := batch.prepare(cfg, ps, permalinkCfg); err != nil {
+			return nil, err
+		}
 	}
-
-	allPages, bc, err := applyBatchContext(allPages, cfg, ps, permalinkCfg)
-	if err != nil {
-		return nil, err
-	}
-	// Taxonomies per language, as Build groups them (issue #1320). They
-	// come from the same pages as bc.Taxonomies, before pagination.
-	siteLangs, err := i18n.SiteLanguages(cfg, resolveDir(cfg.ProjectRoot, cfg.Structure.Content))
-	if err != nil {
-		return nil, err
-	}
-	langTaxonomies := taxonomiesByLanguage(cfg, siteLangs, allPages, bc.Taxonomies)
+	allPages = allBatchPages(batches)
 
 	// Track which RelPaths need rendering before pagination expands them
 	renderRelPaths := make(map[string]bool, len(pagesToRender))
@@ -513,6 +516,51 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
+	// A page that has no file at its address yet, or another page's, is
+	// rendered too, whatever changed: one that was deleted and is back with the
+	// same text, or one from a plugin that moved (issue #1824).
+	isAtNewAddress := func(p *content.Page) bool {
+		if !fsMode || loadFailed || previousCache == nil || previousCache.PageOutputs() == nil || !output.ShouldWrite(p.URL) {
+			return false
+		}
+		owner, ok := previousCache.PageOutputs()[output.ComputeOutputPath(p.URL)]
+		return !ok || owner != p.RelPath
+	}
+
+	// A page's translations can show its title and link to its address. So
+	// they're rendered with it when its front matter or its folder's data
+	// changes, and when it comes or goes, but not for new text (issue #1823).
+	// A plugin's page can have new front matter each time it's rendered.
+	if fsMode && previousCache != nil && len(siteLangs) > 1 {
+		isLang := make(map[string]bool, len(langCodes))
+		for _, code := range langCodes {
+			isLang[code] = true
+		}
+		changed := make(map[string]bool)
+		for _, relPath := range changedFrontMatter(previousCache, frontMatterHashes) {
+			changed[i18n.TranslationPath(relPath, isLang)] = true
+		}
+		gone := maps.Clone(previousVirtualSet)
+		folders := changedCascadeDirs(cfg, changedFiles)
+		for _, p := range allPages {
+			delete(gone, p.RelPath)
+			if isUnderDirs(p, folders) || isAtNewAddress(p) || (!discoveredPaths[p.RelPath] && renderRelPaths[p.RelPath]) {
+				changed[i18n.TranslationPath(p.RelPath, isLang)] = true
+			}
+		}
+		for relPath := range gone {
+			changed[i18n.TranslationPath(relPath, isLang)] = true
+		}
+		for _, p := range allPages {
+			if changed[i18n.TranslationPath(p.RelPath, isLang)] && !renderRelPaths[p.RelPath] {
+				renderRelPaths[p.RelPath] = true
+				if discoveredPaths[p.RelPath] {
+					skipped--
+				}
+			}
+		}
+	}
+
 	// Capture content hashes before pagination — virtual pages have nil
 	// Content, so the cache must use the original discovered page's bytes.
 	prePageContentHash := make(map[string]string, len(allPages))
@@ -522,30 +570,23 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 
-	allPages, err = processPagination(allPages, cfg, ps.SiteData, bc.Collections, ps.Engine, "")
-	if err != nil {
-		return nil, err
+	for _, batch := range batches {
+		if err := batch.paginate(cfg, ps); err != nil {
+			return nil, err
+		}
 	}
-	// The paginated pages' items before the hooks copy them (issue #1385).
-	paged := collectionPagination(allPages)
+	allPages = allBatchPages(batches)
 
 	// Rebuild pagesToRender from post-pagination allPages so virtual pages
 	// generated from a changed source page are included.
-	// So is a page that has no file at its address yet, or another page's,
-	// whatever changed: one that was deleted and is back with the same text, or
-	// one from a plugin that moved (issue #1824).
-	isAtNewAddress := func(p *content.Page) bool {
-		if !fsMode || loadFailed || previousCache == nil || previousCache.PageOutputs() == nil || !output.ShouldWrite(p.URL) {
-			return false
-		}
-		owner, ok := previousCache.PageOutputs()[output.ComputeOutputPath(p.URL)]
-		return !ok || owner != p.RelPath
-	}
 	pagesToRender = nil
-	for _, p := range allPages {
-		if renderRelPaths[p.RelPath] || isAtNewAddress(p) {
-			pagesToRender = append(pagesToRender, p)
+	for _, batch := range batches {
+		for _, p := range batch.pages {
+			if renderRelPaths[p.RelPath] || isAtNewAddress(p) {
+				batch.toRender = append(batch.toRender, p)
+			}
 		}
+		pagesToRender = append(pagesToRender, batch.toRender...)
 	}
 
 	templateData := ps.TemplateData
@@ -553,30 +594,37 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		templateData = ps.SiteData
 	}
 	templateUsage := make(map[string][]string)
-	rc := &RenderContext{
-		Cfg:            cfg,
-		SiteData:       templateData,
-		CollectionsCtx: bc.Collections,
-		TaxonomiesCtx:  bc.TaxonomiesCtx,
-		Pages:          allPages,
-		Engine:         ps.Engine,
-		TemplateUsage:  templateUsage,
-		LayoutCache:    make(map[string]tmpl.Template),
-		PermalinkCfg:   permalinkCfg,
-		Registry:       ps.Registry,
-		State:          ps,
-		SitePages:      tmpl.NewSitePages(),
+	siteContext := RenderContext{
+		Cfg:           cfg,
+		SiteData:      templateData,
+		LangContexts:  siteLangs,
+		Pages:         allPages,
+		Engine:        ps.Engine,
+		TemplateUsage: templateUsage,
+		LayoutCache:   make(map[string]tmpl.Template),
+		PermalinkCfg:  permalinkCfg,
+		Registry:      ps.Registry,
+		State:         ps,
+		SitePages:     tmpl.NewSitePages(),
 	}
-	rendered, renderErr := renderPages(pagesToRender, rc, nil)
-	if renderErr != nil {
-		return nil, renderErr
+	var rendered []string
+	for _, batch := range batches {
+		rc := batch.renderContext(siteContext)
+		batchRendered, err := renderPages(batch.toRender, rc, nil)
+		if err != nil {
+			return nil, err
+		}
+		rendered = append(rendered, batchRendered...)
+		siteContext.Goldmark = rc.Goldmark // one for all batches, as in Build
 	}
 	// onContentLoaded gets every page's rendered body, as in a full build
 	// (issue #1377), so render the bodies of the other pages too. They don't
 	// count as rendered: only pagesToRender go on to their layout.
 	if ps.Hooks != nil && ps.Hooks.HasHooks(plugin.OnContentLoaded) {
-		if _, err := renderPages(pagesNotIn(allPages, pagesToRender), rc, nil); err != nil {
-			return nil, err
+		for _, batch := range batches {
+			if _, err := renderPages(pagesNotIn(batch.pages, batch.toRender), batch.renderContext(siteContext), nil); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -677,6 +725,13 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		if len(ps.Hooks.Warnings()) > warningsBefore {
 			hooksFailed = true
 		}
+	}
+	if len(langCodes) > 1 {
+		if err := i18n.LinkTranslations(allPages, langCodes); err != nil {
+			log.Printf("warning: translation linking: %v", err)
+		}
+	}
+	if ps.Hooks != nil {
 		if err := fireContentTransformedHooks(pagesToRender, ps.Hooks, buildCache); err != nil {
 			log.Printf("warning: plugin hook onContentTransformed: %v", err)
 		}
@@ -685,53 +740,53 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 
 	// The lists of pages were built before the hooks above: show what they
 	// added (issue #1385).
-	refreshListMaps(bc.listMaps, paged)
+	for _, batch := range batches {
+		refreshListMaps(batch.listMaps, batch.paged)
+	}
 
 	// Pass 2: layout resolution + rendering (issue #628). A new site.pages
 	// list for this pass: the hooks above may have changed pages
 	// (issue #1360).
-	rc.SitePages = tmpl.NewSitePages()
-	for _, page := range pagesToRender {
-		layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg)
-		if err != nil {
-			// A layout the page names (front matter or _data.yaml cascade)
-			// that doesn't exist fails the build (issue #1296).
-			if namesLayout(page) {
-				return nil, pageError(page, err)
-			}
-			continue
-		}
-		if layoutPath == "" {
-			continue
-		}
-		if err := renderPageThroughLayouts(page, layoutPath, layoutsDir, rc); err != nil {
-			return nil, err
-		}
-		if err := renderPageFormats(page, layoutsDir, rc); err != nil {
-			return nil, err
-		}
-	}
-
+	siteContext.SitePages = tmpl.NewSitePages()
 	// Regenerate the taxonomy pages when list pages are stale (issue #1320),
 	// or when every page re-renders (cascade recovery, no cache), as Build does
-	// after rendering: per language, with that language's URL prefix. They
-	// are written with the other pages.
+	// after rendering. They are written with the other pages.
 	// With no previous cache every page renders, so the taxonomy pages are
 	// generated too, as in a full build.
 	noCache := fsMode && previousCache == nil
+	taxonomiesRegenerated := (listsStale || cascadeRecovered || noCache) && cfg.Taxonomies != nil && ps.Engine != nil
 	var regeneratedTaxonomies []*content.Page
-	taxonomiesRegenerated := false
-	if (listsStale || cascadeRecovered || noCache) && bc.Taxonomies != nil && ps.Engine != nil {
-		taxonomiesRegenerated = true
-		for _, lt := range langTaxonomies {
-			taxPages, err := generateTaxonomyPages(lt.taxonomies, layoutsDir, rc, lt.ctx)
+	for _, batch := range batches {
+		rc := batch.renderContext(siteContext)
+		for _, page := range batch.toRender {
+			layoutPath, err := tmpl.ResolveLayout(page, layoutsDir, permalinkCfg)
+			if err != nil {
+				// A layout the page names (front matter or _data.yaml cascade)
+				// that doesn't exist fails the build (issue #1296).
+				if namesLayout(page) {
+					return nil, pageError(page, err)
+				}
+				continue
+			}
+			if layoutPath == "" {
+				continue
+			}
+			if err := renderPageThroughLayouts(page, layoutPath, layoutsDir, rc); err != nil {
+				return nil, err
+			}
+			if err := renderPageFormats(page, layoutsDir, rc); err != nil {
+				return nil, err
+			}
+		}
+		if taxonomiesRegenerated {
+			taxPages, err := generateTaxonomyPages(batch.Taxonomies, layoutsDir, rc, batch.lang)
 			if err != nil {
 				return nil, err
 			}
 			regeneratedTaxonomies = append(regeneratedTaxonomies, taxPages...)
 		}
-		pagesToRender = append(pagesToRender, regeneratedTaxonomies...)
 	}
+	pagesToRender = append(pagesToRender, regeneratedTaxonomies...)
 
 	// Dispatch onPageRendered, onFormatRendered, and single-format writeback.
 	// Incremental builds log warnings instead of returning fatal errors.
@@ -769,6 +824,10 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	ssrPagesRendered := 0
 
 	if cfg.SSR != nil && !options.SkipSSR {
+		contextOf := func(p *content.Page) *RenderContext {
+			i := slices.IndexFunc(batches, func(b *siteBatch) bool { return slices.Contains(b.pages, p) })
+			return batches[i].renderContext(siteContext)
+		}
 		// Collect pages needing SSR: rebuilt pages with custom elements.
 		// Scan raw content (not rendered) since goldmark may strip raw HTML.
 		contentPrefix := cfg.Structure.Content
@@ -821,7 +880,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 									if html := renderedContent[pKey]; html != "" {
 										ssrHTML[pKey] = html
 									} else {
-										onDemand, renderErr := renderPages([]*content.Page{p}, rc, nil)
+										onDemand, renderErr := renderPages([]*content.Page{p}, contextOf(p), nil)
 										if renderErr == nil && len(onDemand) > 0 && len(p.RenderedBody) > 0 {
 											ssrHTML[pKey] = p.HTML()
 										}
@@ -853,7 +912,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 										if html := renderedContent[pKey]; html != "" {
 											ssrHTML[pKey] = html
 										} else {
-											onDemand, renderErr := renderPages([]*content.Page{p}, rc, nil)
+											onDemand, renderErr := renderPages([]*content.Page{p}, contextOf(p), nil)
 											if renderErr == nil && len(onDemand) > 0 && len(p.RenderedBody) > 0 {
 												ssrHTML[pKey] = p.HTML()
 											}
@@ -903,8 +962,8 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	claimEntries, claimOrigins, claimErr := incrementalClaims(cfg, allPages, incrementalPassthroughs)
 	// Taxonomy pages claim their paths too, as in Build: a content page on a
 	// term's URL is a conflict, whether or not this rebuild wrote the term.
-	for _, lt := range langTaxonomies {
-		claimEntries = append(claimEntries, taxonomyClaims(cfg, lt.taxonomies, lt.urlPrefix)...)
+	for _, batch := range batches {
+		claimEntries = append(claimEntries, taxonomyClaims(cfg, batch.Taxonomies, batch.urlPrefix())...)
 	}
 	// So do the paths that plugins added in the last full build: a rebuild
 	// doesn't run onBeforeValidation (issue #1561).
@@ -1022,10 +1081,10 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	var manifest []manifestPage
 	var broken []builderr.Warning
 	if fsMode {
-		manifest = manifestPages(cfg, allPages, languageCodes(siteLangs), layoutsDir, permalinkCfg)
-		if bc.Taxonomies != nil && ps.Engine != nil {
-			for _, lt := range langTaxonomies {
-				taxPages := taxonomyManifestPages(cfg, lt.taxonomies, lt.ctx, layoutsDir)
+		manifest = manifestPages(cfg, allPages, langCodes, layoutsDir, permalinkCfg)
+		if ps.Engine != nil {
+			for _, batch := range batches {
+				taxPages := taxonomyManifestPages(cfg, batch.Taxonomies, batch.lang, layoutsDir)
 				manifest = append(manifest, writtenPages(taxPages, buildCache.TaxonomyOutputs())...)
 			}
 		}
@@ -1097,7 +1156,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 // watcher does), so the claim set it hands back has to describe the whole
 // output directory for the watcher's own checks to stay accurate. With an error,
 // it returns the claims of the pages alone.
-func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthroughs []string) ([]validation.OutputPathEntry, map[string]string, error) {
+func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthroughs []static.PlannedCopy) ([]validation.OutputPathEntry, map[string]string, error) {
 	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
 	contentLabel := validation.SourceDirLabel(cfg.ProjectRoot, contentDir)
 	pageSource := func(page *content.Page, suffix string) string {
@@ -1128,7 +1187,7 @@ func incrementalClaims(cfg *config.Config, pages []*content.Page, contentPassthr
 		ContentDir:          contentDir,
 		Passthrough:         cfg.Passthrough,
 		ManagedDirs:         static.ManagedDirs(cfg),
-		ContentPassthroughs: planContentFiles(contentDir, "", contentPassthroughs),
+		ContentPassthroughs: contentPassthroughs,
 	})
 	if err != nil {
 		return entries, nil, fmt.Errorf("collecting output paths: %w", err)
@@ -1267,17 +1326,21 @@ func addPagesUnderDirs(pagesToRender, allPages []*content.Page, dirs []string) (
 		if queued[page] {
 			continue
 		}
-		rel := filepath.ToSlash(page.RelPath)
-		for _, dir := range dirs {
-			if dir == "." || strings.HasPrefix(rel, dir+"/") {
-				pagesToRender = append(pagesToRender, page)
-				queued[page] = true
-				added++
-				break
-			}
+		if isUnderDirs(page, dirs) {
+			pagesToRender = append(pagesToRender, page)
+			queued[page] = true
+			added++
 		}
 	}
 	return pagesToRender, added
+}
+
+// isUnderDirs reports whether page sits in one of dirs or below it.
+func isUnderDirs(page *content.Page, dirs []string) bool {
+	rel := filepath.ToSlash(page.RelPath)
+	return slices.ContainsFunc(dirs, func(dir string) bool {
+		return dir == "." || strings.HasPrefix(rel, dir+"/")
+	})
 }
 
 // frontMatterHash hashes a discovered page's front matter block: the source
@@ -1291,23 +1354,23 @@ func frontMatterHash(page *content.Page) string {
 	return cache.HashContent(raw)
 }
 
-// listInputsChanged reports whether what a list page reads has changed since
-// the previous build (issue #1320): a page's front matter differs, a page has
-// no recorded hash (it is new, or the cache predates front matter hashes), or
-// a page with a recorded hash is gone.
-func listInputsChanged(previous *cache.Cache, current map[string]string) bool {
+// changedFrontMatter returns the source path of each page whose front matter
+// differs from the previous build, or that has no recorded hash (it is new, or
+// the cache predates front matter hashes), or that had one and is gone.
+func changedFrontMatter(previous *cache.Cache, current map[string]string) []string {
+	var changed []string
 	for relPath, h := range current {
 		prev, ok := previous.FrontMatterHash(relPath)
 		if !ok || prev != h {
-			return true
+			changed = append(changed, relPath)
 		}
 	}
 	for _, relPath := range previous.FrontMatterHashPaths() {
 		if _, ok := current[relPath]; !ok {
-			return true
+			changed = append(changed, relPath)
 		}
 	}
-	return false
+	return changed
 }
 
 // hasContentHooks reports whether hooks has an onContentLoaded or
@@ -1327,50 +1390,6 @@ func contentChanged(previous *cache.Cache, pages []*content.Page) bool {
 		}
 	}
 	return false
-}
-
-// languageTaxonomies is one language's taxonomies, with the context and URL
-// prefix Build uses for them.
-type languageTaxonomies struct {
-	ctx        *i18n.LanguageContext
-	urlPrefix  string
-	taxonomies map[string]*collection.TaxonomyCollection
-}
-
-// taxonomiesByLanguage splits the taxonomies by language, as Build's
-// per-language batches do (issue #1320): one batch per language whose content
-// directory exists. With no langs, from siteLanguages, it keeps the combined
-// set, with no language context, as Build does.
-func taxonomiesByLanguage(cfg *config.Config, langs []i18n.LanguageContext, pages []*content.Page, combined map[string]*collection.TaxonomyCollection) []languageTaxonomies {
-	if combined == nil {
-		return nil
-	}
-	if langs == nil {
-		return []languageTaxonomies{{taxonomies: combined}}
-	}
-	contentDir := resolveDir(cfg.ProjectRoot, cfg.Structure.Content)
-	result := make([]languageTaxonomies, 0, len(langs))
-	for i := range langs {
-		lc := &langs[i]
-		// Build skips a language with no content directory, so it gets no
-		// taxonomy pages or claims. An existing empty directory still does.
-		if _, statErr := os.Stat(filepath.Join(contentDir, lc.Code)); errors.Is(statErr, fs.ErrNotExist) {
-			continue
-		}
-		prefix := lc.Code + "/"
-		var langPages []*content.Page
-		for _, p := range pages {
-			if strings.HasPrefix(p.RelPath, prefix) {
-				langPages = append(langPages, p)
-			}
-		}
-		result = append(result, languageTaxonomies{
-			ctx:        lc,
-			urlPrefix:  i18n.OutputPrefix(lc.Code, lc.Root),
-			taxonomies: collection.BuildTaxonomies(langPages, cfg.Taxonomies),
-		})
-	}
-	return result
 }
 
 // staleOutputs returns the output paths of the previous build that aren't in

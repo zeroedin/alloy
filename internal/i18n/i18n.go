@@ -107,7 +107,7 @@ func LinkTranslations(pages []*content.Page, languages []string) error {
 	}
 	groups := make(map[pageKey][]*content.Page)
 	for _, page := range pages {
-		key := pageKey{stripLangPrefix(page.RelPath, langSet), max(page.PageNumber, 1)}
+		key := pageKey{TranslationPath(page.RelPath, langSet), max(page.PageNumber, 1)}
 		groups[key] = append(groups[key], page)
 	}
 
@@ -159,9 +159,9 @@ func LanguageData(ctx LanguageContext) map[string]interface{} {
 	return data
 }
 
-// stripLangPrefix removes a leading language directory from a path if it matches
-// one of the declared languages. E.g. "fr/about.md" → "about.md".
-func stripLangPrefix(relPath string, langSet map[string]bool) string {
+// TranslationPath returns relPath without the language in front, if it's one of
+// langSet: "fr/about.md" → "about.md". A page and its translations share it.
+func TranslationPath(relPath string, langSet map[string]bool) string {
 	normalized := filepath.ToSlash(relPath)
 	parts := strings.SplitN(normalized, "/", 2)
 	if len(parts) == 2 && langSet[parts[0]] {

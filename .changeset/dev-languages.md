@@ -11,4 +11,4 @@ After an edit in `alloy dev`, a multi-language site is now what `alloy build` ma
 
 `page.lang` was also empty on every page that a rebuild rendered.
 
-On a site with `languages` in its config, every rebuild in `alloy dev` is now a full one. So after each edit, Alloy loads the plugins again and fetches every source without `cache` again. To keep a source from being fetched each time, give it a `cache` time. Changing only a static, asset or passthrough file still just copies it.
+As with one language, an edit renders only the pages that need it. A page's translations are rendered with it when its front matter or its folder's `_data.yaml` changes, and when you add or delete it, because they can show its title and link to it. After a change to its text only, they aren't.
