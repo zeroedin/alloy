@@ -27,6 +27,14 @@ Commit messages and PR titles follow [Conventional Commits](https://www.conventi
 - Never skip, disable or loosen a test to get a change through.
 - `go vet` and `gofmt` are clean before a push.
 
+## Rebuilds in `alloy dev`
+- SSR is usually a plugin: a Node plugin with an `onPageRendered` hook, as in
+  `docs/content/advanced/ssr.md`. It runs in `alloy dev` too, on every page that a rebuild
+  renders. `SkipSSR` only skips the experimental `ssr:` config.
+- So a full rebuild runs SSR on the whole site, which can take 16 seconds or more. Never make
+  an edit re-render every page without asking a maintainer first.
+- Measure a rebuild with a slow plugin on a large site, not only with small, plain pages.
+
 ## GitHub
 - Every bug fix and feature has an issue. Its PR says `Closes #N`.
 - A PR does one thing.
