@@ -2,7 +2,7 @@
 type: patch
 ---
 
-After an edit in `alloy dev`, a multi-language site is now what `alloy build` makes from the same files. Before, a rebuild ignored the languages. With `en` as the root language, `fr`, and `permalink: "/news/:slug/"` in each language's `blog/_data.yaml`:
+After an edit on a multi-language site, `alloy dev` now writes each page where `alloy build` does. Before, a rebuild ignored the languages. With `en` as the root language, `fr`, and `permalink: "/news/:slug/"` in each language's `blog/_data.yaml`:
 
 | Edited page | Before, written to | Now, written to |
 |---|---|---|
