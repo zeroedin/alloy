@@ -994,6 +994,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	if claimErr != nil {
 		claimEntries, pageClaims = nil, claimEntries
 	}
+	unwritten := unwrittenFormats(allPages, layoutsDir, permalinkCfg)
 	// A full build empties the output folder first. So delete what was there for
 	// a page that moved or is gone (issue #1824), and for a term that lost its
 	// last page (issue #1347), unless something claims the path now. It's done
@@ -1006,10 +1007,18 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		if claimErr != nil || loadFailed {
 			return stale
 		}
-		return RemoveStaleOutputs(outputDir, stale, claimEntries)
+		// A page still claims a format that it's no longer written in, such as
+		// after an edit to layout: false. That claim alone doesn't keep the file.
+		claimants := make(map[string]int, len(claimEntries))
+		for _, c := range claimEntries {
+			claimants[c.Path]++
+		}
+		return RemoveStaleOutputs(outputDir, stale, slices.DeleteFunc(slices.Clone(claimEntries), func(c validation.OutputPathEntry) bool {
+			return unwritten[c.Path] && claimants[c.Path] == 1
+		}))
 	}
 	if fsMode {
-		pageOutputs := pageOutputPaths(allPages)
+		pageOutputs := pageOutputPaths(allPages, layoutsDir, permalinkCfg)
 		if previousCache != nil {
 			stale := staleOutputs(slices.Sorted(maps.Keys(previousCache.PageOutputs())), slices.Collect(maps.Keys(pageOutputs)))
 			for _, p := range removeStale(stale) {
@@ -1087,7 +1096,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		previous, _, _ := buildCache.Links()
 		linked := linkedPages(manifest, read, previous)
 		addLinkedFrom(manifest, linked)
-		buildCache.SetLinks(linked, drafts, unwrittenFormats(allPages, layoutsDir, permalinkCfg))
+		buildCache.SetLinks(linked, drafts, unwritten)
 		if claimErr == nil { // or the site's output paths aren't known
 			broken = CheckLinks(cfg, buildCache, claimEntries)
 		}
@@ -1261,13 +1270,17 @@ func writePages(outputDir string, pages []*content.Page) error {
 	return nil
 }
 
-// pageOutputPaths returns the output paths that pages claim, each with the
-// source path of its page.
-func pageOutputPaths(pages []*content.Page) map[string]string {
+// pageOutputPaths returns the output paths that a build writes for pages, each
+// with the source path of its page. A page also claims formats that it isn't
+// written in, and a file at such a path isn't Alloy's.
+func pageOutputPaths(pages []*content.Page, layoutsDir string, permalinkCfg map[string]string) map[string]string {
 	paths := make(map[string]string, len(pages))
 	for _, page := range pages {
+		formats, written := otherFormats(page, layoutsDir, permalinkCfg)
 		for _, c := range pageClaims(page) {
-			paths[c.Path] = page.RelPath
+			if written || !slices.Contains(formats, c.Path) {
+				paths[c.Path] = page.RelPath
+			}
 		}
 	}
 	return paths
@@ -1446,8 +1459,9 @@ func staleOutputs(previous, current []string) []string {
 
 // RemoveStaleOutputs deletes each stale output path, and each folder that this
 // leaves empty (issues #1347, #1824). A path that something claims now is left
-// alone and forgotten: it's that claim's output. It returns the paths it
-// couldn't delete, to retry on a later rebuild.
+// alone and forgotten: it's that claim's output. docs//a.html and docs/a.html
+// are one path. It returns the paths it couldn't delete, to retry on a later
+// rebuild.
 func RemoveStaleOutputs(outputDir string, stale []string, claims []validation.OutputPathEntry) []string {
 	if len(stale) == 0 {
 		return nil
@@ -1455,11 +1469,13 @@ func RemoveStaleOutputs(outputDir string, stale []string, claims []validation.Ou
 	claimed := make(map[string]bool, len(claims))
 	anyCase := make(map[string]string, len(claims))
 	for _, c := range claims {
-		claimed[c.Path] = true
-		anyCase[strings.ToLower(c.Path)] = c.Path
+		claimPath := path.Clean(c.Path)
+		claimed[claimPath] = true
+		anyCase[strings.ToLower(claimPath)] = claimPath
 	}
 	var pending []string
 	for _, rel := range stale {
+		rel = path.Clean(rel)
 		if claimed[rel] {
 			continue
 		}
