@@ -996,7 +996,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		if claimErr != nil || loadFailed {
 			return stale
 		}
-		return removeStaleOutputs(outputDir, stale, claimEntries)
+		return RemoveStaleOutputs(outputDir, stale, claimEntries)
 	}
 	if fsMode {
 		pageOutputs := pageOutputPaths(allPages)
@@ -1434,11 +1434,11 @@ func staleOutputs(previous, current []string) []string {
 	return stale
 }
 
-// removeStaleOutputs deletes each stale output path, and each folder that this
+// RemoveStaleOutputs deletes each stale output path, and each folder that this
 // leaves empty (issues #1347, #1824). A path that something claims now is left
 // alone and forgotten: it's that claim's output. It returns the paths it
 // couldn't delete, to retry on a later rebuild.
-func removeStaleOutputs(outputDir string, stale []string, claims []validation.OutputPathEntry) []string {
+func RemoveStaleOutputs(outputDir string, stale []string, claims []validation.OutputPathEntry) []string {
 	if len(stale) == 0 {
 		return nil
 	}
@@ -1458,7 +1458,7 @@ func removeStaleOutputs(outputDir string, stale []string, claims []validation.Ou
 			continue
 		}
 		if err := os.Remove(filepath.Join(outputDir, filepath.FromSlash(rel))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("warning: removing %s, which no page has any more: %v", rel, err)
+			log.Printf("warning: removing %s, which isn't part of the site any more: %v", rel, err)
 			pending = append(pending, rel)
 			continue
 		}
