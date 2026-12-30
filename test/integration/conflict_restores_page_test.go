@@ -99,6 +99,6 @@ var _ = Describe("A page's address after a conflict (issue #1758)", func() {
 
 		pageA("")
 		Eventually(output, 10*time.Second, 100*time.Millisecond).WithArguments("b/index.html").Should(ContainSubstring("from page B"))
-		Expect(output("a/index.html")).To(ContainSubstring("from page A"))
+		Eventually(output, 10*time.Second, 100*time.Millisecond).WithArguments("a/index.html").Should(ContainSubstring("from page A"))
 	})
 })

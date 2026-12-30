@@ -11,6 +11,10 @@ import (
 	tmpl "github.com/zeroedin/alloy/internal/template"
 )
 
+// taxonomyPagesKey is what the taxonomy pages' layouts are recorded under, for
+// all taxonomies and languages. No page has such a source path.
+const taxonomyPagesKey = "(taxonomy pages)"
+
 // generateTaxonomyPages renders the pages of every taxonomy, in order of the
 // taxonomies' names. The sitemap keeps that order, and an error names the first
 // taxonomy that has it (issue #1814).
@@ -47,6 +51,7 @@ func generateTaxonomyPages(taxonomies map[string]*collection.TaxonomyCollection,
 		if err != nil {
 			return nil, fmt.Errorf("taxonomy %q layout: %w", taxName, err)
 		}
+		rc.trackLayout(taxonomyPagesKey, layoutPath)
 		tpl, err := parseLayout(layoutPath, rc.Engine, rc.LayoutCache)
 		if err != nil {
 			return nil, layoutError(&content.Page{}, layoutPath, fmt.Errorf("taxonomy %q layout: %w", taxName, err))

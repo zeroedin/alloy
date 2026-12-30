@@ -445,26 +445,12 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// LinkTranslations between passes (no-op for single batch).
 	// Pass 2 (steps 12-15): layout resolution + rendering per batch.
 
-	langContexts, err := siteLanguages(cfg, contentDir)
+	langContexts, err := i18n.SiteLanguages(cfg, contentDir)
 	if err != nil {
 		return nil, err
 	}
 	langCodes := languageCodes(langContexts)
-	multiLang := langContexts != nil
-	if !multiLang {
-		langContexts = []i18n.LanguageContext{{Code: cfg.Language, Root: true}}
-	}
-
-	type langBatch struct {
-		ctx           i18n.LanguageContext
-		pages         []*content.Page
-		collections   map[string]interface{}
-		taxonomies    map[string]*collection.TaxonomyCollection
-		taxonomiesCtx map[string]interface{}
-		listMaps      []listMap
-		paged         []pagedItems
-	}
-	var batches []langBatch
+	var batches []*siteBatch
 	var pages []*content.Page
 	var rendered []string
 	var contentPassthroughs []static.PlannedCopy
@@ -481,65 +467,34 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	frontMatterHashes := make(map[string]string)
 	// The output paths of the drafts this build leaves out (issue #1561).
 	drafts := make(map[string]bool)
-	for _, lc := range langContexts {
-		// Content directory: content/<lang>/ for multi-language, content/ for single
-		batchContentDir := contentDir
-		if multiLang {
-			batchContentDir = filepath.Join(contentDir, lc.Code)
-		}
-
-		batchPages, batchPassthroughs, err := content.DiscoverWithPassthrough(batchContentDir, cfg.Content.Formats)
+	for _, batch := range newSiteBatches(langContexts) {
+		batchFiles, err := batch.discover(contentDir, cfg.Content.Formats)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, fmt.Errorf("content discovery (%s): %w", lc.Code, err)
-		}
-		contentPassthroughs = append(contentPassthroughs,
-			planContentFiles(batchContentDir, i18n.OutputPrefix(lc.Code, lc.Root), batchPassthroughs)...)
-
-		// Set lang + prefix RelPath for multi-language translation linking.
-		// Single-language builds skip this to avoid injecting i18n context
-		// (site.language, lang front matter) that wasn't present before.
-		if multiLang {
-			for _, page := range batchPages {
-				page.FrontMatter["lang"] = lc.Code
-				page.RelPath = lc.Code + "/" + page.RelPath
+			if batch.lang == nil {
+				return nil, fmt.Errorf("content discovery (%s): %w", cfg.Language, err)
 			}
+			return nil, fmt.Errorf("content discovery (%s): %w", batch.lang.Code, err)
 		}
+		contentPassthroughs = append(contentPassthroughs, batchFiles...)
 
-		for _, page := range batchPages {
+		for _, page := range batch.pages {
 			frontMatterHashes[page.RelPath] = frontMatterHash(page)
 		}
 
 		plRenderer := newPermalinkRenderer(engine)
 
-		// Permalink resolution — uses per-page cascade data so nested
-		// _data.yaml permalink patterns are respected (issue #910).
-		prefix := i18n.OutputPrefix(lc.Code, lc.Root)
-		langPrefix := lc.Code + "/"
-		pageURL := func(page *content.Page) (string, error) {
-			if !multiLang {
-				return resolvePagePermalink(page, ps, plRenderer)
-			}
-			// Strip lang prefix from RelPath so permalink resolver
-			// doesn't double it (e.g., /es/es/about/). The cascade
-			// lookup must use the original (un-stripped) RelPath so
-			// language-specific _data.yaml entries are found (issue #914).
-			origRelPath := page.RelPath
-			page.RelPath = strings.TrimPrefix(page.RelPath, langPrefix)
-			url, err := resolvePagePermalink(page, ps, plRenderer, origRelPath)
-			page.RelPath = origRelPath
-			return withLanguagePrefix(url, prefix), err
-		}
+		pageURL := func(page *content.Page) (string, error) { return batch.pageURL(page, ps, plRenderer) }
 
 		// Lifecycle filter
 		if !cfg.IncludeDrafts {
-			maps.Copy(drafts, draftOutputs(batchPages, ps, layoutsDir, permalinkCfg, pageURL))
+			maps.Copy(drafts, draftOutputs(batch.pages, ps, layoutsDir, permalinkCfg, pageURL))
 		}
-		batchPages = content.FilterByLifecycle(batchPages, sitetime.Now(), cfg.IncludeDrafts)
+		batch.pages = content.FilterByLifecycle(batch.pages, sitetime.Now(), cfg.IncludeDrafts)
 
-		for _, page := range batchPages {
+		for _, page := range batch.pages {
 			url, err := pageURL(page)
 			if err != nil {
 				return nil, permalinkError(page, fmt.Errorf("permalink resolution: %s: %w", page.RelPath, err))
@@ -548,33 +503,19 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 
 		// Snapshot discovered pages before onPagesReady can inject virtual pages (issue #970).
-		for _, p := range batchPages {
+		for _, p := range batch.pages {
 			discoveredPaths[p.RelPath] = true
 		}
 
-		// Cascade + onPagesReady + collections + taxonomies
-		var bc *batchContext
-		batchPages, bc, err = applyBatchContext(batchPages, cfg, ps, permalinkCfg)
-		if err != nil {
+		if err := batch.prepare(cfg, ps, permalinkCfg); err != nil {
+			return nil, err
+		}
+		if err := batch.paginate(cfg, ps); err != nil {
 			return nil, err
 		}
 
-		// Pagination
-		batchPages, err = processPagination(batchPages, cfg, siteData, bc.Collections, engine, prefix)
-		if err != nil {
-			return nil, err
-		}
-
-		pages = append(pages, batchPages...)
-		batches = append(batches, langBatch{
-			ctx:           lc,
-			pages:         batchPages,
-			collections:   bc.Collections,
-			taxonomies:    bc.Taxonomies,
-			taxonomiesCtx: bc.TaxonomiesCtx,
-			listMaps:      bc.listMaps,
-			paged:         collectionPagination(batchPages),
-		})
+		pages = append(pages, batch.pages...)
+		batches = append(batches, batch)
 	}
 	reportEndStage(reporter)
 
@@ -623,8 +564,7 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		}
 	}
 	for _, batch := range batches {
-		urlPrefix := i18n.OutputPrefix(batch.ctx.Code, batch.ctx.Root)
-		outputEntries = append(outputEntries, taxonomyClaims(cfg, batch.taxonomies, urlPrefix)...)
+		outputEntries = append(outputEntries, taxonomyClaims(cfg, batch.Taxonomies, batch.urlPrefix())...)
 	}
 	// Fire onBeforeValidation — plugins can register additional output paths
 	// (e.g., _redirects for Netlify). Payload: { outputPaths: [...] }.
@@ -752,13 +692,6 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 		return nil, fmt.Errorf("creating output directory: %w", err)
 	}
 
-	// For single-language builds, don't pass langContexts to rendering helpers
-	// so combinedSiteDataForPage doesn't inject site.language or override site.title.
-	var renderLangContexts []i18n.LanguageContext
-	if multiLang {
-		renderLangContexts = langContexts
-	}
-
 	// ── Pass 1b: content rendering per batch (steps 10-11) ──
 	timer.Start("Pass 1b: content render")
 	reportMessage(reporter, fmt.Sprintf("%d pages found", len(pages)))
@@ -769,23 +702,21 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// same config and engine.
 	var sharedGoldmark goldmark.Markdown
 	contentSitePages := tmpl.NewSitePages()
-	for i := range batches {
-		rc := &RenderContext{
-			Cfg:            cfg,
-			SiteData:       siteData,
-			CollectionsCtx: batches[i].collections,
-			TaxonomiesCtx:  batches[i].taxonomiesCtx,
-			LangContexts:   renderLangContexts,
-			Pages:          pages,
-			Engine:         engine,
-			TemplateUsage:  templateUsage,
-			Goldmark:       sharedGoldmark,
-			PermalinkCfg:   permalinkCfg,
-			Registry:       registry,
-			State:          ps,
-			SitePages:      contentSitePages,
-		}
-		batchRendered, renderErr := renderPages(batches[i].pages, rc, reporter)
+	for _, batch := range batches {
+		rc := batch.renderContext(RenderContext{
+			Cfg:           cfg,
+			SiteData:      siteData,
+			LangContexts:  langContexts,
+			Pages:         pages,
+			Engine:        engine,
+			TemplateUsage: templateUsage,
+			Goldmark:      sharedGoldmark,
+			PermalinkCfg:  permalinkCfg,
+			Registry:      registry,
+			State:         ps,
+			SitePages:     contentSitePages,
+		})
+		batchRendered, renderErr := renderPages(batch.pages, rc, reporter)
 		if renderErr != nil {
 			return nil, renderErr
 		}
@@ -930,21 +861,19 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	// language (issue #1573).
 	var taxonomyPages []*content.Page
 	for _, batch := range batches {
-		rc := &RenderContext{
-			Cfg:            cfg,
-			SiteData:       siteData,
-			CollectionsCtx: batch.collections,
-			TaxonomiesCtx:  batch.taxonomiesCtx,
-			LangContexts:   renderLangContexts,
-			Pages:          pages,
-			Engine:         engine,
-			TemplateUsage:  templateUsage,
-			LayoutCache:    layoutCache,
-			PermalinkCfg:   permalinkCfg,
-			Registry:       registry,
-			State:          ps,
-			SitePages:      layoutSitePages,
-		}
+		rc := batch.renderContext(RenderContext{
+			Cfg:           cfg,
+			SiteData:      siteData,
+			LangContexts:  langContexts,
+			Pages:         pages,
+			Engine:        engine,
+			TemplateUsage: templateUsage,
+			LayoutCache:   layoutCache,
+			PermalinkCfg:  permalinkCfg,
+			Registry:      registry,
+			State:         ps,
+			SitePages:     layoutSitePages,
+		})
 		for _, page := range batch.pages {
 			var pageStart time.Time
 			if reporter != nil {
@@ -984,18 +913,15 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 			}
 		}
 
-		if batch.taxonomies != nil && engine != nil {
-			var taxLangCtx *i18n.LanguageContext
-			if multiLang {
-				taxLangCtx = &batch.ctx
-			}
-			taxPages, err := generateTaxonomyPages(batch.taxonomies, layoutsDir, rc, taxLangCtx)
+		if batch.Taxonomies != nil && engine != nil {
+			taxPages, err := generateTaxonomyPages(batch.Taxonomies, layoutsDir, rc, batch.lang)
 			if err != nil {
 				return nil, err
 			}
 			taxonomyPages = append(taxonomyPages, taxPages...)
 		}
 	}
+	buildCache.SetPageOutputs(pageOutputPaths(pages, layoutsDir, permalinkCfg)) // the taxonomy pages' are apart
 	pages = append(pages, taxonomyPages...)
 	reportEndStage(reporter)
 
@@ -1200,15 +1126,8 @@ func runBuild(cfg *config.Config, opts ...BuildOptions) (*BuildResult, error) {
 	timer.Start("Link check")
 	manifest := manifestPages(cfg, pages, langCodes, layoutsDir, permalinkCfg)
 	if engine != nil {
-		for i := range batches {
-			if batches[i].taxonomies == nil {
-				continue
-			}
-			var taxLangCtx *i18n.LanguageContext
-			if multiLang {
-				taxLangCtx = &batches[i].ctx
-			}
-			manifest = append(manifest, taxonomyManifestPages(cfg, batches[i].taxonomies, taxLangCtx, layoutsDir)...)
+		for _, batch := range batches {
+			manifest = append(manifest, taxonomyManifestPages(cfg, batch.Taxonomies, batch.lang, layoutsDir)...)
 		}
 	}
 	linked := linkedPages(manifest, read, nil)

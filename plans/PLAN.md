@@ -1798,15 +1798,55 @@ Docs: the error output and `.alloy/build-errors.json` in the CLI docs, and a row
 
 Incremental builds are exclusive to `alloy dev` (dev mode). `alloy build` and `alloy serve` always do a **full clean rebuild** — every page is rendered, every file is written. This ensures CI/CD and production preview produce deterministic, complete output.
 
-#### Rebuilds on a multilingual site (issue #1625)
+#### Rebuilds on a multilingual site (issues #1625, #1823)
 
-**On a site with a `languages` key, every rebuild in `alloy dev` is a full one,** whatever changed. After an edit, the site is what `alloy build` makes from the same files: each page at its language's URL, with its `page.lang`, `site.language`, `page.translations` and collections, and the same `.alloy/page-manifest.json`.
+**With `languages` in the config, an edit in `alloy dev` rebuilds the site as it does with one language.** The same edits give an incremental rebuild or a full one, and the same rules say which pages an incremental rebuild renders: a page's text, front matter, layouts, `_data.yaml`, data files, dependencies, conflicts and content hooks. An incremental rebuild keeps the loaded plugins and the fetched sources, and a broken data file doesn't fail it (issue #1608).
 
-`Build` works through one language at a time, and an incremental rebuild doesn't. Before #1625, it wrote `content/en/about.md` to `/en/about/` though `en` was the root language, wrote a French post over the English one when a `_data.yaml` set the permalink, and left `page.lang` empty. Making the incremental rebuild work by language would mean keeping a second copy of all that. A full rebuild of 2,000 small pages in two languages takes about a quarter of a second, so it isn't worth it.
+**The result is what `alloy build` makes from the same files (issue #1625):** each page at its language's URL, with its `page.lang`, `site.language`, `page.translations` and its own language's collections and taxonomies, and the same `.alloy/page-manifest.json`. Before #1625, a rebuild wrote `content/en/about.md` to `/en/about/` though `en` was the root language, wrote a French post over the English one when a `_data.yaml` set the permalink, and left `page.lang` empty.
 
-The cost: as on any full rebuild, the plugins are loaded again, and a source without `cache` is fetched again, after each edit. Changing only static, asset or passthrough files still just copies them.
+**A page's translations are rendered with it** when its front matter or its folder's `_data.yaml` changes, and when it's added or deleted. A translation can show the page's title and link to its address. New text in a page doesn't render its translations. They're also rendered when a data file that the page paginates changes, since that can move, add or drop its pages, and on the next rebuild after the page expires.
 
-A `patch` changeset, which says so.
+**Why not a full rebuild each time.** #1625 did that, and #1823 takes it back. Server-side rendering is usually a plugin's `onPageRendered` hook, which runs on every page a rebuild renders. With 100 pages in each of two languages, one edit ran it on all 200 pages; with one language it runs on one. On a large site with components, that's many seconds after each save.
+
+This needs #1824 and #1825 below: full rebuilds hid both bugs on these sites.
+
+#### Pagination from a `_data.yaml` in alloy dev (issue #1833)
+
+**After every edit to a data file, `alloy dev` renders the pages that paginate it,** whether their `pagination` is in their own front matter or in a `_data.yaml`. Before, those with it in a `_data.yaml` showed only the first edit after a start.
+
+A `patch` changeset.
+
+#### A page's old address goes away (issue #1824)
+
+**When a page moves or is deleted, an incremental rebuild deletes the files it had in the output folder:** the page, its other formats and its aliases, and a folder this leaves empty. That goes for every site, with `languages` or not. A file that another page, a copied file or a plugin claims now stays. When the output paths of the whole site aren't known, nothing is deleted, and a later rebuild does it. Before, the old address worked until a restart, though `alloy build` doesn't write it.
+
+That goes with `build.clean: false` too: only files that Alloy wrote for a page since `alloy dev` started are deleted, as for taxonomy pages. A format that the page lists but Alloy doesn't write, such as `json` on a page with `layout: false`, isn't one of them.
+
+A page whose address only changes case, such as `/Case/` to `/case/`, keeps its file on a disk that ignores case, where both are one file. That goes for a copied file that becomes a page, too. Two spellings of one path, such as `/docs//report.html` and `/docs/report.html`, are one file as well.
+
+A rebuild that fails while it writes files has deleted some by then. So the next rebuild is a full one.
+
+`sitemap.xml` still changes only in a full build.
+
+A `patch` changeset.
+
+#### Taxonomy pages after a layout edit (issue #1830)
+
+**After an edit to a taxonomy's layout, `alloy dev` renders the taxonomy pages, and no other page** unless it uses that layout too. After an edit to a partial, or a layout that no page is known to use, every page is rendered, as before, and the taxonomy pages too. With `languages`, that goes for the taxonomy pages of every language.
+
+Before, the taxonomy pages kept the old layout, and every other page was rendered instead: Alloy didn't record the layout as used, so it counted as a partial.
+
+A limit, for a page's layout too: when other layouts also include the file as a partial, the pages that use those aren't rendered. Alloy doesn't record what a layout includes.
+
+A `patch` changeset.
+
+#### Files next to pages in alloy dev (issue #1825)
+
+**A file in `content/` that isn't a page is copied when it's edited or added, and its copy is deleted with it,** like a file in `static/`, with the same rules for conflicts. `_data.yaml`, `_data.yml` and files whose names start with a dot aren't copied, as in a build. With `languages`, a file goes to its language's address: `content/fr/blog/pic.txt` to `/fr/blog/pic.txt`, and `content/en/blog/pic.txt` to `/blog/pic.txt` when `en` is the root language. Before, an edited one kept its old content until a restart, though the terminal said `rebuild complete`.
+
+A whole HTML document without front matter is copied too, as in a build. The content folder can be outside the project: an edited file there doesn't conflict with its own copy.
+
+A `patch` changeset.
 
 #### alloy dev rebuilds with the plugins as last loaded (issue #1474)
 
@@ -1837,7 +1877,7 @@ The boundary is the **phase**, not a list of error types: everything in the pre-
 
 The second row is a documented limit, not an aspiration. Preserving output across *any* failure means building into a temporary directory and swapping on success — a different design, not promised here.
 
-`build.clean: false` is unchanged: it suppresses the clean entirely, in every mode.
+`build.clean: false` is unchanged: it suppresses the clean entirely, in every mode. An incremental rebuild still deletes the old files of a page that moved or is gone (issue #1824).
 
 The case this ordering protects is narrow but total. A conflicting file added during `alloy dev` is handled by the incremental path, which never cleans, so the site keeps serving and the error appears in the console. But a plugin edit while that conflict is unresolved escalates to the full build — and before this change, that emptied the output directory and left the running server answering 404 for every page, over a collision between two content files the plugin edit had nothing to do with.
 
@@ -1848,7 +1888,7 @@ In dev mode, after the initial full build, the file watcher triggers incremental
 - Config changes trigger full rebuild
 - `BuildResult.PagesSkipped` reports how many pages were skipped via cache
 
-**Shared data changes** — A change in a `_data.yaml` re-renders every page in its folder and subfolders (issue #1306), and one that changes a collection re-renders the site's pages, as below (issue #1320). An edit in `data/` re-renders only some pages (see "A data file edit doesn't re-render every page"). Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
+**Shared data changes** — A change in a `_data.yaml` re-renders every page in its folder and subfolders (issue #1306), and no other page but their translations (issue #1831, see "Known gaps" below). An edit in `data/` re-renders only some pages (see "A data file edit doesn't re-render every page"). Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
 
 **List and tag pages stay current (issue #1320).** On a site that has a collection or a taxonomy, an incremental rebuild re-renders every page and regenerates the taxonomy pages, as a full build does, when either of these happens:
 
@@ -1867,7 +1907,11 @@ Why: a page that lists other pages (a `collections.*` loop, a taxonomy page) rea
 
 Known gaps:
 - A summary taken from the body (no `summary:` in front matter) can still go stale on a list page after a body-only edit.
-- An edit to a section `_data.yaml` changes the front matter of every page under it. It should count as a front matter change once dev picks up `_data.yaml` edits (#1306).
+- After an edit to a `_data.yaml`, pages outside its folder that list its pages, and the taxonomy pages, keep the old values until a restart (issue #1831, not planned). That's the maintainer's decision: rendering the whole site after each such edit is too slow with server-side rendering. The docs say to restart.
+- When a page expires or goes live while `alloy dev` runs, the next rebuild removes or writes it, but lists and taxonomy pages follow only after a front matter change, a page added or removed, or a restart. The docs say so.
+- With `languages`: when an `onContentLoaded` hook sets a page's title from its text, a translation keeps the old title until it's rendered.
+- Deleting the whole content folder, or a site's last page, leaves old output until a restart. So does a page at `/report.html/` that becomes a copied file.
+- When removing the only language's folder makes `content/` itself the source, the files there are copied after a restart.
 
 A precise fix records which data each page reads. That's tracked in #1326 (see "Data Read Tracking (TrackedDrop)" under Future Features).
 
@@ -1887,7 +1931,7 @@ Not part of this rule: `collections.*` items don't carry what these hooks add, i
 
 Tests: `internal/pipeline/incremental_hooks_all_pages_test.go`.
 
-**A broken data file in alloy dev (issue #1608).** When a data file breaks while `alloy dev` runs, the rebuild keeps the last good data and renders the pages with it (issues #719 and #1018), and the browser's error overlay names the file. The rebuild reports the error without failing, as it does an output path conflict (issue #1238). The error stays, whatever else is edited, until the data loads again: the file is fixed or deleted. The same goes for the other errors the data reload can give, such as two files with the same key. Before #1608, only the terminal said so, as `warning: reloading site data: …`, and the overlay was empty. An ordinary page still isn't re-rendered by a data edit alone (issue #1288, not planned). On a site with `languages` every rebuild is a full one (issue #1625), so there a broken data file fails it, as it fails `alloy build`: the pages stay as they were until the file is fixed, and as in any full build, only the first error shows. A `patch` changeset.
+**A broken data file in alloy dev (issue #1608).** When a data file breaks while `alloy dev` runs, the rebuild keeps the last good data and renders the pages with it (issues #719 and #1018), and the browser's error overlay names the file. The rebuild reports the error without failing, as it does an output path conflict (issue #1238). The error stays, whatever else is edited, until the data loads again: the file is fixed or deleted. The same goes for the other errors the data reload can give, such as two files with the same key. Before #1608, only the terminal said so, as `warning: reloading site data: …`, and the overlay was empty. An ordinary page still isn't re-rendered by a data edit alone (issue #1288, not planned). A `patch` changeset.
 
 **Data file changes and PipelineState (issue #717)** — In dev mode, `PipelineState` is created at server startup, and again each time a successful full rebuild reloads the plugins (issue #1474). Each one is reused across the `BuildIncremental` calls that follow it. `PipelineState.SiteData` is loaded from `cfg.Structure.Data` at creation time. When data files change on disk during a dev session, `BuildIncremental` must re-load site data from disk and update `PipelineState.SiteData` before `processPagination` runs. Without this, paginated virtual pages that reference `site.data.*` use stale data — new items are invisible, modified values don't appear, and removed items persist as ghost pages. Data file changes must also invalidate all paginated pages whose `pagination.data` references the changed data source, forcing re-rendering even when the source template's content hash is unchanged. **Error resilience (issue #1018)**: when `loadSiteData` returns an error during the data reload (e.g., a missing external data file or an external-vs-directory key collision), `BuildIncremental` logs the error as a warning and preserves the previous `ps.SiteData` — pages continue rendering with stale data rather than crashing or producing empty output.
 

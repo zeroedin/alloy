@@ -1,39 +1,115 @@
 package pipeline
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zeroedin/alloy/internal/config"
+	"github.com/zeroedin/alloy/internal/content"
 	"github.com/zeroedin/alloy/internal/i18n"
 	"github.com/zeroedin/alloy/internal/permalink"
+	"github.com/zeroedin/alloy/internal/static"
 )
 
-// siteLanguages returns the languages the site is built by, lowest weight
-// first, each from its own folder in contentDir. It returns nil when the site
-// is built as one without languages, from contentDir itself: it has none in
-// its config, or only a root language with no folder there (issue #1624).
-func siteLanguages(cfg *config.Config, contentDir string) ([]i18n.LanguageContext, error) {
-	if len(cfg.Languages) == 0 {
-		return nil, nil
+// siteBatch is what a build makes on its own: one language's pages, with their
+// collections and taxonomies, or the whole site when it's built without
+// languages. Build and BuildIncremental share it (issue #1823).
+type siteBatch struct {
+	*batchContext
+	pages    []*content.Page
+	toRender []*content.Page // the pages that an incremental rebuild renders
+	paged    []pagedItems
+
+	lang *i18n.LanguageContext // nil when the site is built without languages
+}
+
+// newSiteBatches returns an empty batch for each language in langs, which is
+// from i18n.SiteLanguages, or one for the whole site.
+func newSiteBatches(langs []i18n.LanguageContext) []*siteBatch {
+	if langs == nil {
+		return []*siteBatch{{}}
 	}
-	langs, err := i18n.BuildLanguageContexts(cfg.Languages)
+	batches := make([]*siteBatch, len(langs))
+	for i := range langs {
+		batches[i] = &siteBatch{lang: &langs[i]}
+	}
+	return batches
+}
+
+// discover finds the batch's pages, and returns the other files that a build
+// copies. A language has its own folder in contentDir. Its pages have the
+// language in "lang" and in front of their RelPath, which is how their
+// translations are found; without languages, neither is set.
+func (b *siteBatch) discover(contentDir string, formats []string) ([]static.PlannedCopy, error) {
+	if b.lang != nil {
+		contentDir = filepath.Join(contentDir, b.lang.Code)
+	}
+	pages, files, err := content.DiscoverWithPassthrough(contentDir, formats)
 	if err != nil {
-		return nil, fmt.Errorf("i18n setup: %w", err)
+		return nil, err
 	}
-	for _, lc := range langs {
-		if _, err := permalink.Clean("/" + i18n.OutputPrefix(lc.Code, lc.Root)); err != nil {
-			return nil, fmt.Errorf("language %q: URL %w", lc.Code, err)
+	if b.lang != nil {
+		for _, page := range pages {
+			page.FrontMatter["lang"] = b.lang.Code
+			page.RelPath = b.lang.Code + "/" + page.RelPath
 		}
 	}
-	if len(langs) == 1 && langs[0].Root {
-		info, statErr := os.Stat(filepath.Join(contentDir, langs[0].Code))
-		if statErr != nil || !info.IsDir() {
-			return nil, nil
-		}
+	b.pages = pages
+	return planContentFiles(contentDir, b.urlPrefix(), files), nil
+}
+
+// urlPrefix is what the batch's URLs start with, after the first slash.
+func (b *siteBatch) urlPrefix() string {
+	if b.lang == nil {
+		return ""
 	}
-	return langs, nil
+	return i18n.OutputPrefix(b.lang.Code, b.lang.Root)
+}
+
+// pageURL works out the URL of a page of the batch, with the data of the
+// page's own folders, so nested _data.yaml permalink patterns are respected
+// (issue #910).
+func (b *siteBatch) pageURL(page *content.Page, ps *PipelineState, renderer permalink.PermalinkRenderer) (string, error) {
+	if b.lang == nil {
+		return resolvePagePermalink(page, ps, renderer)
+	}
+	// Strip the language from RelPath so the permalink resolver doesn't double
+	// it (e.g., /es/es/about/). The cascade lookup must use the original
+	// RelPath so language-specific _data.yaml entries are found (issue #914).
+	origRelPath := page.RelPath
+	page.RelPath = strings.TrimPrefix(page.RelPath, b.lang.Code+"/")
+	url, err := resolvePagePermalink(page, ps, renderer, origRelPath)
+	page.RelPath = origRelPath
+	return withLanguagePrefix(url, b.urlPrefix()), err
+}
+
+// prepare applies the data of the pages' folders, lets plugins add pages, and
+// makes the lists of pages.
+func (b *siteBatch) prepare(cfg *config.Config, ps *PipelineState, permalinkCfg map[string]string) (err error) {
+	b.pages, b.batchContext, err = applyBatchContext(b.pages, cfg, ps, permalinkCfg)
+	return err
+}
+
+// paginate makes the pages of each page with pagination.
+func (b *siteBatch) paginate(cfg *config.Config, ps *PipelineState) (err error) {
+	b.pages, err = processPagination(b.pages, cfg, ps.SiteData, b.Collections, ps.Engine, b.urlPrefix())
+	b.paged = collectionPagination(b.pages) // before the hooks copy the items (issue #1385)
+	return err
+}
+
+// renderContext returns site with the batch's collections and taxonomies.
+func (b *siteBatch) renderContext(site RenderContext) *RenderContext {
+	site.CollectionsCtx, site.TaxonomiesCtx = b.Collections, b.TaxonomiesCtx
+	return &site
+}
+
+// allBatchPages returns the pages of every batch, in order.
+func allBatchPages(batches []*siteBatch) []*content.Page {
+	var pages []*content.Page
+	for _, b := range batches {
+		pages = append(pages, b.pages...)
+	}
+	return pages
 }
 
 // languageCodes returns the codes of langs, and nil for none.

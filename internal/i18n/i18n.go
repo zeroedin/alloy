@@ -2,6 +2,7 @@ package i18n
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -61,6 +62,32 @@ func BuildLanguageContexts(cfg map[string]*config.LanguageConfig) ([]LanguageCon
 	return contexts, nil
 }
 
+// SiteLanguages returns the languages the site is built by, lowest weight
+// first, each from its own folder in contentDir. It returns nil when the site
+// is built as one without languages, from contentDir itself: it has none in
+// its config, or only a root language with no folder there (issue #1624).
+func SiteLanguages(cfg *config.Config, contentDir string) ([]LanguageContext, error) {
+	if len(cfg.Languages) == 0 {
+		return nil, nil
+	}
+	langs, err := BuildLanguageContexts(cfg.Languages)
+	if err != nil {
+		return nil, fmt.Errorf("i18n setup: %w", err)
+	}
+	for _, lc := range langs {
+		if _, err := permalink.Clean("/" + OutputPrefix(lc.Code, lc.Root)); err != nil {
+			return nil, fmt.Errorf("language %q: URL %w", lc.Code, err)
+		}
+	}
+	if len(langs) == 1 && langs[0].Root {
+		info, statErr := os.Stat(filepath.Join(contentDir, langs[0].Code))
+		if statErr != nil || !info.IsDir() {
+			return nil, nil
+		}
+	}
+	return langs, nil
+}
+
 // LinkTranslations connects pages across languages by matching relative paths.
 // It strips any leading language prefix (matching entries in `languages`) from
 // RelPath before grouping, so "en/about.md" and "fr/about.md" are linked.
@@ -80,7 +107,7 @@ func LinkTranslations(pages []*content.Page, languages []string) error {
 	}
 	groups := make(map[pageKey][]*content.Page)
 	for _, page := range pages {
-		key := pageKey{stripLangPrefix(page.RelPath, langSet), max(page.PageNumber, 1)}
+		key := pageKey{TranslationPath(page.RelPath, langSet), max(page.PageNumber, 1)}
 		groups[key] = append(groups[key], page)
 	}
 
@@ -132,9 +159,9 @@ func LanguageData(ctx LanguageContext) map[string]interface{} {
 	return data
 }
 
-// stripLangPrefix removes a leading language directory from a path if it matches
-// one of the declared languages. E.g. "fr/about.md" → "about.md".
-func stripLangPrefix(relPath string, langSet map[string]bool) string {
+// TranslationPath returns relPath without the language in front, if it's one of
+// langSet: "fr/about.md" → "about.md". A page and its translations share it.
+func TranslationPath(relPath string, langSet map[string]bool) string {
 	normalized := filepath.ToSlash(relPath)
 	parts := strings.SplitN(normalized, "/", 2)
 	if len(parts) == 2 && langSet[parts[0]] {

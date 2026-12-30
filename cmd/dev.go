@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -115,7 +116,9 @@ func newDevCommand() *cobra.Command {
 			// fails most of the site is gone. Until a full build succeeds,
 			// every rebuild is a full one, or a small fix would report
 			// success while the rest of the site still returns 404
-			// (issue #1316). The startup build counts too.
+			// (issue #1316). The startup build counts too. So does an
+			// incremental rebuild that fails while it writes: it has
+			// deleted files by then (issue #1824).
 			fullBuildFailed := initialBuildErr != nil
 			check := &outputCheck{cfg: cfg}
 			check.rebuilt(initialResult)
@@ -240,8 +243,9 @@ func newDevCommand() *cobra.Command {
 				conflictChanged := false
 				for _, ev := range events {
 					srcPath := inProject(cfg, ev.Path)
-					// Of any type: a passthrough entry for a folder above
-					// content/ or layouts/ takes the files in there too.
+					// Of any type: content/ has files that are copied, and a
+					// passthrough entry for a folder above content/ or
+					// layouts/ takes the files in there too.
 					for _, dest := range server.CopyOutputs(ev.Path, cfg) {
 						destPath := inProject(cfg, dest)
 						// Whether this event may touch the destination depends on
@@ -383,11 +387,7 @@ func newDevCommand() *cobra.Command {
 					}
 				}
 
-				// An incremental rebuild doesn't know the site's languages: it
-				// would write pages to the wrong URLs (issue #1625).
-				multilingual := len(cfg.Languages) > 0
-
-				if fullBuildFailed || hasFullRebuildChange || multilingual || rebuildScope == server.RebuildFull {
+				if fullBuildFailed || hasFullRebuildChange || rebuildScope == server.RebuildFull {
 					var claims []validation.OutputPathEntry
 					if fullResult, err := pipeline.Build(cfg, pipeline.BuildOptions{SkipSSR: true, Reporter: reporter, OutputClaims: &claims}); err != nil {
 						fullBuildFailed = true
@@ -474,6 +474,9 @@ func newDevCommand() *cobra.Command {
 					}
 					if incrResult, err := pipeline.BuildIncremental(cfg, nil, previousCache, changedFiles, pipeline.BuildOptions{SkipSSR: true, PipelineState: ps, Reporter: reporter}); err != nil {
 						log.Printf("rebuild failed: %v", withDetails(cfg, err))
+						if outputErr := (*pipeline.OutputError)(nil); errors.As(err, &outputErr) {
+							fullBuildFailed = true
+						}
 						errs, shown := rebuildErrors(cfg, err, ps.DataError(), "rebuild")
 						check.failed(errs)
 						shown = append(shown, unreportedConflicts(cfg, conflicts)...)
@@ -499,7 +502,12 @@ func newDevCommand() *cobra.Command {
 								outputClaims = addClaims(outputClaims, incrResult.PageClaims)
 							}
 							if incrResult.CopyOrigins != nil {
+								originsBefore := copyOrigins
 								copyOrigins = incrResult.CopyOrigins
+								// A file can stop being a copy and still be
+								// there, such as an HTML document that gets
+								// front matter and becomes a page (issue #1825).
+								pipeline.RemoveStaleOutputs(outputDir, slices.Collect(maps.Keys(originsBefore)), outputClaims)
 							}
 							for claimPath, source := range copiesToRestore(claimsBefore, outputClaims, copyOrigins) {
 								srcPath := filepath.FromSlash(source)

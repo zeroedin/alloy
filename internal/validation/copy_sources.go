@@ -111,11 +111,10 @@ func CollectCopyClaims(src CopySources) ([]CopyClaim, error) {
 		if err != nil {
 			return nil, err
 		}
-		origin := joinLabel(contentLabel, filepath.ToSlash(rel))
 		claims = append(claims, CopyClaim{
 			Path:   f.Rel,
-			Label:  origin + " (colocated)",
-			Origin: origin,
+			Label:  joinLabel(contentLabel, filepath.ToSlash(rel)) + " (colocated)",
+			Origin: originPath(src.ProjectRoot, f.Src),
 		})
 	}
 
