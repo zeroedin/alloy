@@ -1818,6 +1818,14 @@ This needs #1824 and #1825 below: full rebuilds hid both bugs on these sites.
 
 A `patch` changeset.
 
+#### Taxonomy pages after a layout edit (issue #1830)
+
+**After an edit to a taxonomy's layout, `alloy dev` renders the taxonomy pages, and no other page** unless it uses that layout too. After an edit to a partial, or a layout that no page is known to use, every page is rendered, as before, and the taxonomy pages too. With `languages`, that goes for the taxonomy pages of every language.
+
+Before, the taxonomy pages kept the old layout, and every other page was rendered instead: Alloy didn't record the layout as used, so it counted as a partial.
+
+A `patch` changeset.
+
 #### Files next to pages in alloy dev (issue #1825)
 
 **A file in `content/` that isn't a page is copied when it's edited or added, and its copy is deleted with it,** like a file in `static/`, with the same rules for conflicts. `_data.yaml`, `_data.yml` and files whose names start with a dot aren't copied, as in a build. With `languages`, a file goes to its language's address: `content/fr/blog/pic.txt` to `/fr/blog/pic.txt`, and `content/en/blog/pic.txt` to `/blog/pic.txt` when `en` is the root language. Before, an edited one kept its old content until a restart, though the terminal said `rebuild complete`.
@@ -1864,7 +1872,7 @@ In dev mode, after the initial full build, the file watcher triggers incremental
 - Config changes trigger full rebuild
 - `BuildResult.PagesSkipped` reports how many pages were skipped via cache
 
-**Shared data changes** — A change in a `_data.yaml` re-renders every page in its folder and subfolders (issue #1306), and one that changes a collection re-renders the site's pages, as below (issue #1320). An edit in `data/` re-renders only some pages (see "A data file edit doesn't re-render every page"). Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
+**Shared data changes** — A change in a `_data.yaml` re-renders every page in its folder and subfolders (issue #1306), and no other page but their translations (issue #1831, see "Known gaps" below). An edit in `data/` re-renders only some pages (see "A data file edit doesn't re-render every page"). Per-page content-hash detection still prevents unnecessary work for pages whose own content hasn't changed.
 
 **List and tag pages stay current (issue #1320).** On a site that has a collection or a taxonomy, an incremental rebuild re-renders every page and regenerates the taxonomy pages, as a full build does, when either of these happens:
 
@@ -1883,7 +1891,7 @@ Why: a page that lists other pages (a `collections.*` loop, a taxonomy page) rea
 
 Known gaps:
 - A summary taken from the body (no `summary:` in front matter) can still go stale on a list page after a body-only edit.
-- An edit to a section `_data.yaml` changes the front matter of every page under it. It should count as a front matter change once dev picks up `_data.yaml` edits (#1306).
+- After an edit to a `_data.yaml`, pages outside its folder that list its pages, and the taxonomy pages, keep the old values until a restart (issue #1831, not planned). That's the maintainer's decision: rendering the whole site after each such edit is too slow with server-side rendering. The docs say to restart.
 
 A precise fix records which data each page reads. That's tracked in #1326 (see "Data Read Tracking (TrackedDrop)" under Future Features).
 
