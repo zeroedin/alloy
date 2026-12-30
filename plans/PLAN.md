@@ -1820,9 +1820,9 @@ A `patch` changeset.
 
 **When a page moves or is deleted, an incremental rebuild deletes the files it had in the output folder:** the page, its other formats and its aliases, and a folder this leaves empty. That goes for every site, with `languages` or not. A file that another page, a copied file or a plugin claims now stays. When the output paths of the whole site aren't known, nothing is deleted, and a later rebuild does it. Before, the old address worked until a restart, though `alloy build` doesn't write it.
 
-That goes with `build.clean: false` too: only files that Alloy wrote for a page since `alloy dev` started are deleted, as for taxonomy pages.
+That goes with `build.clean: false` too: only files that Alloy wrote for a page since `alloy dev` started are deleted, as for taxonomy pages. A format that the page lists but Alloy doesn't write, such as `json` on a page with `layout: false`, isn't one of them.
 
-A page whose address only changes case, such as `/Case/` to `/case/`, keeps its file on a disk that ignores case, where both are one file. That goes for a copied file that becomes a page, too.
+A page whose address only changes case, such as `/Case/` to `/case/`, keeps its file on a disk that ignores case, where both are one file. That goes for a copied file that becomes a page, too. Two spellings of one path, such as `/docs//report.html` and `/docs/report.html`, are one file as well.
 
 A rebuild that fails while it writes files has deleted some by then. So the next rebuild is a full one.
 
@@ -1844,7 +1844,7 @@ A `patch` changeset.
 
 **A file in `content/` that isn't a page is copied when it's edited or added, and its copy is deleted with it,** like a file in `static/`, with the same rules for conflicts. `_data.yaml`, `_data.yml` and files whose names start with a dot aren't copied, as in a build. With `languages`, a file goes to its language's address: `content/fr/blog/pic.txt` to `/fr/blog/pic.txt`, and `content/en/blog/pic.txt` to `/blog/pic.txt` when `en` is the root language. Before, an edited one kept its old content until a restart, though the terminal said `rebuild complete`.
 
-A whole HTML document without front matter is copied too, as in a build.
+A whole HTML document without front matter is copied too, as in a build. The content folder can be outside the project: an edited file there doesn't conflict with its own copy.
 
 A `patch` changeset.
 
@@ -1908,6 +1908,10 @@ Why: a page that lists other pages (a `collections.*` loop, a taxonomy page) rea
 Known gaps:
 - A summary taken from the body (no `summary:` in front matter) can still go stale on a list page after a body-only edit.
 - After an edit to a `_data.yaml`, pages outside its folder that list its pages, and the taxonomy pages, keep the old values until a restart (issue #1831, not planned). That's the maintainer's decision: rendering the whole site after each such edit is too slow with server-side rendering. The docs say to restart.
+- When a page expires or goes live while `alloy dev` runs, the next rebuild removes or writes it, but lists and taxonomy pages follow only after a front matter change, a page added or removed, or a restart. The docs say so.
+- With `languages`: when an `onContentLoaded` hook sets a page's title from its text, a translation keeps the old title until it's rendered.
+- Deleting the whole content folder, or a site's last page, leaves old output until a restart. So does a page at `/report.html/` that becomes a copied file.
+- When removing the only language's folder makes `content/` itself the source, the files there are copied after a restart.
 
 A precise fix records which data each page reads. That's tracked in #1326 (see "Data Read Tracking (TrackedDrop)" under Future Features).
 

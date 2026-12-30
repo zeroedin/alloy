@@ -171,6 +171,45 @@ var _ = Describe("alloy dev: old addresses, and files next to pages (issues #182
 		Eventually(out, 5*time.Second).Should(gbytes.Say(`Built 1 pages in \S+ \(1 cached\)`))
 	})
 
+	// The page lists a format that it has no layout for, so Alloy never writes
+	// it. A file at that address is someone else's.
+	It("keeps a file that it didn't write, after a page is deleted", func() {
+		root := newSite("build:\n  clean: false\n", "content")
+		write(root, "content/gone.md", "---\ntitle: Gone\nlayout: false\npermalink: /gone/\noutputs: [html, json]\n---\nText\n")
+		write(root, "_site/gone/index.json", "not from Alloy")
+		dev(root)
+		Expect(filepath.Join(root, "_site/gone/index.html")).To(BeAnExistingFile())
+
+		remove(root, "content/gone.md")
+		Eventually(filepath.Join(root, "_site/gone/index.html"), 5*time.Second, 100*time.Millisecond).ShouldNot(BeAnExistingFile())
+		Expect(os.ReadFile(filepath.Join(root, "_site/gone/index.json"))).To(BeEquivalentTo("not from Alloy"))
+	})
+
+	It("keeps a page that takes a copied file's address, written with two slashes", func() {
+		root := newSite(oneLanguage, "content")
+		write(root, "content/docs/report.html", "<!DOCTYPE html>\n<html><body>Report</body></html>\n")
+		out := dev(root)
+
+		write(root, "content/docs/report.html", page("permalink: /docs//report.html\n"))
+		Eventually(out, 5*time.Second).Should(gbytes.Say("rebuild complete"))
+		Consistently(func() string {
+			b, _ := os.ReadFile(filepath.Join(root, "_site/docs/report.html"))
+			return string(b)
+		}, time.Second, 100*time.Millisecond).Should(ContainSubstring("Text"))
+	})
+
+	It("copies an edited file next to a page when the content folder is outside the project", func() {
+		folder := GinkgoT().TempDir()
+		root := newSite("structure:\n  content: "+folder+"\n", "content")
+		write(folder, "about.md", page(""))
+		write(folder, "pic.txt", "one")
+		out := dev(root)
+
+		write(folder, "pic.txt", "two")
+		Eventually(func() string { return output(root)["_site/pic.txt"] }, 5*time.Second, 100*time.Millisecond).Should(Equal("two"))
+		Expect(string(out.Contents())).NotTo(ContainSubstring("conflict"))
+	})
+
 	// On a disk that ignores case, as most Macs and Windows have, both names are
 	// one file. A hard link gives a file two names on any disk.
 	DescribeTable("keeps the file of an address that changes only its case", func(source, before, after, oldName, newName string) {
