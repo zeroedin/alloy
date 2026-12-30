@@ -216,6 +216,22 @@ var _ = Describe("alloy dev renders only what an edit needs, with languages (iss
 			"content/fr/extra.md", page("Extra", "", "Extra"), "/extra/", "/fr/extra/"),
 	)
 
+	It("takes the link to an expired page off its translation, with the next rebuild", func() {
+		root := newSite("")
+		out := dev(root)
+		expires := time.Now().Add(4 * time.Second).UTC().Truncate(time.Second)
+		write(root, "content/fr/extra.md", page("Extra", "expiryDate: "+expires.Format(time.RFC3339)+"\n", "Extra"))
+		translation := func() string { return read(root)["_site/extra/index.html"] }
+		Eventually(translation, 3*time.Second, 50*time.Millisecond).Should(ContainSubstring("/fr/extra/"))
+		Eventually(time.Now, 10*time.Second, 100*time.Millisecond).Should(BeTemporally(">", expires))
+		Eventually(out, 10*time.Second).Should(gbytes.Say("rebuild complete"))
+
+		write(root, "content/en/other.md", other("Edited"))
+		Eventually(out, 10*time.Second).Should(gbytes.Say("rebuild complete"))
+		Expect(translation()).NotTo(ContainSubstring("/fr/extra/"))
+		Expect(filepath.Join(root, "_site/fr/extra/index.html")).NotTo(BeAnExistingFile())
+	})
+
 	It("shows an edit while a data file is broken, as with one language", func() {
 		root := newSite(lists)
 		out := dev(root)

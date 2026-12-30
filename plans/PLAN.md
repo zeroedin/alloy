@@ -1804,11 +1804,17 @@ Incremental builds are exclusive to `alloy dev` (dev mode). `alloy build` and `a
 
 **The result is what `alloy build` makes from the same files (issue #1625):** each page at its language's URL, with its `page.lang`, `site.language`, `page.translations` and its own language's collections and taxonomies, and the same `.alloy/page-manifest.json`. Before #1625, a rebuild wrote `content/en/about.md` to `/en/about/` though `en` was the root language, wrote a French post over the English one when a `_data.yaml` set the permalink, and left `page.lang` empty.
 
-**A page's translations are rendered with it** when its front matter or its folder's `_data.yaml` changes, and when it's added or deleted. A translation can show the page's title and link to its address. New text in a page doesn't render its translations.
+**A page's translations are rendered with it** when its front matter or its folder's `_data.yaml` changes, and when it's added or deleted. A translation can show the page's title and link to its address. New text in a page doesn't render its translations. They're also rendered when a data file that the page paginates changes, since that can move, add or drop its pages, and on the next rebuild after the page expires.
 
 **Why not a full rebuild each time.** #1625 did that, and #1823 takes it back. Server-side rendering is usually a plugin's `onPageRendered` hook, which runs on every page a rebuild renders. With 100 pages in each of two languages, one edit ran it on all 200 pages; with one language it runs on one. On a large site with components, that's many seconds after each save.
 
 This needs #1824 and #1825 below: full rebuilds hid both bugs on these sites.
+
+#### Pagination from a `_data.yaml` in alloy dev (issue #1833)
+
+**After every edit to a data file, `alloy dev` renders the pages that paginate it,** whether their `pagination` is in their own front matter or in a `_data.yaml`. Before, those with it in a `_data.yaml` showed only the first edit after a start.
+
+A `patch` changeset.
 
 #### A page's old address goes away (issue #1824)
 
@@ -1829,6 +1835,8 @@ A `patch` changeset.
 **After an edit to a taxonomy's layout, `alloy dev` renders the taxonomy pages, and no other page** unless it uses that layout too. After an edit to a partial, or a layout that no page is known to use, every page is rendered, as before, and the taxonomy pages too. With `languages`, that goes for the taxonomy pages of every language.
 
 Before, the taxonomy pages kept the old layout, and every other page was rendered instead: Alloy didn't record the layout as used, so it counted as a partial.
+
+A limit, for a page's layout too: when other layouts also include the file as a partial, the pages that use those aren't rendered. Alloy doesn't record what a layout includes.
 
 A `patch` changeset.
 
