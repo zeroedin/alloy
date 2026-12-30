@@ -340,6 +340,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// After a failed reload, every rebuild tries again: the error can be about
 	// a file outside the data directory, which isn't watched (issue #1608).
 	hasDataChange := ps.dataPending
+	repaginated := make(map[string]bool) // the pages paginated over site.data
 	for _, f := range changedFiles {
 		if strings.HasPrefix(filepath.ToSlash(f), dataPrefix) {
 			hasDataChange = true
@@ -406,6 +407,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 				if pm, ok := paginationRaw.(map[string]interface{}); ok {
 					if dataRef, ok := pm["data"].(string); ok && strings.HasPrefix(dataRef, "site.data.") {
 						pagesToRender = append(pagesToRender, page)
+						repaginated[page.RelPath] = true
 					}
 				}
 			}
@@ -530,7 +532,8 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// A page's translations can show its title and link to its address. So
 	// they're rendered with it when its front matter or its folder's data
 	// changes, and when it comes or goes, but not for new text (issue #1823).
-	// A plugin's page can have new front matter each time it's rendered.
+	// A plugin's page can have new front matter each time it's rendered, and
+	// new data can move, add or drop the pages that pagination makes.
 	if fsMode && previousCache != nil && len(siteLangs) > 1 {
 		isLang := make(map[string]bool, len(langCodes))
 		for _, code := range langCodes {
@@ -544,7 +547,7 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		folders := changedCascadeDirs(cfg, changedFiles)
 		for _, p := range allPages {
 			delete(gone, p.RelPath)
-			if isUnderDirs(p, folders) || isAtNewAddress(p) || (!discoveredPaths[p.RelPath] && renderRelPaths[p.RelPath]) {
+			if isUnderDirs(p, folders) || isAtNewAddress(p) || repaginated[p.RelPath] || (!discoveredPaths[p.RelPath] && renderRelPaths[p.RelPath]) {
 				changed[i18n.TranslationPath(p.RelPath, isLang)] = true
 			}
 		}
