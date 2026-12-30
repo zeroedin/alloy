@@ -48,6 +48,8 @@ From their `expiryDate` onward, pages are excluded from `alloy build`, `alloy se
 
 A page is live from its `publishDate` onward and expired from its `expiryDate` onward. So an old page and its replacement can share a URL: give the old one an `expiryDate` equal to the new one's `publishDate`, and they're never live together.
 
+If a page's date passes while `alloy dev` runs, the page appears or goes away with your next edit. Lists and tag pages don't follow until you change a page's front matter, add or delete a page, or restart `alloy dev`.
+
 ## Previewing a date
 
 `alloy dev --datetime` shows the site as it will be, or was, at a given moment:
