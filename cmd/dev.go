@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -510,14 +511,7 @@ func newDevCommand() *cobra.Command {
 								// A file can stop being a copy and still be
 								// there, such as an HTML document that gets
 								// front matter and becomes a page (issue #1825).
-								for claimPath := range originsBefore {
-									if _, copied := copyOrigins[claimPath]; copied || claimCount(outputClaims, claimPath) > 0 {
-										continue
-									}
-									if err := removeCopy(filepath.Join(outputDir, filepath.FromSlash(claimPath)), claimPath); err != nil {
-										log.Printf("warning: recopy remove %s: %v", claimPath, err)
-									}
-								}
+								pipeline.RemoveStaleOutputs(outputDir, slices.Collect(maps.Keys(originsBefore)), outputClaims)
 							}
 							for claimPath, source := range copiesToRestore(claimsBefore, outputClaims, copyOrigins) {
 								srcPath := filepath.FromSlash(source)
