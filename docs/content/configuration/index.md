@@ -126,6 +126,12 @@ Error: validation error: build.output: path "../../elsewhere" writes outside the
 Error: validation error: build.output: path "." resolves to the project root, which the output clean would delete
 ```
 
+It can't be one of the site's source folders either, such as `content` or `static`, since a build empties the output directory first:
+
+```text
+Error: output directory "content" conflicts with managed directory "content"
+```
+
 The clean runs after Alloy checks the build: output path conflicts, aliases and permalinks, and `onAfterValidation` hooks. A build that fails those checks leaves your previous output in place. A build that fails while rendering, such as a missing layout or a filter that throws, fails after the clean, so the output directory is left empty.
 
 ## `content`
@@ -296,7 +302,7 @@ sources:
 | `sources.<name>.endpoint` | string | — | GraphQL endpoint URL. |
 | `sources.<name>.query` | string | — | GraphQL query string. |
 | `sources.<name>.headers` | map | — | [Request headers](/content/data-files/#request-headers) (rest and graphql). `${NAME}` in a value reads an environment variable. |
-| `sources.<name>.plugin` | string | — | Plugin source handler name (for `type: "plugin"`). |
+| `sources.<name>.plugin` | string | — | Plugin source handler name (for `type: "plugin"`). [Node plugins](/plugins/node/#data-source-plugins) only. |
 | `sources.<name>.cache` | integer | — | How many seconds to reuse the fetched data, saved in `.alloy/fetch-cache/`. Without it, the source is fetched on every build. |
 | `sources.<name>.as` | string | source key | `site.data.*` key for the fetched data. Defaults to the source map key. |
 
@@ -338,6 +344,8 @@ watch:
 |---|---|---|---|
 | `watch[].from` | string | — | Directory to watch. Cannot overlap `structure.*` directories. |
 | `watch[].type` | string | — | Pipeline stage to trigger: `"content"`, `"layout"`, or `"data"`. |
+
+The folder has to be there when `alloy dev` or `alloy serve` starts. The site's own folders, such as `static/` and `data/`, are used as soon as you create them.
 
 ## `sitemap`
 
