@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zeroedin/alloy/internal/builderr"
@@ -27,6 +28,23 @@ func DiscoverWithFormats(contentDir string, formats []string) ([]*Page, error) {
 // Excludes _data.yaml, _data.yml, and dot-prefixed files from passthrough.
 func DiscoverWithPassthrough(contentDir string, formats []string) ([]*Page, []string, error) {
 	return discoverInternal(contentDir, formats, true)
+}
+
+// IsCopied reports whether a build copies the file at path, in the content
+// folder, as it is, by the rules of DiscoverWithPassthrough. An HTML file is
+// copied when it's a whole document, so it has to be there to tell.
+func IsCopied(path string, formats []string) bool {
+	name, ext := filepath.Base(path), filepath.Ext(path)
+	switch {
+	case name == "_data.yaml" || name == "_data.yml":
+		return false
+	case !slices.Contains(formats, strings.TrimPrefix(ext, ".")):
+		return !strings.HasPrefix(name, ".")
+	case ext != ".html":
+		return false
+	}
+	raw, err := os.ReadFile(path)
+	return err == nil && !hasFrontMatter(raw) && isFullHTMLDocument(raw)
 }
 
 // discoverInternal is the shared walk logic for content discovery.

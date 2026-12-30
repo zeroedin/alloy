@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -242,8 +243,9 @@ func newDevCommand() *cobra.Command {
 				conflictChanged := false
 				for _, ev := range events {
 					srcPath := inProject(cfg, ev.Path)
-					// Of any type: a passthrough entry for a folder above
-					// content/ or layouts/ takes the files in there too.
+					// Of any type: content/ has files that are copied, and a
+					// passthrough entry for a folder above content/ or
+					// layouts/ takes the files in there too.
 					for _, dest := range server.CopyOutputs(ev.Path, cfg) {
 						destPath := inProject(cfg, dest)
 						// Whether this event may touch the destination depends on
@@ -504,7 +506,12 @@ func newDevCommand() *cobra.Command {
 								outputClaims = addClaims(outputClaims, incrResult.PageClaims)
 							}
 							if incrResult.CopyOrigins != nil {
+								originsBefore := copyOrigins
 								copyOrigins = incrResult.CopyOrigins
+								// A file can stop being a copy and still be
+								// there, such as an HTML document that gets
+								// front matter and becomes a page (issue #1825).
+								pipeline.RemoveStaleOutputs(outputDir, slices.Collect(maps.Keys(originsBefore)), outputClaims)
 							}
 							for claimPath, source := range copiesToRestore(claimsBefore, outputClaims, copyOrigins) {
 								srcPath := filepath.FromSlash(source)
