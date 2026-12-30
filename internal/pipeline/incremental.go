@@ -340,7 +340,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 	// After a failed reload, every rebuild tries again: the error can be about
 	// a file outside the data directory, which isn't watched (issue #1608).
 	hasDataChange := ps.dataPending
-	repaginated := make(map[string]bool) // the pages paginated over site.data
 	for _, f := range changedFiles {
 		if strings.HasPrefix(filepath.ToSlash(f), dataPrefix) {
 			hasDataChange = true
@@ -400,18 +399,6 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 		// Otherwise the directory exists but holds no recognized data
 		// files; keep the data as it was so pagination doesn't break.
-		// Invalidate paginated pages that reference site.data — their content
-		// hash is unchanged but their data source has, so they must re-render.
-		for _, page := range allPages {
-			if paginationRaw, ok := page.FrontMatter["pagination"]; ok {
-				if pm, ok := paginationRaw.(map[string]interface{}); ok {
-					if dataRef, ok := pm["data"].(string); ok && strings.HasPrefix(dataRef, "site.data.") {
-						pagesToRender = append(pagesToRender, page)
-						repaginated[page.RelPath] = true
-					}
-				}
-			}
-		}
 	}
 
 	plRenderer := newPermalinkRenderer(ps.Engine)
@@ -461,6 +448,23 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 		}
 	}
 	allPages = allBatchPages(batches)
+
+	// Invalidate paginated pages that reference site.data — their content
+	// hash is unchanged but their data source has, so they must re-render.
+	// Their pagination can come from a _data.yaml, which they have now.
+	repaginated := make(map[string]bool)
+	if hasDataChange {
+		for _, page := range allPages {
+			if paginationRaw, ok := page.FrontMatter["pagination"]; ok {
+				if pm, ok := paginationRaw.(map[string]interface{}); ok {
+					if dataRef, ok := pm["data"].(string); ok && strings.HasPrefix(dataRef, "site.data.") {
+						pagesToRender = append(pagesToRender, page)
+						repaginated[page.RelPath] = true
+					}
+				}
+			}
+		}
+	}
 
 	// Track which RelPaths need rendering before pagination expands them
 	renderRelPaths := make(map[string]bool, len(pagesToRender))
@@ -544,6 +548,9 @@ func runBuildIncremental(cfg *config.Config, contentMap map[string]string, previ
 			changed[i18n.TranslationPath(relPath, isLang)] = true
 		}
 		gone := maps.Clone(previousVirtualSet)
+		for _, relPath := range previousCache.PageOutputs() {
+			gone[relPath] = true // such as one that has expired since
+		}
 		folders := changedCascadeDirs(cfg, changedFiles)
 		for _, p := range allPages {
 			delete(gone, p.RelPath)
