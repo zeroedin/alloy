@@ -87,6 +87,26 @@ var _ = Describe("alloy dev: old addresses, and files next to pages (issues #182
 		return output(root)
 	}
 
+	// dev runs alloy dev in root, and returns its output once it serves the site.
+	dev := func(root string, flags ...string) *gbytes.Buffer {
+		GinkgoHelper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		port := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		out := gbytes.NewBuffer()
+		cmd := exec.Command(binary, append([]string{"dev", "--port", fmt.Sprint(port)}, flags...)...)
+		cmd.Dir = root
+		session, err := gexec.Start(cmd, out, out)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			session.Interrupt()
+			Eventually(session, 10*time.Second).Should(gexec.Exit())
+		})
+		Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+		return out
+	}
+
 	edits := func(config, dir string) {
 		DescribeTable("gives the output alloy build makes", func(edit func(root, dir string)) {
 			want := newSite(config, dir)
@@ -96,20 +116,7 @@ var _ = Describe("alloy dev: old addresses, and files next to pages (issues #182
 			Expect(after).NotTo(Equal(before))
 
 			root := newSite(config, dir)
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			Expect(err).NotTo(HaveOccurred())
-			port := ln.Addr().(*net.TCPAddr).Port
-			ln.Close()
-			out := gbytes.NewBuffer()
-			cmd := exec.Command(binary, "dev", "--port", fmt.Sprint(port))
-			cmd.Dir = root
-			session, err := gexec.Start(cmd, out, out)
-			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(func() {
-				session.Interrupt()
-				Eventually(session, 10*time.Second).Should(gexec.Exit())
-			})
-			Eventually(out, 30*time.Second).Should(gbytes.Say(`Serving at http://localhost:\d+`))
+			dev(root)
 			Expect(output(root)).To(Equal(before))
 
 			edit(root, dir)
@@ -136,6 +143,59 @@ var _ = Describe("alloy dev: old addresses, and files next to pages (issues #182
 			}),
 		)
 	}
+
+	// The page goes back to where it was, so nothing changed since the last
+	// rebuild that worked. But the failed one deleted the page's file.
+	It("writes a page that goes back to its old address after a rebuild that failed while writing", func() {
+		root := newSite(oneLanguage, "content")
+		out := dev(root)
+		before := output(root)
+
+		write(root, "_site/new", "a file where the page's folder has to be")
+		write(root, "content/blog/post.md", page("permalink: /new/\n"))
+		Eventually(out, 5*time.Second).Should(gbytes.Say("rebuild failed: writing output"))
+		write(root, "content/blog/post.md", page("permalink: /first/\noutputs: [html, json]\naliases: [/first/alias/]\n"))
+		Eventually(func() map[string]string { return output(root) }, 5*time.Second, 100*time.Millisecond).Should(Equal(before))
+	})
+
+	It("counts a page that is back at its address as rendered, not as cached too", func() {
+		root := newSite(oneLanguage, "content")
+		out := dev(root, "--verbose")
+		post := filepath.Join(root, "content/blog/post.md")
+		body, err := os.ReadFile(post)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(os.Remove(post)).To(Succeed())
+		Eventually(out, 5*time.Second).Should(gbytes.Say("rebuild complete"))
+		write(root, "content/blog/post.md", string(body))
+		Eventually(out, 5*time.Second).Should(gbytes.Say(`Built 1 pages in \S+ \(1 cached\)`))
+	})
+
+	// On a disk that ignores case, as most Macs and Windows have, both names are
+	// one file. A hard link gives a file two names on any disk.
+	DescribeTable("keeps the file of an address that changes only its case", func(source, before, after, oldName, newName string) {
+		root := newSite(oneLanguage, "content")
+		write(root, source, before)
+		dev(root)
+		oldPath, newPath := filepath.Join(root, "_site", oldName), filepath.Join(root, "_site", newName)
+		Expect(os.MkdirAll(filepath.Dir(newPath), 0755)).To(Succeed())
+		if _, err := os.Stat(newPath); err != nil {
+			Expect(os.Link(oldPath, newPath)).To(Succeed())
+		}
+
+		write(root, source, after)
+		content := func() string {
+			b, _ := os.ReadFile(newPath)
+			return string(b)
+		}
+		Eventually(content, 5*time.Second, 100*time.Millisecond).Should(ContainSubstring("Edited"))
+		Consistently(oldPath, time.Second, 100*time.Millisecond).Should(BeAnExistingFile())
+	},
+		Entry("when a page moves", "content/case.md",
+			page("permalink: /Case/\n"), page("permalink: /case/\n")+"Edited\n", "Case/index.html", "case/index.html"),
+		Entry("when a copied HTML document becomes a page", "content/report.html",
+			"<!DOCTYPE html>\n<html><body>Report</body></html>\n", page("permalink: /Report.html\n")+"Edited\n", "report.html", "Report.html"),
+	)
 
 	Describe("on a site with one language", func() { edits(oneLanguage, "content") })
 	Describe("on a site with languages", func() { edits(languages, "content/fr") })
