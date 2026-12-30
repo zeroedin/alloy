@@ -86,7 +86,7 @@ Both use the same layout template. The `taxonomy` object in the template context
 {% endif %}
 ```
 
-In `alloy dev`, changing a page's front matter, or adding or removing a page, re-renders the whole site and regenerates the taxonomy pages, so a new or changed term shows up without a restart. An edit that changes only a page's body re-renders just that page, plus any content page that declared it as a dependency. A dependency declared by a taxonomy page is ignored, so the taxonomy pages don't change. On a site with no collection or taxonomy, every edit works that way, so a page that lists others through `site.pages` and didn't declare the edited page as a dependency keeps the old values until that page is re-rendered (when you edit it, for example) or the next full rebuild, such as a restart of `alloy dev`.
+In `alloy dev`, changing a page's front matter, or adding or removing a page, re-renders the whole site and regenerates the taxonomy pages, so a new or changed term shows up without a restart. An edit that changes only a page's body re-renders just that page, plus any content page that declared it as a dependency. A dependency declared by a taxonomy page is ignored, so the taxonomy pages don't change. An edit to the taxonomy's own layout re-renders only the taxonomy pages, unless other pages use that layout too. On a site with no collection or taxonomy, every edit works that way, so a page that lists others through `site.pages` and didn't declare the edited page as a dependency keeps the old values until that page is re-rendered (when you edit it, for example) or the next full rebuild, such as a restart of `alloy dev`.
 
 ### Terms with the Same Address
 

@@ -78,7 +78,7 @@ Error: data directory /path/to/site/data: data file stem conflict: "nav.yaml" an
 
 After you edit a data file, restart `alloy dev` to see the change on every page. Without a restart, only the pages that [paginate](/content/pagination/) over `site.data` update at once, and those for which a plugin names the file in [`addDependencies`](/hooks/#dependency-tracking). Any other page shows the new data the next time it renders, for example when you edit it or its layout.
 
-`alloy build` and `alloy serve` always use the current data on every page, and so does `alloy dev` on a site with [`languages`](/configuration/#languages).
+`alloy build` and `alloy serve` always use the current data on every page.
 
 ## Key order
 
@@ -332,7 +332,7 @@ To fetch every source now and save fresh copies, add `--refetch`:
 alloy build --refetch
 ```
 
-`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` and `onAfterValidation` run again on the result. A multilingual site is different: with [`languages`](/configuration/#languages) in the config, every rebuild in `alloy dev` is a full one.
+`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` and `onAfterValidation` run again on the result.
 
 ### When a source fails
 
