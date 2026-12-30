@@ -1,0 +1,524 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alloyssg.dev/schema/v0.13.0/config.json",
+  "title": "Alloy config (v0.13.0)",
+  "type": "object",
+  "required": [
+    "title",
+    "baseURL"
+  ],
+  "properties": {
+    "baseURL": {
+      "description": "The site's full URL, with http:// or https://. Used for absolute URLs and the sitemap.",
+      "type": "string",
+      "pattern": "^https?://"
+    },
+    "build": {
+      "description": "The output directory, and whether a build cleans it.",
+      "type": "object",
+      "properties": {
+        "clean": {
+          "description": "Delete the output directory before each build.",
+          "type": "boolean",
+          "default": true
+        },
+        "output": {
+          "description": "Directory for the built site. It must be inside the project root, and not the root itself.",
+          "type": "string",
+          "default": "_site"
+        }
+      },
+      "additionalProperties": false
+    },
+    "collections": {
+      "description": "Sections of the content directory to make collections of, and how to sort them.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "A section, by its directory's name.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "order": {
+                "description": "Sort direction.",
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ],
+                "default": "desc"
+              },
+              "sortBy": {
+                "description": "Front matter field to sort by.",
+                "type": "string",
+                "default": "date"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "content": {
+      "description": "Which files are pages, and how Markdown is rendered.",
+      "type": "object",
+      "properties": {
+        "formats": {
+          "description": "File extensions of the files in the content directory that are pages. Other files are copied as they are.",
+          "type": "array",
+          "default": [
+            "md",
+            "html"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "markdown": {
+          "description": "How Markdown is rendered.",
+          "type": "object",
+          "properties": {
+            "goldmark": {
+              "description": "Options for goldmark, the Markdown renderer.",
+              "type": "object",
+              "properties": {
+                "autoHeadingID": {
+                  "description": "Give headings an id, and read attributes such as {.class #id key=value} on blocks.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "customElements": {
+                  "description": "Treat custom elements that span several lines as block-level HTML.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "templateTags": {
+                  "description": "Treat {{ }} and {% %} in Markdown as template syntax. When false, they're shown as text.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "typographer": {
+                  "description": "Turn straight quotes into curly ones, -- into an en dash and --- into an em dash.",
+                  "type": "boolean",
+                  "default": false
+                },
+                "unsafe": {
+                  "description": "Allow raw HTML in Markdown. When false, it's left out of the page.",
+                  "type": "boolean",
+                  "default": true
+                }
+              },
+              "additionalProperties": false
+            },
+            "toc": {
+              "description": "Give Markdown pages their headings as page.toc.",
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "data": {
+      "description": "Data files outside the data directory.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "description": "YAML, TOML or JSON files to load into site.data, by the name they get there.",
+          "type": "object",
+          "additionalProperties": {
+            "description": "Path of the data file, relative to the project root.",
+            "type": "string",
+            "pattern": "[\\s\\S]"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "language": {
+      "description": "The site's language code. Templates have it as site.language.",
+      "type": "string",
+      "default": "en"
+    },
+    "languages": {
+      "description": "The languages of a multilingual site, by code. Each has its content in a directory with that name.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "A language, by its code.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "root": {
+                "description": "Put this language at the site's root instead of under /<code>/.",
+                "type": "boolean",
+                "default": false
+              },
+              "strings": {
+                "description": "Text for shared layouts. Templates have it as site.language.strings.",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "The text in this language.",
+                  "type": "string"
+                }
+              },
+              "title": {
+                "description": "The site's title in this language.",
+                "type": "string"
+              },
+              "weight": {
+                "description": "Sort order. The language with the lowest weight is the default one.",
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "links": {
+      "description": "The check for broken links within the site.",
+      "type": "object",
+      "properties": {
+        "failOnBroken": {
+          "description": "Make a broken link fail alloy build and alloy serve.",
+          "type": "boolean",
+          "default": false
+        },
+        "ignore": {
+          "description": "Paths that aren't checked, because something other than Alloy serves them.",
+          "type": "array",
+          "items": {
+            "description": "The start of a path, such as /api/.",
+            "type": "string",
+            "pattern": "^/"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "pagination": {
+      "description": "The URLs of paginated pages.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The URL segment before the page number, as in /articles/page/2/.",
+          "type": "string",
+          "default": "page"
+        }
+      },
+      "additionalProperties": false
+    },
+    "passthrough": {
+      "description": "Files outside the static directory to copy to the output.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from"
+        ],
+        "properties": {
+          "exclude": {
+            "description": "Glob patterns of files to leave out.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from": {
+            "description": "File, directory or glob pattern to copy, relative to the project root.",
+            "type": "string",
+            "pattern": "[\\s\\S]"
+          },
+          "to": {
+            "description": "Where to copy it in the output directory. \".\" is the directory itself.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "plugins": {
+      "description": "How plugins run.",
+      "type": "object",
+      "properties": {
+        "node": {
+          "description": "Has no effect. A plugin runs in Node when it exports runtime = \"node\".",
+          "type": "boolean",
+          "default": false
+        },
+        "timeout": {
+          "description": "Hook timeout in milliseconds. What a hook that times out changed is discarded.",
+          "type": "integer",
+          "default": 5000,
+          "minimum": 0
+        },
+        "workers": {
+          "description": "How many Node processes run per-page hooks. \"auto\" is half the CPU cores, from 2 to 8.",
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "const": "auto"
+            }
+          ],
+          "default": "auto"
+        }
+      },
+      "additionalProperties": false
+    },
+    "sitemap": {
+      "description": "Options for sitemap.xml, or false for no sitemap.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "changefreq": {
+              "description": "How often pages change, for pages that don't say.",
+              "type": "string",
+              "enum": [
+                "always",
+                "hourly",
+                "daily",
+                "weekly",
+                "monthly",
+                "yearly",
+                "never"
+              ]
+            },
+            "priority": {
+              "description": "Priority of pages that don't say, from 0.0 to 1.0.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "boolean"
+        }
+      ],
+      "default": true
+    },
+    "sources": {
+      "description": "Data to fetch from REST APIs, GraphQL endpoints and plugins for each build.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "A data source.",
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "as": {
+            "description": "The data's name in site.data. Without it, the source's own name.",
+            "type": "string"
+          },
+          "cache": {
+            "description": "How many seconds to reuse the fetched data. Without it, every build fetches the data.",
+            "type": "integer"
+          },
+          "endpoint": {
+            "description": "URL of the GraphQL endpoint. For type graphql.",
+            "type": "string",
+            "pattern": "[\\s\\S]"
+          },
+          "headers": {
+            "description": "Request headers. For types rest and graphql.",
+            "type": "object",
+            "additionalProperties": {
+              "description": "The header's value. ${NAME} in it reads an environment variable.",
+              "type": "string"
+            }
+          },
+          "plugin": {
+            "description": "Name of the plugin's source handler. For type plugin.",
+            "type": "string",
+            "pattern": "[\\s\\S]"
+          },
+          "query": {
+            "description": "GraphQL query. For type graphql.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Where the data comes from: a REST API, a GraphQL endpoint or a plugin.",
+            "type": "string",
+            "enum": [
+              "rest",
+              "graphql",
+              "plugin"
+            ]
+          },
+          "url": {
+            "description": "URL to fetch. For type rest.",
+            "type": "string",
+            "pattern": "[\\s\\S]"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ssr": {
+      "description": "Server-side rendering of custom elements with a command.",
+      "type": "object",
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "command": {
+          "description": "Command that reads a page's HTML and writes it back rendered.",
+          "type": "string",
+          "pattern": "[\\s\\S]"
+        },
+        "mode": {
+          "description": "exec starts the command for each page. stream starts it once and sends it one page at a time.",
+          "type": "string",
+          "enum": [
+            "exec",
+            "stream"
+          ],
+          "default": "exec"
+        },
+        "timeout": {
+          "description": "How long a page can take, with a unit, such as 10s or 500ms.",
+          "type": "string",
+          "default": "30s"
+        }
+      },
+      "additionalProperties": false,
+      "x-alloy-experimental": true
+    },
+    "structure": {
+      "description": "The project's directories, relative to the project root.",
+      "type": "object",
+      "properties": {
+        "assets": {
+          "description": "Directory of the assets that are processed.",
+          "type": "string",
+          "default": "assets"
+        },
+        "components": {
+          "description": "Directory of the components for server-side rendering. alloy serve watches it.",
+          "type": "string",
+          "default": "components",
+          "x-alloy-experimental": true
+        },
+        "content": {
+          "description": "Directory of the content files.",
+          "type": "string",
+          "default": "content"
+        },
+        "data": {
+          "description": "Directory of the data files.",
+          "type": "string",
+          "default": "data"
+        },
+        "layouts": {
+          "description": "Directory of the layouts and partials.",
+          "type": "string",
+          "default": "layouts"
+        },
+        "plugins": {
+          "description": "Directory of the plugins.",
+          "type": "string",
+          "default": "plugins"
+        },
+        "static": {
+          "description": "Directory of the static files, copied as they are to the root of the output.",
+          "type": "string",
+          "default": "static"
+        }
+      },
+      "additionalProperties": false
+    },
+    "taxonomies": {
+      "description": "The front matter fields that group pages by term, such as tags. Each can be left empty or have options.",
+      "type": "object",
+      "additionalProperties": {
+        "description": "A front matter field that lists a page's terms.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "description": "Layout of the index and term pages. Without it, the taxonomy's name.",
+                "type": "string"
+              },
+              "permalink": {
+                "description": "URL pattern of the term pages. Without it, /<name>/:slug/.",
+                "type": "string"
+              },
+              "render": {
+                "description": "Make pages for the taxonomy. When false, templates still have its terms.",
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "timezone": {
+      "description": "The time zone dates are read and shown in, as an IANA name such as America/Los_Angeles.",
+      "type": "string"
+    },
+    "title": {
+      "description": "Site title. Templates have it as site.title.",
+      "type": "string",
+      "pattern": "[\\s\\S]"
+    },
+    "updateCheck": {
+      "description": "Check for a newer Alloy version when alloy dev or alloy serve starts.",
+      "type": "boolean",
+      "default": false
+    },
+    "watch": {
+      "description": "Directories outside the project's own that alloy dev and alloy serve watch.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "type"
+        ],
+        "properties": {
+          "from": {
+            "description": "Directory or glob pattern to watch. It can't be inside one of the project's own directories.",
+            "type": "string",
+            "pattern": "[^/\\\\]"
+          },
+          "type": {
+            "description": "What a change there counts as.",
+            "type": "string",
+            "enum": [
+              "content",
+              "layout",
+              "data"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "patternProperties": {
+    "^\\$schema$": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

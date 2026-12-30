@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alloyssg.dev/schema/v0.13.0/front-matter.json",
+  "title": "Alloy front matter (v0.13.0)",
+  "type": "object",
+  "properties": {
+    "aliases": {
+      "description": "Other URLs that get a copy of the page.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "date": {
+      "description": "The page's date, for sorting and for :year, :month and :day in permalinks. Write it as 2026-04-10 or 2026-04-10T14:30:00Z. Without an offset, it's in the site's time zone.",
+      "type": "string"
+    },
+    "description": {
+      "description": "A short description of the page, for templates to use.",
+      "type": "string"
+    },
+    "draft": {
+      "description": "Leave the page out of alloy build and alloy serve. alloy dev shows it.",
+      "type": "boolean",
+      "default": false
+    },
+    "expiryDate": {
+      "description": "When the page expires. From then on, it's left out. Write it as 2026-04-10 or 2026-04-10T14:30:00Z. Without an offset, it's in the site's time zone.",
+      "type": "string"
+    },
+    "layout": {
+      "description": "The layout to use, instead of the one Alloy looks up. false is no layout.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "const": false
+        }
+      ]
+    },
+    "outputs": {
+      "description": "The formats to make, such as html and json. Each has its own layout.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "pagination": {
+      "description": "Make several pages from a list: one for each item, or one for each group of items.",
+      "type": "object",
+      "properties": {
+        "as": {
+          "description": "The variable that templates have the page's item or items in.",
+          "type": "string",
+          "default": "item"
+        },
+        "data": {
+          "description": "The list, such as collections.blog or site.data.team.",
+          "type": "string"
+        },
+        "perPage": {
+          "description": "How many items a page gets.",
+          "type": "integer",
+          "default": 1,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "permalink": {
+      "description": "The page's URL, instead of the one from its file path. Can be a template. false is no output file.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "const": false
+        }
+      ]
+    },
+    "publishDate": {
+      "description": "When the page is published. Until then, it's left out. Write it as 2026-04-10 or 2026-04-10T14:30:00Z. Without an offset, it's in the site's time zone.",
+      "type": "string"
+    },
+    "sitemap": {
+      "description": "The page's options in the sitemap, or false to leave it out.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "changefreq": {
+              "description": "How often the page changes.",
+              "type": "string",
+              "enum": [
+                "always",
+                "hourly",
+                "daily",
+                "weekly",
+                "monthly",
+                "yearly",
+                "never"
+              ]
+            },
+            "priority": {
+              "description": "The page's priority, from 0.0 to 1.0.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "boolean"
+        }
+      ],
+      "default": true
+    },
+    "slug": {
+      "description": "What :slug stands for in permalinks. Without it, it's made from the title.",
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "summary": {
+      "description": "A summary of the page, for templates to use. It can have HTML.",
+      "type": "string"
+    },
+    "tags": {
+      "description": "The page's terms in the tags taxonomy.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "title": {
+      "description": "The page's title.",
+      "type": [
+        "string",
+        "number"
+      ]
+    }
+  }
+}
