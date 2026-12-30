@@ -23,24 +23,54 @@ Given this project structure:
 
 ```
 data/
-└── site.yaml              # { author: "Acme Corp", theme: "light" }
+├── author.yaml
+└── theme.yaml
 
 content/
-├── _data.yaml             # { layout: "default", author: "Blog Team" }
-├── index.md               # front matter: { title: "Home" }
+├── _data.yaml
+├── index.md
 └── blog/
-    ├── _data.yaml          # { layout: "post", permalink: "/:year/:month/:slug/" }
-    └── first-post.md       # front matter: { title: "Hello World", author: "Alice" }
+    ├── _data.yaml
+    └── first-post.md
+```
+
+With these values:
+
+```yaml
+# data/author.yaml
+name: "Acme Corp"
+role: "Publisher"
+
+# data/theme.yaml
+color: "light"
+
+# content/_data.yaml
+layout: "default"
+author:
+  name: "Blog Team"
+
+# content/blog/_data.yaml
+layout: "post"
+permalink: "/:year/:month/:slug/"
+
+# content/blog/first-post.md, front matter
+title: "Hello World"
+date: 2026-01-15
+author:
+  name: "Alice"
 ```
 
 The page `content/blog/first-post.md` sees:
 
 | Key | Value | Source |
 |---|---|---|
-| `author` | `"Alice"` | Front matter (wins over directory and global) |
-| `layout` | `"post"` | `blog/_data.yaml` (wins over parent `_data.yaml`) |
-| `theme` | `"light"` | Global data (no override) |
-| `title` | `"Hello World"` | Front matter |
+| `page.author.name` | `"Alice"` | Front matter (wins over directory and global) |
+| `page.author.role` | `"Publisher"` | `data/author.yaml` (no override) |
+| `page.layout` | `"post"` | `blog/_data.yaml` (wins over parent `_data.yaml`) |
+| `page.theme.color` | `"light"` | `data/theme.yaml` (no override) |
+| `page.title` | `"Hello World"` | Front matter |
+
+A data file's name is the key its values go under, so `author.yaml` gives `page.author`. Front matter that sets only `author.name` keeps the `role` from the data file. `site.data.author` is the data file as it is: its `name` is still `"Acme Corp"`.
 
 ## Directory data with `_data.yaml`
 
@@ -61,7 +91,7 @@ Every page under `content/blog/` inherits these values. A page's own front matte
 warning: slug in content/blog/_data.yaml has no effect: a page's slug comes from its own front matter, its title or its file name
 ```
 
-`alloy dev` picks up a `_data.yaml` edit without a restart: adding, changing or deleting one re-renders every page in that folder and its subfolders.
+`alloy dev` picks up a `_data.yaml` edit without a restart: adding, changing or deleting one re-renders every page in that folder and its subfolders. Other pages that list those pages, and tag pages, keep the old values, such as an old link after you change `permalink`. Restart `alloy dev` to update them.
 
 ### Inheritance across directories
 
@@ -151,7 +181,7 @@ All cascaded data is available in templates through the `page` and `site` object
 
 ```liquid
 <h1>{{ page.title }}</h1>
-<p>By {{ page.author }}</p>
+<p>By {{ page.author.name }}</p>
 
 {% if page.tags %}
   {% for tag in page.tags %}
@@ -159,7 +189,7 @@ All cascaded data is available in templates through the `page` and `site` object
   {% endfor %}
 {% endif %}
 
-<p>Theme: {{ site.data.site.theme }}</p>
+<p>Theme: {{ site.data.theme.color }}</p>
 ```
 
 The data cascade is resolved before template rendering. By the time your template runs, `page.layout`, `page.tags`, and every other field reflect the fully merged result of global data, directory data, and front matter.

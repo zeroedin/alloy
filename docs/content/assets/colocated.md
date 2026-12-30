@@ -32,6 +32,10 @@ title: "About Us"
 
 All files in the content directory are copied except:
 
-- Files matching `content.formats` (those are content pages)
+- Files matching `content.formats` (those are content pages). [A full HTML document without front matter](/content/#html-content-files) isn't one, so it's copied too
 - `_data.yaml` / `_data.yml` (cascade data files)
 - Dot-prefixed files (`.DS_Store`, `.gitkeep`, etc.)
+
+## While You Edit
+
+In `alloy dev`, a file you add or change in `content/` is copied again, and one you delete goes from `_site/` too. With [`languages`](/advanced/i18n/#files-next-to-pages), it's copied to its own language's folder.

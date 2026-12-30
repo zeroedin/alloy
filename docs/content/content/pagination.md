@@ -101,6 +101,14 @@ Each format needs a layout, here `layouts/article-list.json.liquid`. It can use 
 {"page": {{ pagination.pageNumber }}, "titles": {{ articles | map: "title" | json }}}
 ```
 
+Each JSON file has only that page's items, so a "Load more" button can fetch the next page's file and add its items to the list. `_site/articles/page/2/index.json` has:
+
+```json
+{"page": 2, "titles": ["Article 1"]}
+```
+
+See [Output Formats](/templates/output-formats/) for more on formats and their layouts.
+
 ## Virtual pages from data
 
 When `perPage` is omitted or set to `1`, Alloy creates one output page per item. This turns a single template and a data source into many pages:

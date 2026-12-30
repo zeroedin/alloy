@@ -78,7 +78,7 @@ Error: data directory /path/to/site/data: data file stem conflict: "nav.yaml" an
 
 After you edit a data file, restart `alloy dev` to see the change on every page. Without a restart, only the pages that [paginate](/content/pagination/) over `site.data` update at once, and those for which a plugin names the file in [`addDependencies`](/hooks/#dependency-tracking). Any other page shows the new data the next time it renders, for example when you edit it or its layout.
 
-`alloy build` and `alloy serve` always use the current data on every page, and so does `alloy dev` on a site with [`languages`](/configuration/#languages).
+`alloy build` and `alloy serve` always use the current data on every page.
 
 ## Key order
 
@@ -252,7 +252,7 @@ Access fetched data the same way as local files:
 
 ### Built-in types vs plugin sources
 
-Built-in `rest` and `graphql` types are single-request fetchers. They send one HTTP request and parse the response. For anything more complex, use `type: "plugin"` — see [Data Source Plugins](/plugins/node/#data-source-plugins).
+Built-in `rest` and `graphql` types are single-request fetchers. They send one HTTP request and parse the response. For anything more complex, use `type: "plugin"` with a Node plugin. The other kinds of plugin have no network access. See [Data Source Plugins](/plugins/node/#data-source-plugins).
 
 | Capability | `rest` / `graphql` | `plugin` |
 |---|---|---|
@@ -285,7 +285,14 @@ sources:
 WEATHER_KEY=abc123-demo-key alloy build
 ```
 
-Set the variable where you build: in your shell, or in your host's or CI's settings. Alloy doesn't read a `.env` file. To write a literal `${`, use `$${`.
+That sets the variable for one run. To keep it for every command in the same terminal, export it first:
+
+```bash
+export WEATHER_KEY=abc123-demo-key
+alloy dev
+```
+
+On a host or in CI, set the variable in its settings. Alloy doesn't read a `.env` file. To write a literal `${`, use `$${`.
 
 If a variable isn't set, or is empty, `alloy build` and `alloy serve` stop before sending any request:
 
@@ -325,7 +332,7 @@ To fetch every source now and save fresh copies, add `--refetch`:
 alloy build --refetch
 ```
 
-`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` and `onAfterValidation` run again on the result. A multilingual site is different: with [`languages`](/configuration/#languages) in the config, every rebuild in `alloy dev` is a full one.
+`alloy serve` fetches its sources at startup and on each rebuild. `alloy dev` does so at startup and on each full rebuild. A source with a copy that isn't too old is read from the copy in both. In `alloy dev`, editing a data file reloads the data files and keeps every source as it was last fetched, without fetching it again, and `onDataFetched` and `onAfterValidation` run again on the result.
 
 ### When a source fails
 
@@ -334,6 +341,8 @@ A source that can't be fetched fails the build, and the error names it:
 ```text
 Error: source "posts": fetch HTTP 503 from https://api.example.com/posts.json
 ```
+
+A `rest` or `graphql` request can take at most 30 seconds. A slower one fails the build too.
 
 So does a GraphQL response with errors, even when it also has some of the data:
 
@@ -355,7 +364,7 @@ A failed response is never saved, and a saved copy that is too old isn't used in
 
 A source with a copy that isn't too old doesn't fail, because it isn't fetched, unless you pass `--refetch`.
 
-To build the site without the data, use a [plugin source](/plugins/node/#data-source-plugins) that catches the error and returns a fallback.
+To build the site without the data, use a [plugin source](/plugins/node/#data-source-plugins) that catches the error and returns a fallback. That needs Node.js.
 
 ### Combined with virtual pages
 
